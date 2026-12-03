@@ -1242,6 +1242,9 @@ class PostingUiTest {
                 SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")),
             )
 
+            compose.activityRule.scenario.recreate()
+            waitFor("Image upload failed")
+
             photo.writeBytes(byteArrayOf(1, 2, 3))
             node("Retry upload").performScrollTo().assertIsEnabled().performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Image upload failed").fetchSemanticsNodes().isEmpty() }

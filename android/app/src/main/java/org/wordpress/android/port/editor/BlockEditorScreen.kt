@@ -119,7 +119,21 @@ internal fun BlockEditorScreen(
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
     var deviceUploadBlockId by rememberSaveable { mutableStateOf<String?>(null) }
     var uploadingBlockId by remember { mutableStateOf<String?>(null) }
-    var failedUploads by remember { mutableStateOf<Map<String, FailedImageUpload>>(emptyMap()) }
+    var savedFailedUploads by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var failedUploads by remember {
+        val images = blocks.filterIsInstance<EditorBlock.Image>()
+        mutableStateOf(
+            savedFailedUploads.mapNotNull { entry ->
+                val (index, uri, message) = entry.split('\u0000', limit = 3).takeIf { it.size == 3 } ?: return@mapNotNull null
+                images.getOrNull(index.toInt())?.let { it.id to FailedImageUpload(Uri.parse(uri), message) }
+            }.toMap(),
+        )
+    }
+    LaunchedEffect(failedUploads, blocks) {
+        savedFailedUploads = failedUploads.mapNotNull { (blockId, failure) ->
+            reparsedImageIndex(blocks, blockId)?.let { "$it\u0000${failure.uri}\u0000${failure.message}" }
+        }
+    }
     val uploadingBlockImage = uploadingBlockId != null
     var publishOverrideStatus by rememberSaveable { mutableStateOf<String?>(null) }
     var publishOverrideDate by rememberSaveable { mutableStateOf<String?>(null) }
@@ -155,6 +169,7 @@ internal fun BlockEditorScreen(
         if (idx >= 0) {
             val current = blocks[idx] as? EditorBlock.Image
             if (current != null) {
+                failedUploads = failedUploads - targetId
                 val updated = current.copy(
                     mediaId = item.id,
                     url = item.sourceUrl ?: item.thumbnail.orEmpty(),
@@ -435,23 +450,10 @@ internal fun BlockEditorScreen(
                         syncBlocks(next, false)
                     },
                     onPickSiteImage = {
-                        failedUploads = failedUploads - block.id
-                        var targetStart = -1
-                        val serialized = GutenbergCodec.serialize(blocks) { candidate, start ->
-                            if (candidate.id == block.id) targetStart = start
-                        }
-                        var imageIndex = 0
-                        imageSitePickerImageIndex = null
-                        GutenbergCodec.parse(serialized) { candidate, start ->
-                            if (candidate is EditorBlock.Image) {
-                                if (start == targetStart) imageSitePickerImageIndex = imageIndex
-                                imageIndex++
-                            }
-                        }
+                        imageSitePickerImageIndex = reparsedImageIndex(blocks, block.id)
                         imageSitePickerBlockId = block.id
                     },
                     onPickDeviceImage = {
-                        failedUploads = failedUploads - block.id
                         deviceUploadBlockId = block.id
                         deviceImagePicker.launch(arrayOf("image/*"))
                     },
@@ -737,6 +739,22 @@ internal fun BlockEditorScreen(
 }
 
 private data class FailedImageUpload(val uri: Uri, val message: String)
+
+private fun reparsedImageIndex(blocks: List<EditorBlock>, blockId: String): Int? {
+    var targetStart = -1
+    val serialized = GutenbergCodec.serialize(blocks) { candidate, start ->
+        if (candidate.id == blockId) targetStart = start
+    }
+    var imageIndex = 0
+    var found: Int? = null
+    GutenbergCodec.parse(serialized) { candidate, start ->
+        if (candidate is EditorBlock.Image) {
+            if (start == targetStart) found = imageIndex
+            imageIndex++
+        }
+    }
+    return found
+}
 
 @Composable
 private fun BlockCard(
