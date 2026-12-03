@@ -41,6 +41,7 @@ import org.wordpress.android.port.PostChoice
 import org.wordpress.android.port.PostChoiceKind
 import org.wordpress.android.port.PostOrganization
 import org.wordpress.android.port.categoryHierarchy
+import org.wordpress.android.port.displayCount
 
 internal class PostChoiceCatalog(private val source: PostOrganization?) {
     val available = source != null
@@ -78,10 +79,11 @@ internal class PostChoiceCatalog(private val source: PostOrganization?) {
         }
     }
 
+    @Composable
     fun summary(kind: PostChoiceKind, selected: List<Long>, empty: String = "None"): String {
         if (selected.isEmpty()) return empty
         val names = entries[kind].orEmpty().associate { it.id to it.displayName() }
-        if (selected.any { it !in names }) return "${selected.size} selected"
+        if (selected.any { it !in names }) return "${displayCount(selected.size)} selected"
         return selected.mapNotNull(names::get).joinToString(", ")
     }
 }

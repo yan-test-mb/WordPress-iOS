@@ -70,6 +70,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -738,7 +739,9 @@ private fun MediaDetails(
             Text(stringResource(R.string.media_dimensions, item.width ?: 0, item.height ?: 0))
         }
         item.uploadedAt?.let {
-            Text(stringResource(R.string.media_detail_uploaded, it.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))))
+            val formatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+                .withDisplayLocale(LocalConfiguration.current.locales[0])
+            Text(stringResource(R.string.media_detail_uploaded, it.format(formatter)))
         }
         Button(onClick = { onSave(draft) }, enabled = !busy && draft != item.metadata) {
             Text(stringResource(R.string.media_save))

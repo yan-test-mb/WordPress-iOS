@@ -41,6 +41,7 @@ import java.util.Locale
 import org.wordpress.android.port.CustomPostType
 import org.wordpress.android.port.MediaRepository
 import org.wordpress.android.port.R
+import org.wordpress.android.port.displayCount
 import org.wordpress.android.port.postSettingsDraftSaver
 import org.wordpress.android.port.PostChoiceKind
 import org.wordpress.android.port.supports
@@ -140,7 +141,7 @@ internal fun PostSettingsDialog(
                             status = "future",
                         )
                     }) {
-                        Text("+1 hour")
+                        Text("+${displayCount(1)} hour")
                     }
                     OutlinedButton(onClick = {
                         val tomorrow = Instant.now()

@@ -70,7 +70,7 @@ internal fun ReaderDisplaySettingsDialog(
                 Text("Text size", style = MaterialTheme.typography.titleSmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton({ smaller?.invoke() }, enabled = smaller != null) { Text("Smaller") }
-                    Text("$zoom%")
+                    Text(displayPercent(zoom / 100.0))
                     TextButton({ larger?.invoke() }, enabled = larger != null) { Text("Larger") }
                 }
             }
