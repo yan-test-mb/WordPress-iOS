@@ -53,6 +53,7 @@ import org.wordpress.android.port.MediaItem
 import org.wordpress.android.port.MediaKind
 import org.wordpress.android.port.MediaRepository
 import org.wordpress.android.port.MediaThumbnails
+import org.wordpress.android.port.videoFrameHeaders
 import org.wordpress.android.port.WordPressRequestException
 import org.wordpress.android.port.mediaUpload
 
@@ -131,7 +132,7 @@ internal fun SiteMediaPickerDialog(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            MediaItemThumbnail(item = item, modifier = Modifier.size(56.dp))
+                            MediaItemThumbnail(item, Modifier.size(56.dp), mediaRepository)
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     item.label,
@@ -237,7 +238,7 @@ internal fun FeaturedImageSection(
                 ) {
                     val item = loadedItem
                     if (item != null) {
-                        MediaItemThumbnail(item = item, modifier = Modifier.size(56.dp))
+                        MediaItemThumbnail(item, Modifier.size(56.dp), mediaRepository)
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
@@ -345,10 +346,11 @@ internal fun EditorImagePreview(
 }
 
 @Composable
-private fun MediaItemThumbnail(item: MediaItem, modifier: Modifier = Modifier) {
-    val resolver = LocalContext.current.contentResolver
-    val bitmap by produceState<Bitmap?>(null, item.id, item.thumbnail) {
-        value = withContext(Dispatchers.IO) { MediaThumbnails.load(resolver, item) }
+private fun MediaItemThumbnail(item: MediaItem, modifier: Modifier, mediaRepository: MediaRepository?) {
+    val context = LocalContext.current
+    val videoHeaders = videoFrameHeaders(item) { mediaRepository?.mediaAuthorization(it) }
+    val bitmap by produceState<Bitmap?>(null, item, videoHeaders) {
+        value = withContext(Dispatchers.IO) { MediaThumbnails.load(context, item, fullSize = false, videoHeaders) }
     }
     Surface(
         modifier = modifier,

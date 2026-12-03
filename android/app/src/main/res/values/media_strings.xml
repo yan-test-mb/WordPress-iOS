@@ -34,6 +34,8 @@
     <string name="media_empty">No media yet. Add a file to get started.</string>
     <string name="media_filter_empty">No media matches this filter.</string>
     <string name="media_filter_menu">Filter: %1$s</string>
+    <string name="media_grid_original">Original aspect</string>
+    <string name="media_grid_square">Square grid</string>
     <string name="media_search_filename">Search media</string>
     <string name="media_search_empty">No Results for “%1$s”</string>
     <string name="media_search_suggestion">Check the spelling or try a new search.</string>
@@ -55,6 +57,7 @@
     <string name="media_url_copied">URL copied</string>
     <string name="media_open_viewer">Open viewer</string>
     <string name="media_viewer_close">Close viewer</string>
+    <string name="media_viewer_details">Details</string>
     <string name="media_viewer_position">%1$d of %2$d</string>
     <string name="media_play_video">Play video</string>
     <string name="media_playback_unavailable">This video can’t be played.</string>

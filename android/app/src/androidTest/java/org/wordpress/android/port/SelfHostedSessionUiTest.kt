@@ -5,9 +5,11 @@ import android.app.Application
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
@@ -315,6 +317,7 @@ class SelfHostedSessionUiTest {
             compose.onNodeWithText("Media library").performClick()
             waitFor("Diagram")
             compose.onNodeWithText("Diagram").performClick()
+            compose.onNodeWithText("Details").performClick()
             val title = compose.onNode(hasSetTextAction() and hasText("Title"))
             val caption = compose.onNode(hasSetTextAction() and hasText("Caption"))
             title.performScrollTo().performTextReplacement("Unsaved diagram")
@@ -442,6 +445,7 @@ class SelfHostedSessionUiTest {
         compose.onNodeWithText("Media library").performClick()
         waitFor("Diagram")
         compose.onNodeWithText("Diagram").performClick()
+        compose.onNodeWithText("Details").performClick()
         compose.onNode(hasSetTextAction() and hasText("Title")).performScrollTo().performTextReplacement("Unsaved diagram")
     }
 
@@ -464,6 +468,49 @@ class SelfHostedSessionUiTest {
                 .code(if (path == "/wp-json/wp/v2/posts") postsStatus() else 200).message("Test fixture")
                 .header("X-WP-Total", if (paged) "2" else "1").body(response.toResponseBody()).build()
         }.build()
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun retryingCategoryCreationAfterReconnectingClearsTheError() {
+        val offline = AtomicBoolean(true)
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val response = when (val path = request.url.encodedPath) {
+                "/wp-json/" -> "{}"
+                "/wp-json/wp/v2/posts", "/wp-json/wp/v2/categories" -> {
+                    if (request.method == "POST") {
+                        if (offline.get()) throw IOException("Offline")
+                        """{"id":42,"name":"Offline category","parent":0}"""
+                    } else "[]"
+                }
+                "/wp-json/wp/v2/settings" -> """{"title":"Category site","timezone":"UTC"}"""
+                "/wp-json/wp/v2/types" -> "{}"
+                "/wp-json/wp/v2/users/me" -> """{"id":1,"capabilities":{}}"""
+                else -> error("Unexpected route: $path")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build()
+        withRestoredSession(transport) {
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            compose.onNodeWithText("Draft · Public").performClick()
+            compose.onNodeWithText("Categories: None").performScrollTo().performClick()
+            waitFor("Search categories")
+            compose.onNode(hasText("Search categories") and hasSetTextAction())
+                .performTextReplacement("Offline category")
+            compose.onNodeWithText("Add category").performClick()
+            waitFor("Couldn't add category.")
+
+            offline.set(false)
+            compose.onNodeWithText("Add category").performClick()
+            waitFor("Offline category")
+            compose.onNodeWithText("Offline category").assertIsDisplayed()
+            compose.onNodeWithText("Couldn't add category.").assertDoesNotExist()
+        }
+    }
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
@@ -735,6 +782,43 @@ class SelfHostedSessionUiTest {
             assertEquals("Edited tagline", submitted.getString("description"))
             assertEquals(setOf("description"), submitted.keys().asSequence().toSet())
             compose.onAllNodesWithText("Renamed elsewhere")[0].assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun offlineCategoryCreationErrorIsAnnouncedWithoutMovingFocus() {
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val response = when (val path = request.url.encodedPath) {
+                "/wp-json/wp/v2/categories" -> {
+                    if (request.method == "POST") throw IOException("Offline")
+                    "[]"
+                }
+                "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/settings" -> """{"title":"Category site","timezone":"UTC"}"""
+                "/wp-json/wp/v2/types" -> "{}"
+                "/wp-json/wp/v2/users/me" -> """{"id":1,"capabilities":{}}"""
+                else -> error("Unexpected route: $path")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build()
+        withRestoredSession(transport) {
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            compose.onNodeWithText("Draft · Public").performClick()
+            compose.onNodeWithText("Categories: None").performScrollTo().performClick()
+            waitFor("Search categories")
+            compose.onNode(hasText("Search categories") and hasSetTextAction())
+                .performTextReplacement("Offline category")
+            compose.onNodeWithText("Add category").performClick()
+            waitFor("Couldn't add category.")
+
+            compose.onNodeWithText("Couldn't add category.")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         }
     }
 
