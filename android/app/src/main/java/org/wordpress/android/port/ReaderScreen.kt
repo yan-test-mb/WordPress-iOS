@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -51,6 +53,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -384,10 +387,11 @@ private fun ReaderFeedPicker(feed: ReaderFeed, followedTags: List<ReaderTag>, se
 @Composable
 private fun ReaderCard(post: ReaderPost, state: ReaderState, reader: ReaderViewModel, showComments: () -> Unit) {
     Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
+        val site = post.readerSite
+        ReaderSiteHeading(post, onClick = site?.let { { reader.select(ReaderFeed.Site(it)) } })
         Column(Modifier.clickable(enabled = !state.updating, role = Role.Button) { reader.open(post) }) {
             ReaderImage(post.image)
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(readerText(post.siteNameHtml), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text(
                     readerText(post.titleHtml).ifBlank { "Untitled article" },
                     style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis,
@@ -432,6 +436,19 @@ private fun ReaderCard(post: ReaderPost, state: ReaderState, reader: ReaderViewM
 }
 
 @Composable
+private fun ReaderSiteHeading(post: ReaderPost, onClick: (() -> Unit)?) {
+    val label: @Composable () -> Unit = {
+        ReaderImage(post.siteIcon, Modifier.size(24.dp).clip(CircleShape))
+        Text(readerText(post.siteNameHtml), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    }
+    if (onClick != null) {
+        TextButton(onClick, Modifier.padding(horizontal = 4.dp)) { label() }
+    } else {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { label() }
+    }
+}
+
+@Composable
 private fun ReaderByline(post: ReaderPost, showTime: Boolean) {
     val locale = LocalConfiguration.current.locales[0]
     val byline = buildList {
@@ -444,7 +461,10 @@ private fun ReaderByline(post: ReaderPost, showTime: Boolean) {
         }
     }.joinToString(" · ")
     if (byline.isNotEmpty()) {
-        Text(byline, style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (showTime) ReaderImage(post.authorAvatar, Modifier.size(24.dp).clip(CircleShape))
+            Text(byline, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
@@ -456,8 +476,8 @@ private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderVi
     var serif by remember { mutableStateOf(preferences.getBoolean("serif", true)) }
     var dark by remember { mutableStateOf(preferences.getBoolean("dark", false)) }
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Text(readerText(post.siteNameHtml), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        ReaderSiteHeading(post, post.readerSite?.let { site -> { reader.select(ReaderFeed.Site(site)) } })
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text(readerText(post.titleHtml).ifBlank { "Untitled article" }, style = MaterialTheme.typography.headlineSmall,
                 maxLines = 4, overflow = TextOverflow.Ellipsis)
             ReaderByline(post, showTime = true)
@@ -601,7 +621,7 @@ private fun ReaderArticleBody(post: ReaderPost, content: String, zoom: Int, seri
 }
 
 @Composable
-private fun ReaderImage(url: String) {
+private fun ReaderImage(url: String, modifier: Modifier = Modifier.fillMaxWidth().height(164.dp)) {
     val image by produceState<ImageBitmap?>(null, url) {
         value = null
         val source = url.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return@produceState
@@ -627,7 +647,7 @@ private fun ReaderImage(url: String) {
         }
     }
     image?.let {
-        Image(it, contentDescription = null, Modifier.fillMaxWidth().height(164.dp), contentScale = ContentScale.Crop)
+        Image(it, contentDescription = null, modifier, contentScale = ContentScale.Crop)
     }
 }
 

@@ -89,6 +89,8 @@ internal data class ReaderPost(
     val following: Boolean,
     val commentCount: Int,
     val commentsOpen: Boolean,
+    val siteIcon: String,
+    val authorAvatar: String,
 ) {
     val key: String get() = when (val save = saveKey) {
         is ReaderSaveKey.Site -> "site:${save.siteId}:${save.postId}"
@@ -104,12 +106,19 @@ internal data class ReaderPost(
     val canLike: Boolean get() = !isExternal && siteId > 0 && likesEnabled
     val canFollow: Boolean get() = if (isExternal) feedUrl.isNotBlank() else siteId > 0
     val canReadComments: Boolean get() = !isExternal && siteId > 0 && (commentsOpen || commentCount > 0)
+    val readerSite: ReaderSite? get() = when {
+        isExternal && feedId > 0 -> ReaderSite(0, feedId, siteNameHtml)
+        !isExternal && siteId > 0 -> ReaderSite(siteId, 0, siteNameHtml)
+        else -> null
+    }
     val articleHtml: String get() = if (useExcerpt) excerptHtml else contentHtml.ifBlank { excerptHtml }
 
     fun withDetail(detail: ReaderPost): ReaderPost = detail.copy(
         contentHtml = detail.contentHtml.ifBlank { contentHtml },
         excerptHtml = detail.excerptHtml.ifBlank { excerptHtml },
         publishedAt = detail.publishedAt ?: publishedAt,
+        siteIcon = detail.siteIcon.ifBlank { siteIcon },
+        authorAvatar = detail.authorAvatar.ifBlank { authorAvatar },
         useExcerpt = useExcerpt || detail.useExcerpt,
     )
 
@@ -120,7 +129,8 @@ internal data class ReaderPost(
         .put("feed_item_ID", feedItemId)
         .put("title", titleHtml)
         .put("site_name", siteNameHtml)
-        .put("author", JSONObject().put("name", authorNameHtml))
+        .put("author", JSONObject().put("name", authorNameHtml).put("avatar_URL", authorAvatar))
+        .put("site_icon", JSONObject().put("img", siteIcon))
         .put("date", publishedAt?.toString())
         .put("excerpt", excerptHtml)
         .put("content", contentHtml)
@@ -171,6 +181,11 @@ internal data class ReaderPost(
                 following = post.flag("is_following"),
                 commentCount = post.optJSONObject("discussion")?.optInt("comment_count") ?: 0,
                 commentsOpen = post.optJSONObject("discussion")?.flag("comments_open") == true,
+                siteIcon = post.optJSONObject("site_icon")?.string("img").orEmpty().ifBlank {
+                    post.optJSONObject("meta")?.optJSONObject("data")?.optJSONObject("site")
+                        ?.optJSONObject("icon")?.string("img").orEmpty()
+                },
+                authorAvatar = post.optJSONObject("author")?.string("avatar_URL").orEmpty(),
             )
         }
     }

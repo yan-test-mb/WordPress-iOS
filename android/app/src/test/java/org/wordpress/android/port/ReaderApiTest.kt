@@ -308,6 +308,18 @@ class ReaderApiTest {
         assertEquals("content=My%20reply", write.body.readUtf8())
     }
 
+    @Test
+    fun postsKeepReaderSiteAndAvatarsWhenSavedLocally() {
+        val json = JSONObject(article)
+            .put("author", JSONObject().put("avatar_URL", "https://example.org/author.png"))
+            .put("site_icon", JSONObject().put("img", "https://example.org/site.png"))
+        val post = checkNotNull(ReaderPost.fromJson(json))
+        assertEquals("https://example.org/author.png", post.authorAvatar)
+        assertEquals("https://example.org/site.png", post.siteIcon)
+        assertEquals("rest/v1.2/read/sites/70135762/posts", post.readerSite?.path)
+        assertEquals(post, ReaderPost.fromJson(post.toJson()))
+    }
+
     private fun respond(body: String) = server.enqueue(MockResponse().setBody(body))
 
     private val article = """{"ID":125073,"site_ID":70135762,"site_name":"Longreads",
