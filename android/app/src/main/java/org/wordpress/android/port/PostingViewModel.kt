@@ -240,7 +240,7 @@ class PostingViewModel internal constructor(
     fun restoreDemo(screen: Screen, postId: Long?, creationToken: String?) {
         if (activeSession != null || state.busy || screen == Screen.Connect) return
         val session = SiteSession(DemoSite, demo, connectionId = DemoSite.id)
-        if (screen != Screen.Posts && screen != Screen.Preview && screen != Screen.Edit && screen != Screen.Stats) {
+        if (screen !in setOf(Screen.Posts, Screen.Preview, Screen.Edit, Screen.Stats, Screen.Media)) {
             addSite(session)
             return
         }
@@ -251,6 +251,10 @@ class PostingViewModel internal constructor(
                 state = state.copy(screen = Screen.Posts, posts = page.posts, hasMore = page.hasMore)
                 if (screen == Screen.Stats) {
                     showStats(DemoStats)
+                    return@work
+                }
+                if (screen == Screen.Media) {
+                    showMedia(demoMedia)
                     return@work
                 }
                 val post = page.posts.firstOrNull { it.id == (committedId ?: postId) }
@@ -394,6 +398,10 @@ class PostingViewModel internal constructor(
             is DemoPosts -> demoMedia
             else -> return
         }
+        showMedia(media)
+    }
+
+    private fun showMedia(media: MediaRepository) {
         state = state.copy(screen = Screen.Media, error = null)
         mediaLibrary.open(media)
     }
