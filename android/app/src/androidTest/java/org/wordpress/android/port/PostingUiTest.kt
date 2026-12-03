@@ -2,6 +2,9 @@ package org.wordpress.android.port
 
 import android.app.Activity
 import android.app.Application
+import android.app.Instrumentation
+import android.content.Intent
+import android.net.Uri
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.icu.text.DateFormat
@@ -11,6 +14,7 @@ import android.os.SystemClock
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -56,6 +60,7 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.text.TextRange
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -126,16 +131,16 @@ class PostingUiTest {
     @Test
     fun openingTagsClearsTheLikedGateAndClosingTagsSelectsDiscover() {
         click("Reader")
-        click("Liked", scroll = true)
+        node("Liked").performScrollTo().assertIsDisplayed().performClick()
         val signIn = "Sign in to WordPress.com to use this feature."
         node(signIn).assertIsDisplayed()
 
-        click("Tags", scroll = true)
+        node("Tags").performScrollTo().assertIsDisplayed().performClick()
         node("Tags").assertIsSelected()
         node(signIn).assertDoesNotExist()
         node("Enter a tag to browse articles.").assertIsDisplayed()
 
-        click("Tags", scroll = true)
+        node("Tags").performScrollTo().assertIsDisplayed().performClick()
         node("Discover").assertIsSelected()
         node("Enter a tag to browse articles.").assertDoesNotExist()
     }
@@ -333,10 +338,10 @@ class PostingUiTest {
         click("Your first draft")
         waitFor("Edit post")
         click("Edit post")
-        field("Title").performTextReplacement("Unsaved replacement")
-        field("Title").assertTextContains("Unsaved replacement")
+        val title = field("Title")
+        editWithKeyboard(title, "Unsaved replacement")
+        title.assertTextContains("Unsaved replacement")
 
-        hideKeyboard()
         device.pressBack()
         waitFor("Discard unsaved changes?")
         click("Keep editing")
@@ -367,8 +372,7 @@ class PostingUiTest {
         caption.performTextInputSelection(TextRange(4))
         caption.performTextInput(" media")
         hideKeyboard()
-        alt.performScrollTo().performTextReplacement("Site logo")
-        hideKeyboard()
+        editWithKeyboard(alt, "Site logo")
         caption.assertTextContains("Site media notes")
         node("Save").assertIsEnabled()
 
@@ -1210,25 +1214,107 @@ class PostingUiTest {
         node("Hello, WordPress! v2").assertIsDisplayed()
     }
 
+    @Test
+    fun failedImageBlockUploadShowsErrorInTheBlockAndRetrySucceeds() {
+        val photo = File(compose.activity.cacheDir, "retry-photo.jpg").apply { delete() }
+        val picked = Intent().setData(Uri.fromFile(photo))
+        val picker = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent) =
+                if (intent.action == Intent.ACTION_OPEN_DOCUMENT) {
+                    Instrumentation.ActivityResult(Activity.RESULT_OK, picked)
+                } else null
+        }
+        instrumentation.addMonitor(picker)
+        try {
+            openDemo()
+            click("New post")
+            field("Title").performTextReplacement("Retry upload post")
+            click("+ Add block", scroll = true)
+            waitFor("Image")
+            compose.onNode(hasText("Image") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+
+            node("From device").performScrollTo().performClick()
+            waitFor("Image upload failed")
+            node("Couldn't reach the site. Check your connection and try again.").performScrollTo().assertIsDisplayed()
+            compose.onAllNodesWithText("Image upload failed").assertCountEquals(1)
+            compose.onNode(hasSetTextAction() and hasText("Image URL")).assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")),
+            )
+
+            compose.activityRule.scenario.recreate()
+            waitFor("Image upload failed")
+
+            photo.writeBytes(byteArrayOf(1, 2, 3))
+            node("Retry upload").performScrollTo().assertIsEnabled().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Image upload failed").fetchSemanticsNodes().isEmpty() }
+            node("Retry upload").assertDoesNotExist()
+            compose.onNode(hasSetTextAction() and hasText(Uri.fromFile(photo).toString())).performScrollTo().assertIsDisplayed()
+        } finally {
+            instrumentation.removeMonitor(picker)
+            photo.delete()
+        }
+    }
+
     private fun openDemo() {
-        click("Try demo", scroll = true)
+        node("Try demo").performScrollTo().assertIsDisplayed().performClick()
         waitFor("My Site")
         click("Posts")
         waitFor("Posts")
     }
 
+    private fun editWithKeyboard(field: SemanticsNodeInteraction, text: String) {
+        val ime = WindowInsetsCompat.Type.ime()
+        val running = mutableSetOf<WindowInsetsAnimationCompat>()
+        val callback = object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                if (animation.typeMask and ime != 0) running.add(animation)
+            }
+
+            override fun onProgress(
+                insets: WindowInsetsCompat,
+                runningAnimations: MutableList<WindowInsetsAnimationCompat>,
+            ): WindowInsetsCompat = insets
+
+            override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                running.remove(animation)
+            }
+        }
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { ViewCompat.setWindowInsetsAnimationCallback(it.window.decorView, callback) }
+        try {
+            field.performScrollTo().assertIsDisplayed().performTouchInput { click() }
+            field.performTextReplacement(text)
+            waitForKeyboard(visible = true) { running.isEmpty() }
+            requestKeyboardHide()
+            waitForKeyboard(visible = false) { running.isEmpty() }
+        } finally {
+            scenario.onActivity { ViewCompat.setWindowInsetsAnimationCallback(it.window.decorView, null) }
+        }
+    }
+
     private fun hideKeyboard() {
         compose.waitForIdle()
-        val ime = WindowInsetsCompat.Type.ime()
-        compose.activityRule.scenario.onActivity { activity ->
-            WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(ime)
+        requestKeyboardHide()
+        waitForKeyboard(visible = false)
+    }
+
+    private fun requestKeyboardHide() {
+        compose.activityRule.scenario.onActivity {
+            WindowCompat.getInsetsController(it.window, it.window.decorView).hide(WindowInsetsCompat.Type.ime())
         }
-        compose.waitUntil("the activity window has focus and the keyboard is hidden", 5_000) {
-            val activity = compose.activity
-            compose.runOnUiThread {
+    }
+
+    private fun waitForKeyboard(visible: Boolean, animationFinished: () -> Boolean = { true }) {
+        val expected = if (visible) "shown" else "hidden"
+        compose.waitUntil("the activity window has focus and the keyboard is $expected", 5_000) {
+            var ready = false
+            compose.activityRule.scenario.onActivity { activity ->
                 val decor = activity.window.decorView
-                decor.hasWindowFocus() && ViewCompat.getRootWindowInsets(decor)?.isVisible(ime) == false
+                ready = decor.hasWindowFocus() && animationFinished() &&
+                    ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) == visible
             }
+            ready
         }
     }
 
