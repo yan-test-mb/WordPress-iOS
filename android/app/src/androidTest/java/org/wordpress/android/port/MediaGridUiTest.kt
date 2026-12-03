@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -39,11 +40,20 @@ class MediaGridUiTest {
         compose.waitUntil(5_000) { library.state.items.firstOrNull()?.fileName == "new-refresh.jpg" && !library.state.busy }
         compose.onNodeWithText("new-refresh").assertIsDisplayed()
 
-        compose.onNode(hasSetTextAction() and hasText("Search by filename")).performTextReplacement("welcome.mp4")
+        compose.onNodeWithText("Filter: All").performClick()
+        compose.onNodeWithText("Documents").performClick()
+        compose.waitUntil(5_000) { library.state.filter == MediaKind.Document && !library.state.busy }
+        compose.onNodeWithText("Site guide").assertIsDisplayed()
+        val search = compose.onNode(hasSetTextAction() and hasText("Search media"))
+        search.performTextReplacement("welcome.mp4")
         compose.waitUntil(5_000) { library.state.items.singleOrNull()?.fileName == "welcome.mp4" && !library.state.busy }
         compose.onNodeWithText("Welcome video").assertIsDisplayed()
-        compose.onNodeWithText("00:08").assertIsDisplayed()
+        compose.onNodeWithText("0:08").assertIsDisplayed()
         compose.onNodeWithText("new-refresh").assertDoesNotExist()
+        search.performTextReplacement("missing.jpg")
+        compose.waitUntil(5_000) { library.state.query == "missing.jpg" && !library.state.busy }
+        compose.onNodeWithText("No Results for “missing.jpg”").assertIsDisplayed()
+        compose.onNodeWithText("Check the spelling or try a new search.").assertIsDisplayed()
     }
 
     private fun image(name: String) = MediaUpload(name, "image/jpeg", { byteArrayOf(1).inputStream() })

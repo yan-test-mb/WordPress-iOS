@@ -66,8 +66,8 @@ internal class MediaLibraryViewModel(
     }
 
     private fun load(offset: Int? = null, refreshing: Boolean = false) {
-        val kind = state.filter
         val query = state.query
+        val kind = state.filter.takeIf { query.isEmpty() }
         work(
             refreshing = refreshing,
             action = { if (query.isEmpty()) list(offset ?: 0, kind) else search(offset ?: 0, kind, query) },
@@ -122,9 +122,10 @@ internal class MediaLibraryViewModel(
         uploading = true,
         action = { upload(file()) },
         onSuccess = { item ->
-            val visible = (state.filter == null || state.filter == item.kind) &&
+            val kind = state.filter.takeIf { state.query.isEmpty() }
+            val visible = (kind == null || kind == item.kind) &&
                 item.fileName.contains(state.query, ignoreCase = true)
-            val queryKind = state.filter.queryKind()
+            val queryKind = kind.queryKind()
             state = state.copy(
                 items = if (visible) (listOf(item) + state.items).distinctBy(MediaItem::id) else state.items,
                 nextOffset = state.nextOffset?.let { if (queryKind == null || queryKind == item.kind) it + 1 else it },

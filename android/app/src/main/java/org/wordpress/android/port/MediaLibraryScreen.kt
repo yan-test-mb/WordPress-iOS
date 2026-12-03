@@ -10,7 +10,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,7 +32,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -189,7 +189,7 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, 
             library.search(search)
         }
     }
-    val filterScroll = rememberScrollState()
+    var showFilter by rememberSaveable { mutableStateOf(false) }
     val labels = MediaKind.entries.map { stringResource(it.labelRes()) }
     val labelStyle = MaterialTheme.typography.labelMedium
     val textMeasurer = rememberTextMeasurer()
@@ -245,27 +245,36 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, 
                         TextButton(library::refresh, enabled = !state.busy) { Text(stringResource(R.string.media_refresh)) }
                     }
                 }
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(filterScroll),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        (listOf(null) + MediaKind.entries).forEach { kind ->
-                            FilterChip(
-                                selected = state.filter == kind,
-                                onClick = { library.filter(kind) },
-                                label = { Text(stringResource(kind.labelRes())) },
-                                enabled = !state.busy,
-                            )
+                if (search.isBlank()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box {
+                            TextButton(onClick = { showFilter = true }, enabled = !state.busy) {
+                                Text(stringResource(R.string.media_filter_menu, stringResource(state.filter.labelRes())))
+                            }
+                            DropdownMenu(expanded = showFilter, onDismissRequest = { showFilter = false }) {
+                                (listOf(null) + MediaKind.entries).forEach { kind ->
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(kind.labelRes())) },
+                                        onClick = {
+                                            showFilter = false
+                                            library.filter(kind)
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-                if (state.items.isEmpty() && !state.busy && !state.hasMore && state.error == null) {
+                if (state.items.isEmpty() && !state.busy && !state.hasMore && state.error == null && search.trim() == state.query) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text(
-                            stringResource(if (state.filter == null && state.query.isEmpty()) R.string.media_empty else R.string.media_filter_empty),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column {
+                            Text(
+                                if (state.query.isNotEmpty()) stringResource(R.string.media_search_empty, state.query)
+                                else stringResource(if (state.filter == null) R.string.media_empty else R.string.media_filter_empty),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (state.query.isNotEmpty()) Text(stringResource(R.string.media_search_suggestion))
+                        }
                     }
                 }
                 items(state.items, key = MediaItem::id) { item ->
@@ -280,7 +289,9 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, 
                                     contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                                 ) {
                                     Text(
-                                        DateUtils.formatElapsedTime(item.durationSeconds.toLong()),
+                                        DateUtils.formatElapsedTime(item.durationSeconds.toLong()).let {
+                                            if (item.durationSeconds < 3_600 && it.startsWith('0')) it.drop(1) else it
+                                        },
                                         Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                         style = MaterialTheme.typography.labelSmall,
                                     )
