@@ -613,7 +613,7 @@ class SelfHostedSessionUiTest {
         withRestoredSession(customPostTransport(postRequest = { _, _ ->
             if (!online.get()) throw IOException("Offline")
             "[]"
-        })) { scenario ->
+        }), networkValidated = { true }) { scenario ->
             openNewArticle()
             online.set(false)
             scenario.onActivity { it.viewModelStore.clear() }
