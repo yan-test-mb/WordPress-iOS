@@ -121,7 +121,9 @@ internal fun BlockEditorScreen(
 
     var showMoreMenu by remember { mutableStateOf(false) }
     var showInserter by remember { mutableStateOf(false) }
-    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable(stateSaver = editorStateSaver(draft.visibilityResetOnRestore, false)) {
+        mutableStateOf(false)
+    }
     var showPreview by rememberSaveable { mutableStateOf(false) }
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
@@ -149,8 +151,9 @@ internal fun BlockEditorScreen(
         }
     }
     val uploadingBlockImage = uploadingBlockId != null
-    var publishOverrideStatus by rememberSaveable { mutableStateOf<String?>(null) }
-    var publishOverrideDate by rememberSaveable { mutableStateOf<String?>(null) }
+    val publishOverrideSaver = editorStateSaver<String?>(draft.visibilityResetOnRestore, null)
+    var publishOverrideStatus by rememberSaveable(stateSaver = publishOverrideSaver) { mutableStateOf<String?>(null) }
+    var publishOverrideDate by rememberSaveable(stateSaver = publishOverrideSaver) { mutableStateOf<String?>(null) }
 
     var lastSavedPost by remember { mutableStateOf(post) }
     LaunchedEffect(post) {

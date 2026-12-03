@@ -11,6 +11,7 @@ internal data class PostEditDraft(
     val codeMode: Boolean = false,
     val settings: PostSettingsDraft = PostSettingsDraft(),
     val bodyRebasedOnRestore: Boolean = false,
+    val visibilityResetOnRestore: Boolean = false,
 )
 
 internal fun postEditDraftSaver(postId: Long?, baseline: PostEditDraft? = null) = listSaver<PostEditDraft, Any>(
@@ -45,14 +46,23 @@ internal fun postEditDraftSaver(postId: Long?, baseline: PostEditDraft? = null) 
             } else {
                 fields
             }
+            val settings = restoreSettings(restored.drop(2))
+            val savedSettings = restoreSettings(fields.drop(2))
+            val visibilityReset = baseline != null && settings.status == "private" && settings.password.isNotBlank() &&
+                (savedSettings.status != "private" || savedSettings.password.isBlank())
             PostEditDraft(
                 title = restored[0] as String,
                 body = restored[1] as String,
                 confirmDiscard = it[3] as Boolean,
-                confirmPublish = it[4] as Boolean,
+                confirmPublish = it[4] as Boolean && !visibilityReset,
                 codeMode = it.getOrNull(5) as? Boolean ?: false,
-                settings = restoreSettings(restored.drop(2)),
+                settings = if (visibilityReset && baseline != null) {
+                    settings.copy(status = baseline.settings.status, password = baseline.settings.password)
+                } else {
+                    settings
+                },
                 bodyRebasedOnRestore = restored[1] != it[2],
+                visibilityResetOnRestore = visibilityReset,
             )
         } else {
             null
