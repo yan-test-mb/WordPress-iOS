@@ -105,10 +105,13 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     var showUploads by rememberSaveable { mutableStateOf(false) }
     var captureUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var sourceError by rememberSaveable { mutableStateOf<Int?>(null) }
-    fun enqueue(uris: List<Uri>) {
+    fun enqueue(uris: List<Uri>, captured: Boolean = false) {
         library.enqueueUploads(uris.distinct().map { uri ->
-            MediaUploadInput(uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')) {
-                resolver.mediaUpload(uri)
+            MediaUploadInput(
+                name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':'),
+                release = if (captured) ({ resolver.delete(uri, null, null); Unit }) else null,
+            ) {
+                resolver.mediaUpload(uri).let { if (captured) it.copy(localPreview = null) else it }
             }
         })
     }
@@ -123,14 +126,14 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
         picking = false
         captureUri?.let { uri ->
-            if (taken) enqueue(listOf(uri)) else resolver.delete(uri, null, null)
+            if (taken) enqueue(listOf(uri), captured = true) else resolver.delete(uri, null, null)
         }
         captureUri = null
     }
     val videoCamera = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { taken ->
         picking = false
         captureUri?.let { uri ->
-            if (taken) enqueue(listOf(uri)) else resolver.delete(uri, null, null)
+            if (taken) enqueue(listOf(uri), captured = true) else resolver.delete(uri, null, null)
         }
         captureUri = null
     }

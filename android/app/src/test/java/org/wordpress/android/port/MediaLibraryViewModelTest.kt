@@ -70,12 +70,14 @@ class MediaLibraryViewModelTest {
         }
         val library = viewModel()
         library.open(media)
-        fun input(name: String) = MediaUploadInput(name) {
+        val released = mutableListOf<String>()
+        fun input(name: String) = MediaUploadInput(name, release = { released.add(name) }) {
             MediaUpload(name, "image/jpeg", { byteArrayOf(1).inputStream() }, size = 1)
         }
 
         library.enqueueUploads(listOf(input("first.jpg"), input("retry.jpg"), input("remove.jpg")))
         assertEquals(listOf("first.jpg"), completed)
+        assertEquals(listOf("first.jpg"), released)
         val (retry, remove) = library.state.uploads
         assertEquals(listOf(MediaUploadStatus.Failed, MediaUploadStatus.Failed), library.state.uploads.map { it.status })
 
@@ -83,6 +85,7 @@ class MediaLibraryViewModelTest {
         library.retryUpload(retry.id)
         library.removeUpload(remove.id)
         assertEquals(listOf("first.jpg", "retry.jpg"), completed)
+        assertEquals(listOf("first.jpg", "retry.jpg", "remove.jpg"), released)
         assertTrue(library.state.uploads.isEmpty())
     }
 

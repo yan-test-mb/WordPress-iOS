@@ -30,6 +30,7 @@ internal enum class MediaUploadStatus { Queued, Uploading, Failed }
 
 internal data class MediaUploadInput(
     val name: String? = null,
+    val release: (() -> Unit)? = null,
     val load: () -> MediaUpload,
 )
 
@@ -52,14 +53,14 @@ internal class MediaLibraryViewModel(
         private set
 
     fun open(repository: MediaRepository) {
+        close()
         this.repository = repository
-        uploadInputs.clear()
-        state = MediaLibraryState()
         refresh()
     }
 
     fun close() {
         repository = null
+        uploadInputs.values.forEach { it.release?.invoke() }
         uploadInputs.clear()
         state = MediaLibraryState()
     }
@@ -127,7 +128,10 @@ internal class MediaLibraryViewModel(
     fun upload(file: () -> MediaUpload) = enqueueUploads(listOf(MediaUploadInput(load = file)))
 
     fun enqueueUploads(inputs: List<MediaUploadInput>) {
-        if (repository == null) return
+        if (repository == null) {
+            inputs.forEach { it.release?.invoke() }
+            return
+        }
         val rows = inputs.map { input ->
             val id = nextUploadId++
             uploadInputs[id] = input
@@ -146,7 +150,7 @@ internal class MediaLibraryViewModel(
 
     fun removeUpload(id: Long) {
         if (state.uploads.none { it.id == id && it.status == MediaUploadStatus.Failed }) return
-        uploadInputs.remove(id)
+        uploadInputs.remove(id)?.release?.invoke()
         state = state.copy(uploads = state.uploads.filterNot { it.id == id }, error = null)
     }
 
@@ -188,7 +192,7 @@ internal class MediaLibraryViewModel(
                     uploaded = item.label,
                     uploads = state.uploads.filterNot { it.id == row.id },
                 )
-                uploadInputs.remove(row.id)
+                uploadInputs.remove(row.id)?.release?.invoke()
             },
             onFailure = { error ->
                 updateUpload(row.id) { it.copy(status = MediaUploadStatus.Failed, error = error) }
