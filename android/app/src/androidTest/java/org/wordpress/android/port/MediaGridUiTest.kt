@@ -1,0 +1,93 @@
+package org.wordpress.android.port
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.lifecycle.lifecycleScope
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertFalse
+import org.junit.Rule
+import org.junit.Test
+
+class MediaGridUiTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun scrollingAndPullingLoadMediaAndSearchUsesFilenames() {
+        val media = DemoMedia()
+        repeat(57) { media.upload(image("sample-$it.jpg")) }
+        val library = MediaLibraryViewModel(compose.activity.lifecycleScope)
+        compose.runOnUiThread { library.open(media) }
+        compose.setContent { MediaLibraryScreen(library) {} }
+
+        compose.waitUntil(5_000) { library.state.items.size == 30 && !library.state.busy }
+        val grid = compose.onNode(hasScrollToIndexAction())
+        grid.performScrollToIndex(32)
+        compose.waitUntil(5_000) { library.state.items.size >= 60 && !library.state.busy }
+        compose.onNodeWithText("Load more media").assertDoesNotExist()
+
+        grid.performScrollToIndex(0)
+        compose.runOnIdle { media.upload(image("new-refresh.jpg")) }
+        compose.onNodeWithText("new-refresh").assertDoesNotExist()
+        grid.performTouchInput { swipeDown(startY = height / 5f, endY = height * 0.9f) }
+        compose.waitUntil(5_000) { library.state.items.firstOrNull()?.fileName == "new-refresh.jpg" && !library.state.busy }
+        compose.onNodeWithText("new-refresh").assertIsDisplayed()
+
+        compose.onNodeWithText("Filter: All").performClick()
+        compose.onNodeWithText("Documents").performClick()
+        compose.waitUntil(5_000) { library.state.filter == MediaKind.Document && !library.state.busy }
+        compose.onNodeWithText("Site guide").assertIsDisplayed()
+        val search = compose.onNode(hasSetTextAction() and hasText("Search media"))
+        search.performTextReplacement("welcome.mp4")
+        compose.waitUntil(5_000) { library.state.items.singleOrNull()?.fileName == "welcome.mp4" && !library.state.busy }
+        compose.onNodeWithText("Welcome video").assertIsDisplayed()
+        compose.onNodeWithText("0:08").assertIsDisplayed()
+        compose.onNodeWithText("new-refresh").assertDoesNotExist()
+        search.performTextReplacement("missing.jpg")
+        compose.waitUntil(5_000) { library.state.query == "missing.jpg" && !library.state.busy }
+        compose.onNodeWithText("No Results for “missing.jpg”").assertIsDisplayed()
+        compose.onNodeWithText("Check the spelling or try a new search.").assertIsDisplayed()
+    }
+
+    private fun image(name: String) = MediaUpload(name, "image/jpeg", { byteArrayOf(1).inputStream() })
+
+    @Test
+    fun backLeavesTheGridDuringASlowSearch() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val media = object : MediaRepository by DemoMedia() {
+            override fun search(offset: Int, kind: MediaKind?, query: String): MediaPage {
+                started.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                return MediaPage(emptyList())
+            }
+        }
+        val library = MediaLibraryViewModel(compose.activity.lifecycleScope)
+        compose.runOnUiThread { library.open(media) }
+        compose.setContent {
+            MediaLibraryScreen(library) {
+                assertFalse(library.back())
+                library.close()
+            }
+        }
+        try {
+            compose.waitUntil(5_000) { !library.state.busy }
+            compose.onNode(hasSetTextAction() and hasText("Search media")).performTextReplacement("slow.jpg")
+            compose.waitUntil(5_000) { started.count == 0L && library.state.busy }
+            compose.onNodeWithText("Back to posts").performClick()
+            compose.waitUntil(5_000) { !library.state.busy && library.state.query.isEmpty() }
+        } finally {
+            release.countDown()
+        }
+    }
+}
