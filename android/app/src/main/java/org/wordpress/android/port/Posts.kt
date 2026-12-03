@@ -1,0 +1,65 @@
+package org.wordpress.android.port
+
+import android.content.SharedPreferences
+import java.time.Instant
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class Post(
+    val id: Long,
+    val title: String,
+    val body: String,
+    val status: String = "draft",
+    val preview: String = body,
+    val displayTitle: String = title,
+    val isEditable: Boolean = true,
+    val dateGmt: Instant? = null,
+)
+
+data class PostPage(val posts: List<Post>, val hasMore: Boolean = false)
+
+interface Posts {
+    fun list(page: Int): PostPage
+    fun open(id: Long): Post
+    fun save(previous: Post?, title: String, body: String, status: String?): Post
+}
+
+class DemoPosts(private val storage: SharedPreferences) : Posts {
+    private fun all(): List<Post> {
+        val saved = storage.getString("posts", null) ?: return listOf(
+            Post(2, "Your first draft", "<p>This draft is ready to edit.</p>"),
+            Post(
+                1,
+                "Hello, WordPress!",
+                "<p>This is a sample post. Open it, or create a draft of your own.</p>",
+                "publish",
+            ),
+        )
+        val posts = JSONArray(saved)
+        return List(posts.length()) { index ->
+            val post = posts.getJSONObject(index)
+            Post(post.getLong("id"), post.getString("title"), post.getString("body"), post.getString("status"))
+        }
+    }
+
+    override fun list(page: Int): PostPage = PostPage(all())
+
+    override fun open(id: Long): Post = all().first { it.id == id }
+
+    override fun save(previous: Post?, title: String, body: String, status: String?): Post {
+        val posts = all()
+        val current = previous?.let { original -> posts.first { it.id == original.id } }
+        val post = Post(
+            id = previous?.id ?: ((posts.maxOfOrNull { it.id } ?: 0) + 1),
+            title = if (current != null && title == previous?.title) current.title else title,
+            body = if (current != null && body == previous?.body) current.body else body,
+            status = status ?: current?.status ?: "draft",
+        )
+        val saved = JSONArray()
+        (listOf(post) + posts.filterNot { it.id == post.id }).forEach {
+            saved.put(JSONObject().put("id", it.id).put("title", it.title).put("body", it.body).put("status", it.status))
+        }
+        check(storage.edit().putString("posts", saved.toString()).commit()) { "Could not save the demo post." }
+        return post
+    }
+}
