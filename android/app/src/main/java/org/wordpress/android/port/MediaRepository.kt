@@ -36,6 +36,7 @@ internal data class MediaMetadata(
     val title: String,
     val caption: String = "",
     val altText: String = "",
+    val description: String = "",
 )
 
 internal data class MediaItem(
@@ -48,6 +49,7 @@ internal data class MediaItem(
     val uploadedAt: LocalDateTime? = null,
     val width: Int? = null,
     val height: Int? = null,
+    val sizeBytes: Long? = null,
     val durationSeconds: Int? = null,
 ) {
     val kind: MediaKind get() = MediaKind.fromMimeType(mimeType)
@@ -110,6 +112,7 @@ internal data class MediaUpload(
 )
 
 internal interface MediaRepository {
+    fun mediaAuthorization(url: HttpUrl): String? = null
     fun list(offset: Int, kind: MediaKind?): MediaPage
     fun search(offset: Int, kind: MediaKind?, query: String): MediaPage
     fun get(id: Long): MediaItem? = null
@@ -124,6 +127,16 @@ internal class WordPressMedia(
     private val wordpressCom: Boolean,
     private val endpoint: (String) -> HttpUrl,
 ) : MediaRepository {
+    override fun mediaAuthorization(url: HttpUrl): String? {
+        val host = url.host
+        val wordpressHost = host == "wordpress.com" || host.endsWith(".wordpress.com") ||
+            host == "wp.com" || host.endsWith(".wp.com")
+        return authorization.takeIf {
+            wordpressCom && wordpressHost && url.isHttps && url.port == 443 &&
+                url.username.isEmpty() && url.password.isEmpty()
+        }
+    }
+
     override fun list(offset: Int, kind: MediaKind?): MediaPage = load(offset, kind, "", null)
 
     override fun search(offset: Int, kind: MediaKind?, query: String): MediaPage = load(offset, kind, query, null)
@@ -169,6 +182,7 @@ internal class WordPressMedia(
             if (metadata.title != item.metadata.title) put("title", metadata.title)
             if (metadata.caption != item.metadata.caption) put("caption", metadata.caption)
             if (metadata.altText != item.metadata.altText) put("alt_text", metadata.altText)
+            if (metadata.description != item.metadata.description) put("description", metadata.description)
         }
         val response = request(editRequest("media/${item.id}").post(params.toString().toRequestBody(JSON)))
         return parseItem(JSONObject(response.body))
@@ -237,6 +251,7 @@ internal class WordPressMedia(
                     title = data.optJSONObject("title")?.optString("raw").orEmpty(),
                     caption = data.optJSONObject("caption")?.optString("raw").orEmpty(),
                     altText = data.optString("alt_text"),
+                    description = data.optJSONObject("description")?.optString("raw").orEmpty(),
                 ),
                 fileName = fileName,
                 mimeType = data.optString("mime_type"),
@@ -249,6 +264,8 @@ internal class WordPressMedia(
                 },
                 width = details?.optInt("width")?.takeIf { it > 0 },
                 height = details?.optInt("height")?.takeIf { it > 0 },
+                sizeBytes = details?.optLong("filesize", -1)?.takeIf { it >= 0 }
+                    ?: data.optLong("filesize", -1).takeIf { it >= 0 },
                 durationSeconds = details?.optInt("length")?.takeIf { it > 0 },
             )
         }
@@ -317,6 +334,7 @@ internal class DemoMedia : MediaRepository {
             fileName = file.fileName,
             mimeType = file.mimeType,
             thumbnail = file.localPreview,
+            sizeBytes = file.size.takeIf { it >= 0 },
             uploadedAt = LocalDateTime.now(),
         ).also { items.add(0, it) }
     }
