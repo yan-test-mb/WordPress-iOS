@@ -7,6 +7,7 @@
     <string name="custom_posts_edit_item">Edit item</string>
     <string name="custom_posts_draft_saved">Draft saved.</string>
     <string name="custom_posts_published">Post published.</string>
+    <string name="post_updated_notice">Post updated.</string>
     <string name="custom_posts_item">item</string>
     <string name="custom_posts_publish_confirmation">Publish this %1$s?</string>
     <string name="custom_posts_empty">No items in this filter.</string>

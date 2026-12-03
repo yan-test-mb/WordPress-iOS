@@ -229,8 +229,11 @@ internal fun BlockEditorScreen(
     }
 
     val allowQuickPublish = post == null || post.status == "draft"
-    val canSave = !busy && (draft.title.isNotBlank() || currentBody.isNotBlank() ||
-        customType != null && customType.supports("excerpt") && draft.settings.excerpt.isNotBlank())
+    val isUpdatingPublished = post?.status == "publish" && draft.settings.status == "publish"
+    val canSave = !busy && (!isUpdatingPublished || hasChanges) && (
+        draft.title.isNotBlank() || currentBody.isNotBlank() ||
+            customType != null && customType.supports("excerpt") && draft.settings.excerpt.isNotBlank()
+        )
     val stats = remember(blocks, draft.codeMode, draft.body) {
         val targetBlocks = if (draft.codeMode) GutenbergCodec.parse(draft.body) else blocks
         GutenbergCodec.stats(targetBlocks)
