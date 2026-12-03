@@ -11,7 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal class WordPressNotifications(
-    private val accessToken: String,
+    private val accessToken: () -> String,
     private val root: HttpUrl = "https://public-api.wordpress.com/rest/v1.1/".toHttpUrl(),
     client: OkHttpClient = OkHttpClient(),
 ) : Notifications {
@@ -63,7 +63,7 @@ internal class WordPressNotifications(
         val request = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
-            .header("Authorization", "Bearer $accessToken")
+            .header("Authorization", "Bearer ${accessToken()}")
             .apply { body?.let { post(it.toString().toRequestBody(JSON)) } }
             .build()
         return http.newCall(request).execute().use { response ->

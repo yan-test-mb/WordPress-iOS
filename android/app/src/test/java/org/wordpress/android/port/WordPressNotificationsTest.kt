@@ -21,7 +21,7 @@ class WordPressNotificationsTest {
     fun startServer() {
         server = MockWebServer()
         server.start()
-        api = WordPressNotifications("test-token", server.url("/rest/v1.1/"))
+        api = WordPressNotifications({ "test-token" }, server.url("/rest/v1.1/"))
     }
 
     @After
@@ -129,6 +129,21 @@ class WordPressNotificationsTest {
     fun authenticationFailureIsNotAnEmptyInbox() {
         server.enqueue(MockResponse().setResponseCode(401))
         assertEquals(401, assertThrows(WordPressRequestException::class.java, api::list).status)
+    }
+
+    @Test
+    fun requestsReadTheCurrentSessionToken() {
+        var token = "first-test-token"
+        val authenticated = WordPressNotifications({ token }, server.url("/rest/v1.1/"))
+        respond("""{"notes":[]}""")
+        respond("""{"notes":[]}""")
+
+        authenticated.list()
+        token = "second-test-token"
+        authenticated.list()
+
+        assertEquals("Bearer first-test-token", server.takeRequest().getHeader("Authorization"))
+        assertEquals("Bearer second-test-token", server.takeRequest().getHeader("Authorization"))
     }
 
     private fun respond(json: String) = server.enqueue(MockResponse().setBody(json.trimIndent()))

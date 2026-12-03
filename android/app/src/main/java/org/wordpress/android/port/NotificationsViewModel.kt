@@ -27,23 +27,21 @@ internal data class NotificationsState(
 internal class NotificationsViewModel : ViewModel() {
     private val demo = DemoNotifications()
     private var repository: Notifications? = null
-    private var token: String? = null
     private var loadGeneration = 0
 
     var state by mutableStateOf(NotificationsState())
         private set
 
-    fun enter(isDemo: Boolean, accessToken: String?) {
+    fun enter(isDemo: Boolean, accessToken: (() -> String)?) {
         val source = when {
             isDemo -> demo
-            accessToken.isNullOrBlank() -> null
-            accessToken == token && repository != null && repository !== demo -> repository
+            accessToken == null -> null
+            repository is WordPressNotifications -> repository
             else -> WordPressNotifications(accessToken)
         }
         if (source !== repository) {
             loadGeneration++
             repository = source
-            token = accessToken
             state = NotificationsState(available = source != null)
         }
         refresh()
@@ -52,7 +50,6 @@ internal class NotificationsViewModel : ViewModel() {
     fun close() {
         loadGeneration++
         repository = null
-        token = null
         state = NotificationsState()
     }
 
