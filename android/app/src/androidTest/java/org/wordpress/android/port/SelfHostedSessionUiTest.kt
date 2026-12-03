@@ -469,6 +469,24 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun restoringWithoutAViewModelKeepsAnUnsavedSelfHostedPost() {
+        withRestoredSession(customPostTransport(hasBooks = { false })) { scenario ->
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Unsaved article")
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor("Unsaved article")
+            compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+            compose.onNodeWithText("Save draft").performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun restoringWithoutAViewModelKeepsAnUnsavedCustomPost() {
         withRestoredSession(customPostTransport()) { scenario ->
             openNewBook()

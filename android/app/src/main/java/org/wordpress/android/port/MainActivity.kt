@@ -156,12 +156,12 @@ class MainActivity : ComponentActivity() {
             title = savedInstanceState?.getString(SITE_SETTINGS_TITLE),
             tagline = savedInstanceState?.getString(SITE_SETTINGS_TAGLINE),
         )
-        val customPostDraft = savedInstanceState?.getStringArrayList(CUSTOM_POST_DRAFT)
+        val selfHostedPostDraft = savedInstanceState?.getStringArrayList(CUSTOM_POST_DRAFT)
             ?.takeIf { it.size in 5..6 }
             ?.let { fields ->
                 val (site, username, token, type, filter) = fields
-                CustomPostDraftLocation(
-                    site, username, fields.getOrNull(5)?.toLongOrNull(), token, type, CustomPostFilter.valueOf(filter),
+                SelfHostedPostDraftLocation(
+                    site, username, fields.getOrNull(5)?.toLongOrNull(), token, type.ifEmpty { null }, CustomPostFilter.valueOf(filter),
                 )
             }
         val mediaSearch = savedInstanceState?.getString(SELF_HOSTED_MEDIA_SITE)?.let {
@@ -169,7 +169,7 @@ class MainActivity : ComponentActivity() {
         }
         notifications.restoreInboxState(savedInstanceState?.getBundle(NOTIFICATION_INBOX))
         posting.restoreSavedConnections(
-            settingsSite, settingsDraft, customPostDraft, mediaDetail, mediaSearch,
+            settingsSite, settingsDraft, selfHostedPostDraft, mediaDetail, mediaSearch,
             gateSite = savedInstanceState?.getString(SELF_HOSTED_GATE_SITE),
             statsGate = savedInstanceState?.getBoolean(SELF_HOSTED_STATS_GATE) == true,
         )
@@ -238,10 +238,10 @@ class MainActivity : ComponentActivity() {
             outState.putString(SITE_SETTINGS_TITLE, state.siteSettingsDraft.title)
             outState.putString(SITE_SETTINGS_TAGLINE, state.siteSettingsDraft.tagline)
         }
-        posting.customPostDraftLocation()?.let { draft ->
+        posting.selfHostedPostDraftLocation()?.let { draft ->
             outState.putStringArrayList(
                 CUSTOM_POST_DRAFT,
-                arrayListOf(draft.siteId, draft.username, draft.token, draft.typeSlug, draft.filter.name, draft.userId?.toString().orEmpty()),
+                arrayListOf(draft.siteId, draft.username, draft.token, draft.typeSlug.orEmpty(), draft.filter.name, draft.userId?.toString().orEmpty()),
             )
         }
         posting.selfHostedMediaSearch()?.let { (site, query) ->
@@ -448,7 +448,7 @@ internal fun WordPressApp(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    key(state.customPostDraftToken.takeIf { state.screen == Screen.Edit } ?: state.connectionId) {
+                    key(state.selfHostedPostDraftToken.takeIf { state.screen == Screen.Edit } ?: state.connectionId) {
                         when (state.screen) {
                             Screen.Connect -> ConnectScreen(
                                 checkNotNull(connectionForm), state, posting.wordPressComConfigured, openWordPressComSignIn,
