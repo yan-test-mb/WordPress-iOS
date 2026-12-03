@@ -1,6 +1,8 @@
 package org.wordpress.android.port
 
 import java.time.LocalDateTime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -20,18 +22,19 @@ import org.junit.Test
 class WordPressMediaTest {
     @Test
     fun loadsFilteredMediaFromTheAuthenticatedSiteWithPagingAndRawMetadata() = withSite { site, media ->
-        site.enqueue(ok("[$image]").addHeader("X-WP-TotalPages", "3"))
+        site.enqueue(ok("[$image]").addHeader("X-WP-Total", "70"))
 
-        val page = media.list(2, MediaKind.Image)
+        val page = media.list(30, MediaKind.Image)
 
         val request = site.takeRequest()
         assertEquals("/blog/", request.requestUrl?.encodedPath)
         assertEquals("/wp/v2/media", request.requestUrl?.queryParameter("rest_route"))
         assertEquals("edit", request.requestUrl?.queryParameter("context"))
-        assertEquals("2", request.requestUrl?.queryParameter("page"))
+        assertEquals("30", request.requestUrl?.queryParameter("offset"))
+        assertNull(request.requestUrl?.queryParameter("page"))
         assertEquals("image", request.requestUrl?.queryParameter("media_type"))
         assertEquals(Credentials.basic("writer", "testtoken"), request.getHeader("Authorization"))
-        assertTrue(page.hasMore)
+        assertEquals(31, page.nextOffset)
         val item = page.items.single()
         assertEquals(MediaMetadata("Sun & sea", "A raw <em>caption</em>", "A beach"), item.metadata)
         assertEquals("beach.jpg", item.fileName)
@@ -47,16 +50,40 @@ class WordPressMediaTest {
             $image,
             {"id":8,"mime_type":"application/pdf","source_url":"https://example.org/guide.pdf"},
             {"id":9,"mime_type":"text/plain","source_url":"https://example.org/readme.txt"}
-        ]"""))
+        ]""").addHeader("X-WP-Total", "4"))
 
-        assertEquals(listOf("guide.pdf", "readme.txt"), media.list(1, MediaKind.Document).items.map(MediaItem::fileName))
+        val page = media.list(0, MediaKind.Document)
+        assertEquals(listOf("guide.pdf", "readme.txt"), page.items.map(MediaItem::fileName))
+        assertEquals(3, page.nextOffset)
         assertNull(site.takeRequest().requestUrl?.queryParameter("media_type"))
+    }
+
+    @Test
+    fun resumesTheRestCollectionAtItsShiftedOffsetAfterDeletion() = withSite { site, media ->
+        fun response(ids: IntRange, total: Int) = ok(ids.joinToString(prefix = "[", postfix = "]") {
+            """{"id":$it,"mime_type":"image/jpeg"}"""
+        }).addHeader("X-WP-Total", total)
+        site.enqueue(response(1..30, 31))
+        site.enqueue(ok("""{"deleted":true}"""))
+        site.enqueue(response(31..31, 30))
+        val library = MediaLibraryViewModel(CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+
+        library.open(media)
+        assertEquals("0", site.takeRequest().requestUrl?.queryParameter("offset"))
+        library.select(library.state.items.last())
+        library.delete()
+        assertEquals("DELETE", site.takeRequest().method)
+        library.loadMore()
+
+        assertEquals("29", site.takeRequest().requestUrl?.queryParameter("offset"))
+        assertEquals((1L..29).toList() + 31L, library.state.items.map(MediaItem::id))
+        assertNull(library.state.nextOffset)
     }
 
     @Test
     fun editsRawMetadataUploadsMultipartAndPermanentlyDeletesTheSelectedAttachment() = withSite { site, media ->
         site.enqueue(ok("[$image]"))
-        val before = media.list(1, null).items.single()
+        val before = media.list(0, null).items.single()
         site.takeRequest()
         val changes = MediaMetadata("Updated", "", "New alt")
         val updated = image.replace("Sun & sea", "Updated").replace("A raw <em>caption</em>", "").replace("A beach", "New alt")
@@ -97,7 +124,7 @@ class WordPressMediaTest {
         assertEquals(2, site.requestCount)
 
         site.enqueue(MockResponse().setResponseCode(403))
-        assertEquals(403, assertThrows(WordPressRequestException::class.java) { media.list(1, null) }.status)
+        assertEquals(403, assertThrows(WordPressRequestException::class.java) { media.list(0, null) }.status)
     }
 
     @Test
@@ -119,7 +146,7 @@ class WordPressMediaTest {
         val site = WordPressComSite(123, "Example", "https://example.wordpress.com", true)
         val media = WordPressPosts.forWordPressCom(site, "test-token", client).mediaRepository()
 
-        assertEquals(7L, media.list(1, null).items.single().id)
+        assertEquals(7L, media.list(0, null).items.single().id)
     }
 
     private fun withSite(test: (MockWebServer, MediaRepository) -> Unit) {

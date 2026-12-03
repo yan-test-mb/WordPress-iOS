@@ -16,13 +16,14 @@ internal data class MediaLibraryState(
     val filter: MediaKind? = null,
     val items: List<MediaItem> = emptyList(),
     val selected: MediaItem? = null,
-    val page: Int = 0,
-    val hasMore: Boolean = false,
+    val nextOffset: Int? = null,
     val busy: Boolean = false,
     val uploading: Boolean = false,
     val error: String? = null,
     val uploaded: String? = null,
-)
+) {
+    val hasMore: Boolean get() = nextOffset != null
+}
 
 internal class MediaLibraryViewModel(
     private val scope: CoroutineScope,
@@ -43,25 +44,24 @@ internal class MediaLibraryViewModel(
         state = MediaLibraryState()
     }
 
-    fun refresh() = load(state.filter, 1)
+    fun refresh() = load(state.filter)
 
     fun filter(kind: MediaKind?) {
         if (state.busy || kind == state.filter) return
         state = MediaLibraryState(filter = kind)
-        load(kind, 1)
+        load(kind)
     }
 
     fun loadMore() {
-        if (state.hasMore) load(state.filter, state.page + 1)
+        state.nextOffset?.let { load(state.filter, it) }
     }
 
-    private fun load(kind: MediaKind?, page: Int) = work(
-        action = { list(page, kind) },
+    private fun load(kind: MediaKind?, offset: Int? = null) = work(
+        action = { list(offset ?: 0, kind) },
         onSuccess = { result ->
             state = state.copy(
-                page = page,
-                items = if (page == 1) result.items else (state.items + result.items).distinctBy(MediaItem::id),
-                hasMore = result.hasMore,
+                items = if (offset == null) result.items else (state.items + result.items).distinctBy(MediaItem::id),
+                nextOffset = result.nextOffset,
             )
         },
     )
@@ -95,7 +95,11 @@ internal class MediaLibraryViewModel(
         work(
             action = { delete(item.id) },
             onSuccess = {
-                state = state.copy(selected = null, items = state.items.filterNot { it.id == item.id })
+                state = state.copy(
+                    selected = null,
+                    items = state.items.filterNot { it.id == item.id },
+                    nextOffset = state.nextOffset?.let { (it - 1).coerceAtLeast(0) },
+                )
             },
         )
     }
@@ -105,8 +109,10 @@ internal class MediaLibraryViewModel(
         action = { upload(file()) },
         onSuccess = { item ->
             val visible = state.filter == null || state.filter == item.kind
+            val queryKind = state.filter.queryKind()
             state = state.copy(
                 items = if (visible) (listOf(item) + state.items).distinctBy(MediaItem::id) else state.items,
+                nextOffset = state.nextOffset?.let { if (queryKind == null || queryKind == item.kind) it + 1 else it },
                 uploaded = item.label,
             )
         },

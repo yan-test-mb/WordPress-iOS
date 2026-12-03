@@ -51,7 +51,11 @@ internal data class MediaItem(
     val label: String get() = metadata.title.ifBlank { fileName }
 }
 
-internal data class MediaPage(val items: List<MediaItem>, val hasMore: Boolean = false)
+internal data class MediaPage(val items: List<MediaItem>, val nextOffset: Int? = null)
+
+private const val MEDIA_PAGE_SIZE = 30
+
+internal fun MediaKind?.queryKind(): MediaKind? = takeUnless { it == MediaKind.Document }
 
 internal data class MediaUpload(
     val fileName: String,
@@ -62,7 +66,7 @@ internal data class MediaUpload(
 )
 
 internal interface MediaRepository {
-    fun list(page: Int, kind: MediaKind?): MediaPage
+    fun list(offset: Int, kind: MediaKind?): MediaPage
     fun update(item: MediaItem, metadata: MediaMetadata): MediaItem
     fun delete(id: Long)
     fun upload(file: MediaUpload): MediaItem
@@ -74,21 +78,21 @@ internal class WordPressMedia(
     private val wordpressCom: Boolean,
     private val endpoint: (String) -> HttpUrl,
 ) : MediaRepository {
-    override fun list(page: Int, kind: MediaKind?): MediaPage {
+    override fun list(offset: Int, kind: MediaKind?): MediaPage {
         val url = endpoint("media").newBuilder()
             .addQueryParameter("context", "edit")
-            .addQueryParameter("per_page", "30")
-            .addQueryParameter("page", page.toString())
+            .addQueryParameter("per_page", MEDIA_PAGE_SIZE.toString())
+            .addQueryParameter("offset", offset.toString())
             .apply {
-                if (kind != null && kind != MediaKind.Document) {
-                    addQueryParameter("media_type", kind.name.lowercase())
-                }
+                kind.queryKind()?.let { addQueryParameter("media_type", it.name.lowercase()) }
             }
             .build()
         val response = request(Request.Builder().url(url))
         val items = JSONArray(response.body)
         val decoded = List(items.length()) { parseItem(items.getJSONObject(it)) }
-        return MediaPage(decoded.filter { kind == null || kind == it.kind }, page < response.totalPages)
+        val end = offset + decoded.size
+        val more = response.totalItems?.let { end < it } ?: (decoded.size == MEDIA_PAGE_SIZE)
+        return MediaPage(decoded.filter { kind == null || kind == it.kind }, end.takeIf { more && decoded.isNotEmpty() })
     }
 
     override fun update(item: MediaItem, metadata: MediaMetadata): MediaItem {
@@ -130,11 +134,11 @@ internal class WordPressMedia(
         val request = builder.header("Accept", "application/json").header("Authorization", authorization).build()
         return client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw WordPressRequestException(response.code, wordpressCom)
-            Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
+            Reply(response.body?.string().orEmpty(), response.header("X-WP-Total")?.toIntOrNull())
         }
     }
 
-    private data class Reply(val body: String, val totalPages: Int)
+    private data class Reply(val body: String, val totalItems: Int?)
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
@@ -183,10 +187,12 @@ internal class DemoMedia : MediaRepository {
     )
     private var nextId = 5L
 
-    override fun list(page: Int, kind: MediaKind?): MediaPage {
-        val matches = items.filter { kind == null || it.kind == kind }
-        val end = page * 30
-        return MediaPage(matches.drop(end - 30).take(30), end < matches.size)
+    override fun list(offset: Int, kind: MediaKind?): MediaPage {
+        val queryKind = kind.queryKind()
+        val matches = items.filter { queryKind == null || it.kind == queryKind }
+        val batch = matches.drop(offset).take(MEDIA_PAGE_SIZE)
+        val end = offset + batch.size
+        return MediaPage(batch.filter { kind == null || kind == it.kind }, end.takeIf { it < matches.size })
     }
 
     override fun update(item: MediaItem, metadata: MediaMetadata): MediaItem {

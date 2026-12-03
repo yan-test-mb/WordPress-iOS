@@ -61,8 +61,8 @@ class MediaLibraryViewModelTest {
     fun loadsLaterPagesWhenTheFirstPageContainsNoMatchingDocuments() {
         val document = MediaItem(9, MediaMetadata("Guide"), "guide.txt", "text/plain")
         val repository = object : MediaRepository by DemoMedia() {
-            override fun list(page: Int, kind: MediaKind?): MediaPage =
-                if (page == 1) MediaPage(emptyList(), hasMore = true) else MediaPage(listOf(document))
+            override fun list(offset: Int, kind: MediaKind?): MediaPage =
+                if (offset == 0) MediaPage(emptyList(), nextOffset = 30) else MediaPage(listOf(document))
         }
         val library = viewModel()
         library.open(repository)
@@ -77,37 +77,32 @@ class MediaLibraryViewModelTest {
 
     @Test
     fun deletingAnItemKeepsLoadedPagesAndTheNextPageCursor() {
-        val items = (1L..3).map { id -> MediaItem(id, MediaMetadata("Item $id"), "image-$id.png", "image/png") }
-        val requestedPages = mutableListOf<Int>()
-        val deletedIds = mutableListOf<Long>()
-        val repository = object : MediaRepository by DemoMedia() {
-            override fun list(page: Int, kind: MediaKind?): MediaPage {
-                requestedPages.add(page)
-                return MediaPage(listOf(items[page - 1]), hasMore = page < items.size)
-            }
-
-            override fun delete(id: Long) {
-                deletedIds.add(id)
-            }
+        val repository = DemoMedia()
+        repeat(57) { index ->
+            repository.upload(MediaUpload("image-$index.png", "image/png", { byteArrayOf(1).inputStream() }))
         }
         val library = viewModel()
         library.open(repository)
         library.loadMore()
-        library.select(library.state.items.first())
+        val loaded = library.state.items
+        assertEquals(60, loaded.size)
+        assertEquals(60, library.state.nextOffset)
+        val audio = loaded.last()
+        assertEquals("Audio introduction", audio.label)
+        library.select(audio)
 
         library.delete()
 
-        assertEquals(listOf(1L), deletedIds)
         assertNull(library.state.selected)
-        assertEquals(listOf(items[1]), library.state.items)
-        assertEquals(2, library.state.page)
+        assertEquals(loaded.dropLast(1), library.state.items)
+        assertEquals(59, library.state.nextOffset)
         assertTrue(library.state.hasMore)
-        assertEquals(listOf(1, 2), requestedPages)
 
         library.loadMore()
 
-        assertEquals(listOf(1, 2, 3), requestedPages)
-        assertEquals(items.drop(1), library.state.items)
+        val guide = library.state.items.last()
+        assertEquals("Site guide", guide.label)
+        assertEquals(loaded.dropLast(1) + guide, library.state.items)
         assertFalse(library.state.hasMore)
     }
 
