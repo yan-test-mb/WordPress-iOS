@@ -842,7 +842,13 @@ class PostingViewModel internal constructor(
         state = state.copy(search = null, refreshing = false)
     }
 
-    private fun runSearch(term: String, page: Int, delayMs: Long, pulled: Boolean = false) {
+    private fun runSearch(
+        term: String,
+        page: Int,
+        delayMs: Long,
+        pulled: Boolean = false,
+        reloadLoadedPages: Boolean = false,
+    ) {
         val session = activeSession ?: return
         val siteId = session.summary.id
         fun current() = state.search?.takeIf { it.term == term && state.site?.id == siteId }
@@ -851,11 +857,21 @@ class PostingViewModel internal constructor(
             delay(delayMs)
             current()?.let { state = state.copy(search = it.copy(loading = true, error = null), refreshing = pulled) }
             try {
-                val result = withContext(Dispatchers.IO) { offline.search(session.posts, page, term) }
+                val (loadedPage, result) = withContext(Dispatchers.IO) {
+                    var currentPage = if (reloadLoadedPages) 1 else page
+                    var results = offline.search(session.posts, currentPage, term)
+                    while (currentPage < page && results.hasMore) {
+                        val next = offline.search(session.posts, ++currentPage, term)
+                        results = next.copy(posts = (results.posts + next.posts).distinctBy(Post::id))
+                    }
+                    currentPage to results
+                }
                 val search = current() ?: return@launch
                 state = state.copy(search = search.copy(
-                    results = if (page > 1) (search.results + result.posts).distinctBy(Post::id) else result.posts,
-                    page = page,
+                    results = if (page > 1 && !reloadLoadedPages) {
+                        (search.results + result.posts).distinctBy(Post::id)
+                    } else result.posts,
+                    page = loadedPage,
                     hasMore = result.hasMore,
                     loading = false,
                     searched = true,
@@ -1051,7 +1067,9 @@ class PostingViewModel internal constructor(
                             if (post.id == conflict.local.id) result.post else post
                         }),
                     )
-                    search?.takeIf(PostSearch::active)?.let { runSearch(it.term, page = 1, delayMs = 0) }
+                    search?.takeIf(PostSearch::active)?.let {
+                        runSearch(it.term, page = it.page, delayMs = 0, reloadLoadedPages = true)
+                    }
                 }
                 updateConflict(conflict.local.id, result.post, result.conflict, openResolver = true)
             },
