@@ -51,11 +51,12 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     fun connect(site: String, username: String, password: String) = work(
         load = {
             val posts = WordPressPosts.connect(site, username, password)
+            val metadata = posts.siteMetadata()
             SiteSession(
-                SiteSummary(posts.siteAddress, posts.siteLabel, posts.siteAddress),
+                SiteSummary(posts.siteAddress, metadata.title, posts.siteAddress),
                 posts,
                 preferences = posts,
-                canManageSite = posts.canManageSite(),
+                canManageSite = metadata.canManageSite,
             )
         },
         update = ::addSite,

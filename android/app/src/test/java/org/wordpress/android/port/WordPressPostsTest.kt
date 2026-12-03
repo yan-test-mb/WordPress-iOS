@@ -338,11 +338,15 @@ class WordPressPostsTest {
                         assertEquals("title", request.url.queryParameter("_fields"))
                         reply(request, status, """{"title":"My site"}""")
                     }
+                    "/wp-json/" -> {
+                        assertEquals("name", request.url.queryParameter("_fields"))
+                        reply(request, 200, """{"name":"Alpha"}""")
+                    }
                     else -> error("Unexpected route: ${request.url}")
                 }
             }
             val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
-            assertEquals(canManage, posts.canManageSite())
+            assertEquals(SiteMetadata(if (status == 200) "My site" else "Alpha", canManage), posts.siteMetadata())
             assertEquals("writer", posts.account().username)
         }
     }

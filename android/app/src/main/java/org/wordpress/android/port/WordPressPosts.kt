@@ -23,11 +23,28 @@ class WordPressPosts private constructor(
     val siteLabel: String get() = site.host
     val siteAddress: String get() = site.toString()
 
-    fun canManageSite(): Boolean = try {
-        request("settings", "_fields" to "title")
-        true
-    } catch (error: IOException) {
-        error !is WordPressRequestException || error.status !in setOf(401, 403, 404)
+    internal fun siteMetadata(): SiteMetadata {
+        var canManageSite = true
+        val settingsTitle = try {
+            JSONObject(request("settings", "_fields" to "title").body).optString("title")
+        } catch (error: WordPressRequestException) {
+            canManageSite = error.status !in setOf(401, 403, 404)
+            ""
+        } catch (_: IOException) {
+            ""
+        } catch (_: JSONException) {
+            ""
+        }
+        val title = settingsTitle.ifBlank {
+            try {
+                JSONObject(request(null, "_fields" to "name").body).optString("name")
+            } catch (_: IOException) {
+                ""
+            } catch (_: JSONException) {
+                ""
+            }
+        }
+        return SiteMetadata(title.ifBlank { siteLabel }, canManageSite)
     }
 
     override fun settings(): SiteSettings = parseSettings(JSONObject(request("settings").body))
@@ -89,8 +106,8 @@ class WordPressPosts private constructor(
         ).body))
     }
 
-    private fun request(route: String, vararg query: Pair<String, String>, body: JSONObject? = null): Reply {
-        val url = endpoint(root, route).newBuilder().apply {
+    private fun request(route: String?, vararg query: Pair<String, String>, body: JSONObject? = null): Reply {
+        val url = (route?.let { endpoint(root, it) } ?: root).newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
         val request = Request.Builder()
