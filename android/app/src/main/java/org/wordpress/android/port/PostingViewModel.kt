@@ -138,6 +138,9 @@ class PostingViewModel internal constructor(
         state = state.copy(error = null)
     }
 
+    internal fun readerReblogMediaRepository(siteId: String): MediaRepository? =
+        (sessions[siteId]?.posts as? WordPressPosts)?.mediaRepository()
+
     internal fun saveReaderReblog(siteId: String, title: String, body: String, options: PostSaveOptions, onSaved: () -> Unit) {
         val posts = sessions[siteId]?.posts
         if (!state.signedInToWordPressCom || readerReblogSites.none { it.id == siteId } || posts == null) {

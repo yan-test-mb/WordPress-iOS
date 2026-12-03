@@ -1,11 +1,14 @@
 package org.wordpress.android.port
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onAllNodesWithText
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
@@ -280,6 +284,7 @@ class RevokedCredentialsUiTest {
         val activity = compose.activity
         val session = WordPressComSessionStore(activity)
         val saved = AtomicReference<JSONObject?>()
+        val requestedSiteMedia = AtomicBoolean()
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val body = when (request.url.encodedPath) {
@@ -293,6 +298,10 @@ class RevokedCredentialsUiTest {
                     "excerpt":"<p>Quote me.</p>","content":"Full source text"}}]}"""
                 "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
                 "/rest/v1.3/read/menu" -> "{}"
+                "/wp/v2/sites/8/media" -> {
+                    requestedSiteMedia.set(true)
+                    "[]"
+                }
                 "/wp/v2/sites/8/posts" -> {
                     check(request.method == "POST")
                     val buffer = Buffer()
@@ -336,6 +345,13 @@ class RevokedCredentialsUiTest {
             restoration.emulateSavedInstanceStateRestore()
             compose.onNodeWithText("New post").assertIsDisplayed()
             compose.onNodeWithText("Edited reblog").assertExists()
+            compose.onNodeWithText("+ Add block").performScrollTo().performClick()
+            compose.onNode(hasText("Image") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+            compose.onNodeWithText("From device").assertExists()
+            compose.onNodeWithText("Site Media").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithText("Choose image from Site Media").assertIsDisplayed()
+            compose.waitUntil("the selected site's media is requested", 5_000) { requestedSiteMedia.get() }
+            compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
             compose.onNodeWithText("Save draft").performScrollTo().performClick()
             waitFor("Reblog")
             compose.onNodeWithText("New post").assertDoesNotExist()

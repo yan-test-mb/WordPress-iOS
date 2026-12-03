@@ -279,6 +279,9 @@ internal fun WordPressApp(
                                 save = { title, body, options ->
                                     posting.saveReaderReblog(draft.siteId, title, body, options) { reblogDraft = null }
                                 },
+                                mediaRepository = remember(draft.siteId, state.sites, state.signedInToWordPressCom) {
+                                    posting.readerReblogMediaRepository(draft.siteId)
+                                },
                                 initialTitle = draft.title,
                                 initialBody = draft.body,
                                 savePasswordInDraft = false,
