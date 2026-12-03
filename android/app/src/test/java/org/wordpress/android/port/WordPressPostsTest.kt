@@ -115,6 +115,35 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun skipsUnreadableScheduledPagesAndResetsScheduledPagingOnRefresh() {
+        val first = JSONObject(draft).put("id", 7).put("status", "future").put("date_gmt", "2099-12-10T20:00:00")
+        val second = JSONObject(draft).put("id", 8).put("status", "future").put("date_gmt", "2099-12-11T20:00:00")
+        val scheduledRequests = mutableListOf<String>()
+        val transport = transport { request ->
+            if (request.url.encodedPath.endsWith("/users/me")) {
+                reply(request, 200, """{"id":1}""")
+            } else {
+                val status = request.url.queryParameter("status")
+                val page = requireNotNull(request.url.queryParameter("page"))
+                if (status == "future") scheduledRequests += page
+                when ("$status:$page") {
+                    "any:1" -> reply(request, 200, "[$second,$first]", pages = "3")
+                    "any:2", "any:3", "future:1" -> reply(request, 200, "[]", pages = "3")
+                    "future:2" -> reply(request, 200, "[$first]", pages = "3")
+                    "future:3" -> reply(request, 200, "[$second]", pages = "3")
+                    else -> error("Unexpected request: ${request.url}")
+                }
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "author", "token", transport)
+        assertEquals(listOf(7L), posts.list(1).posts.map(Post::id))
+        assertEquals(listOf(8L), posts.list(2).posts.map(Post::id))
+        assertTrue(posts.list(3).posts.isEmpty())
+        assertEquals(listOf(7L), posts.list(1).posts.map(Post::id))
+        assertEquals(listOf("1", "2", "3", "1", "2"), scheduledRequests)
+    }
+
+    @Test
     fun verifiesSessionAndLoadsPageAndRawPost() {
         val requests = mutableListOf<Request>()
         val listedDraft = JSONObject(draft).apply {

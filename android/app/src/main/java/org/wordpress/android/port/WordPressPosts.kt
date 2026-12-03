@@ -25,17 +25,13 @@ class WordPressPosts private constructor(
     private val listStatus: String = "any",
 ) : Posts {
     val siteLabel: String get() = root.host
-    private var scheduledPages: Int? = null
+    private var scheduledCursor: ScheduledCursor? = null
 
     override fun list(page: Int): PostPage {
         val mixed = listPosts(listStatus, page, "desc")
         if (listStatus != "any") return PostPage(mixed.posts, page < mixed.totalPages)
 
-        val scheduled = if (page == 1 || page <= (scheduledPages ?: Int.MAX_VALUE)) {
-            listPosts("future", page, "asc").also { scheduledPages = it.totalPages }.posts.iterator()
-        } else {
-            emptyList<Post>().iterator()
-        }
+        val scheduled = listScheduledPosts(page).iterator()
         val posts = buildList {
             for (post in mixed.posts) {
                 if (!post.isScheduled) add(post)
@@ -45,6 +41,22 @@ class WordPressPosts private constructor(
         }
         return PostPage(posts, page < mixed.totalPages)
     }
+
+    private fun listScheduledPosts(page: Int): List<Post> {
+        val cursor = scheduledCursor.takeUnless { page == 1 } ?: ScheduledCursor(page, Int.MAX_VALUE)
+        var nextPage = cursor.nextPage
+        var totalPages = cursor.totalPages
+        var posts = emptyList<Post>()
+        while (nextPage <= totalPages && posts.isEmpty()) {
+            val result = listPosts("future", nextPage++, "asc")
+            posts = result.posts
+            totalPages = result.totalPages
+        }
+        scheduledCursor = ScheduledCursor(nextPage, totalPages)
+        return posts
+    }
+
+    private data class ScheduledCursor(val nextPage: Int, val totalPages: Int)
 
     private fun listPosts(status: String, page: Int, order: String): ListedPosts {
         val response = request("posts", "context" to "view", "status" to status, "per_page" to "20",
