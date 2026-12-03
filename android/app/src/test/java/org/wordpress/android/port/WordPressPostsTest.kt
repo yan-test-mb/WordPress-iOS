@@ -86,6 +86,35 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun loadsOtherPostsAfterPublishingRemovesTheLastScheduledPage() {
+        val future = JSONObject(draft).put("status", "future")
+        val published = JSONObject(draft).put("status", "publish")
+        var didPublish = false
+        val transport = transport { request ->
+            when {
+                request.url.encodedPath.endsWith("/users/me") -> reply(request, 200, """{"id":1}""")
+                request.method == "POST" && request.url.encodedPath.endsWith("/posts/7") -> {
+                    didPublish = true
+                    reply(request, 200, published.toString())
+                }
+                request.url.queryParameter("page") == "1" -> reply(request, 200, "[$future]", pages = "2")
+                request.url.queryParameter("status") == "any" -> reply(request, 200, "[$published]", pages = "2")
+                request.url.queryParameter("status") == "future" && didPublish ->
+                    reply(request, 400, """{"code":"rest_post_invalid_page_number"}""")
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val first = posts.list(1)
+        assertTrue(first.hasMore)
+        assertEquals("publish", posts.save(first.posts.single(), "Draft & preview", "Content", "publish").status)
+
+        val next = posts.list(2)
+        assertEquals("publish", next.posts.single().status)
+        assertFalse(next.hasMore)
+    }
+
+    @Test
     fun verifiesSessionAndLoadsPageAndRawPost() {
         val requests = mutableListOf<Request>()
         val listedDraft = JSONObject(draft).apply {

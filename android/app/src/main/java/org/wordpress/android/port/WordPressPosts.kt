@@ -48,7 +48,8 @@ class WordPressPosts private constructor(
 
     private fun listPosts(status: String, page: Int, order: String): ListedPosts {
         val response = request("posts", "context" to "view", "status" to status, "per_page" to "20",
-            "page" to page.toString(), "orderby" to "date", "order" to order)
+            "page" to page.toString(), "orderby" to "date", "order" to order,
+            allowMissingPage = status == "future" && page > 1)
         val data = JSONArray(response.body)
         return ListedPosts(
             List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
@@ -123,7 +124,12 @@ class WordPressPosts private constructor(
         ).body))
     }
 
-    private fun request(route: String, vararg query: Pair<String, String>, body: JSONObject? = null): Reply {
+    private fun request(
+        route: String,
+        vararg query: Pair<String, String>,
+        body: JSONObject? = null,
+        allowMissingPage: Boolean = false,
+    ): Reply {
         val url = (wordpressComId?.let { root.resolve("wp/v2/sites/$it/$route")!! }
             ?: endpoint(root, route)).newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
@@ -135,6 +141,14 @@ class WordPressPosts private constructor(
             .apply { body?.let { post(it.toString().toRequestBody(JSON)) } }
             .build()
         client.newCall(request).execute().use { response ->
+            if (allowMissingPage && response.code == 400) {
+                val code = try {
+                    JSONObject(response.body?.string().orEmpty()).optString("code")
+                } catch (_: JSONException) {
+                    null
+                }
+                if (code == "rest_post_invalid_page_number") return Reply("[]", 0)
+            }
             if (!response.isSuccessful) throw WordPressRequestException(response.code, wordpressComId != null)
             return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
         }
