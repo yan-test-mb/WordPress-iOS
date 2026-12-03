@@ -55,7 +55,7 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONException
 
 @Composable
-internal fun StatsScreen(source: StatsSource?, back: () -> Unit) {
+internal fun StatsScreen(source: StatsSource?, back: () -> Unit, onCredentialsRejected: () -> Unit) {
     var insights by rememberSaveable { mutableStateOf(false) }
     var period by rememberSaveable { mutableStateOf(StatsPeriod.Week) }
     var offset by rememberSaveable { mutableStateOf(0L) }
@@ -102,7 +102,7 @@ internal fun StatsScreen(source: StatsSource?, back: () -> Unit) {
             Tab(selected = insights, onClick = { insights = true }, text = { Text(stringResource(R.string.stats_insights)) })
         }
         if (insights) {
-            Insights(source, refresh)
+            Insights(source, refresh, onCredentialsRejected)
         } else {
             Traffic(
                 source = source,
@@ -110,6 +110,7 @@ internal fun StatsScreen(source: StatsSource?, back: () -> Unit) {
                 period = period,
                 offset = offset,
                 metric = metric,
+                onCredentialsRejected = onCredentialsRejected,
                 onSelectPeriod = { item ->
                     if (item != period) {
                         period = item
@@ -142,13 +143,14 @@ private fun Traffic(
     period: StatsPeriod,
     offset: Long,
     metric: StatsMetric,
+    onCredentialsRejected: () -> Unit,
     onSelectPeriod: (StatsPeriod) -> Unit,
     onNavigate: (Long) -> Unit,
     onSelectMetric: (StatsMetric) -> Unit,
 ) {
     var retry by remember { mutableStateOf(0) }
     val range = period.range(source.today(), offset)
-    val traffic = statsResult(source, range, refresh, retry) { source.traffic(range) }
+    val traffic = statsResult(onCredentialsRejected, source, range, refresh, retry) { source.traffic(range) }
     Column(
         Modifier.fillMaxWidth().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -193,7 +195,7 @@ private fun Traffic(
         StatsRanking.entries.forEach { ranking ->
             key(ranking) {
                 var cardRetry by remember { mutableStateOf(0) }
-                val result = statsResult(source, range, refresh, cardRetry) { source.ranking(range, ranking) }
+                val result = statsResult(onCredentialsRejected, source, range, refresh, cardRetry) { source.ranking(range, ranking) }
                 StatsCard(stringResource(ranking.label)) {
                     StatsContent(result, { cardRetry++ }) { rows ->
                         if (rows.isEmpty()) {
@@ -214,11 +216,11 @@ private fun Traffic(
 }
 
 @Composable
-private fun Insights(source: StatsSource, refresh: Int) {
+private fun Insights(source: StatsSource, refresh: Int, onCredentialsRejected: () -> Unit) {
     var overviewRetry by remember { mutableStateOf(0) }
     var timeRetry by remember { mutableStateOf(0) }
-    val overview = statsResult(source, refresh, overviewRetry) { source.overview() }
-    val time = statsResult(source, refresh, timeRetry) { source.popularTime() }
+    val overview = statsResult(onCredentialsRejected, source, refresh, overviewRetry) { source.overview() }
+    val time = statsResult(onCredentialsRejected, source, refresh, timeRetry) { source.popularTime() }
     Column(
         Modifier.fillMaxWidth().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -344,7 +346,7 @@ private fun <T> StatsContent(result: Result<T>?, retry: () -> Unit, content: @Co
 }
 
 @Composable
-private fun <T> statsResult(vararg keys: Any, load: suspend () -> T): Result<T>? {
+private fun <T> statsResult(onCredentialsRejected: () -> Unit, vararg keys: Any, load: suspend () -> T): Result<T>? {
     var result by remember(*keys) { mutableStateOf<Result<T>?>(null) }
     LaunchedEffect(*keys) {
         result = try {
@@ -352,6 +354,7 @@ private fun <T> statsResult(vararg keys: Any, load: suspend () -> T): Result<T>?
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            if (error is StatsRequestException && error.credentialsRejected) onCredentialsRejected()
             Result.failure(error)
         }
     }
