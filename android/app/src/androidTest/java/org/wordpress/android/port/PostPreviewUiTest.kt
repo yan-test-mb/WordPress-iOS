@@ -82,6 +82,7 @@ class PostPreviewUiTest {
         val heading = compose.onNode(hasText("Formatting check") and hasAnyAncestor(preview))
         compose.onNodeWithContentDescription("Mobile preview").assertIsDisplayed()
         assertRichContent(preview)
+        heading.performScrollTo()
         for (device in listOf("Tablet", "Desktop", "Mobile")) {
             compose.onNodeWithText(device).performClick()
             compose.onNodeWithContentDescription("$device preview").assertIsDisplayed()
