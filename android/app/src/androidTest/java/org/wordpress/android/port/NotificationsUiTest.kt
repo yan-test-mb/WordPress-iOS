@@ -161,6 +161,24 @@ class NotificationsUiTest {
     }
 
     @Test
+    fun closingRevealedApprovalWithAFastSwipeDoesNotMarkCommentUnread() {
+        openDemoInbox()
+        val subject = "Reyansh Pawar commented on My Top 10 Pastry Recipes"
+        val row = compose.onNodeWithText(subject)
+        val unapprove = compose.onNodeWithText("Unapprove Comment")
+        row.performTouchInput { swipeLeft() }
+        unapprove.assertIsDisplayed()
+        row.performTouchInput { swipeRight(durationMillis = 100) }
+        unapprove.assertDoesNotExist()
+        val stillRead = SemanticsMatcher("offers Mark Unread") {
+            it.config.getOrElse(SemanticsActions.CustomActions) { emptyList() }.any { action ->
+                action.label == "Mark Unread"
+            }
+        }
+        compose.onNode(hasText(subject) and stillRead).assertIsDisplayed()
+    }
+
+    @Test
     fun trailingSwipeRevealsCommentApprovalButOnlyATapTogglesIt() {
         openDemoInbox()
         val comment = compose.onNodeWithText("Reyansh Pawar commented on My Top 10 Pastry Recipes")

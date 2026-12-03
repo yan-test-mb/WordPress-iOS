@@ -183,11 +183,11 @@ private fun NotificationRow(
             swipe.animateTo(NotificationSwipe.Resting)
         }
     }
-    LaunchedEffect(rowWidth, approvalLabel != null, approvalOffset) {
+    LaunchedEffect(rowWidth, approvalLabel != null, approvalOffset, revealed) {
         if (rowWidth > 0) {
             swipe.updateAnchors(DraggableAnchors {
                 NotificationSwipe.Resting at 0f
-                NotificationSwipe.MarkRead at rowWidth.toFloat()
+                if (!revealed) NotificationSwipe.MarkRead at rowWidth.toFloat()
                 if (approvalLabel != null) NotificationSwipe.ShowApproval at -approvalOffset.coerceAtMost(rowWidth.toFloat())
             })
         }
