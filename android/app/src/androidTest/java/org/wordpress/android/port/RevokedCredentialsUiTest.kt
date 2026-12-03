@@ -16,6 +16,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Credentials
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -49,12 +50,12 @@ class RevokedCredentialsUiTest {
         val activity = compose.activity
         val factory = viewModelFactory {
             initializer {
-                PostingViewModel(activity.application) { site, username, password ->
+                PostingViewModel(activity.application, WordPressComOAuth("", "", "")) { site, username, password ->
                     WordPressPosts.connect(site, username, password, transport)
                 }
             }
         }
-        compose.setContent { WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class]) }
+        compose.setContent { WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class]) {} }
 
         connect("oldpassword")
         waitFor("Cached post")
@@ -72,6 +73,70 @@ class RevokedCredentialsUiTest {
         connect("newpassword")
         waitFor("Fresh post")
         compose.onNodeWithText("Reconnect").assertDoesNotExist()
+    }
+
+    @Test
+    fun refreshAfterOAuthRevocationClearsTheTokenAndStartsSignInAgain() {
+        val activity = compose.activity
+        val session = WordPressComSessionStore(activity)
+        val redirectUri = "https://example.org/oauth2-callback"
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val oldToken = request.header("Authorization") == "Bearer old-token"
+            val (status, body) = when (request.url.encodedPath) {
+                "/oauth2/token" -> 200 to if (revoked.get()) """{"access_token":"new-token"}"""
+                    else """{"access_token":"old-token"}"""
+                "/rest/v1.1/me/sites" -> 200 to
+                    """{"sites":[{"ID":7,"name":"OAuth site","URL":"https://example.org","capabilities":{"edit_posts":true}}]}"""
+                "/wp/v2/sites/7/posts" -> if (revoked.get() && oldToken) {
+                    400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
+                } else {
+                    val title = if (oldToken) "Cached OAuth post" else "Fresh OAuth post"
+                    200 to """[{"id":1,"status":"publish","title":{"rendered":"$title"},"content":{"rendered":"Hello"}}]"""
+                }
+                else -> error("Unexpected route: ${request.url}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(status).message(status.toString()).body(body.toResponseBody()).build()
+        }.build()
+        session.clearToken()
+        session.clearPending()
+        try {
+            val factory = viewModelFactory {
+                initializer {
+                    PostingViewModel(activity.application, WordPressComOAuth("test-id", "test-secret", redirectUri, transport))
+                }
+            }
+            val posting = compose.runOnUiThread { ViewModelProvider(activity, factory)[PostingViewModel::class] }
+            var authorization: HttpUrl? = null
+            compose.setContent { WordPressApp(posting) { authorization = posting.startWordPressCom() } }
+            fun finishSignIn() = compose.runOnIdle {
+                val state = checkNotNull(authorization?.queryParameter("state"))
+                authorization = null
+                posting.finishWordPressCom("$redirectUri?code=test-code&state=$state")
+            }
+
+            compose.onNodeWithText("Sign in to WordPress.com").performClick()
+            finishSignIn()
+            waitFor("OAuth site")
+            compose.onNodeWithText("OAuth site").performClick()
+            waitFor("Cached OAuth post")
+            revoked.set(true)
+            compose.onNodeWithText("Refresh").performClick()
+
+            waitFor("Reconnect your site")
+            compose.onNodeWithText("WordPress.com no longer accepts this sign-in.", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("Cached OAuth post").assertDoesNotExist()
+            check(!session.hasToken())
+            compose.onNodeWithText("Reconnect").performClick()
+            finishSignIn()
+            waitFor("OAuth site")
+            compose.onNodeWithText("OAuth site").performClick()
+            waitFor("Fresh OAuth post")
+        } finally {
+            session.clearToken()
+            session.clearPending()
+        }
     }
 
     private fun connect(password: String) {

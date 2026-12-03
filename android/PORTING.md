@@ -4,7 +4,7 @@ The iOS workspace builds separate WordPress and Jetpack apps. Some tabs and APIs
 
 | iOS area | Source of truth | Independent Android work |
 | --- | --- | --- |
-| Login | `WordPress/Classes/Login/{SelfHostedSiteAuthenticator,WordPressDotComAuthenticator}.swift`; `Modules/Sources/WordPressKit/WordPressComRestApi.swift` | WordPress.com OAuth and site discovery; compared with iOS browser sign-in and account/site selection. |
+| Login | `WordPress/Classes/Login/{SelfHostedSiteAuthenticator,WordPressDotComAuthenticator}.swift`; `Modules/Sources/WordPressKit/WordPressComRestApi.swift` | Implemented: WordPress.com browser OAuth, encrypted session storage, site discovery, selection and local sign-out. Android uses a verified HTTPS App Link instead of iOS's callback scheme. Live account and simulator comparison require configured credentials and the callback domain; see [README.md](README.md#sign-in-to-wordpresscom). |
 | Sites and Me/settings | `WordPress/Classes/ViewRelated/System/Coordinators/MySitesCoordinator.swift`; `ViewRelated/Blog/` and `ViewRelated/Me/` under `WordPress/Classes/` | Multisite switching, site settings, and Me; compared with iOS site picker, settings, and account transitions. |
 | Posts | `WordPress/Classes/ViewRelated/Post/Controllers/PostListViewController.swift`; `WordPress/Classes/Services/PostRepository.swift` | Filters, pages, and post management; compared with iOS status tabs and post actions. |
 | Editor | `WordPress/Classes/ViewRelated/CustomPostTypes/PostEditorRouter.swift`; `ViewRelated/{Gutenberg,NewGutenberg,Aztec}/` under `WordPress/Classes/` | Block editing and publishing options; compared with iOS block round-trips and publishing flows. |

@@ -4,6 +4,18 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+fun oauthSetting(name: String) =
+    providers.gradleProperty(name).orElse(providers.environmentVariable(name)).getOrElse("").trim()
+
+fun buildConfigString(value: String) = "\"" + value.replace("\\", "\\\\")
+    .replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r") + "\""
+
+val wpComClientId = oauthSetting("WPCOM_CLIENT_ID")
+val wpComClientSecret = oauthSetting("WPCOM_CLIENT_SECRET")
+val wpComCallbackHost = oauthSetting("WPCOM_CALLBACK_HOST")
+    .takeIf { it.matches(Regex("([a-z0-9-]+\\.)+[a-z0-9-]+")) }.orEmpty()
+val wpComConfigured = listOf(wpComClientId, wpComClientSecret, wpComCallbackHost).all { it.isNotEmpty() }
+
 android {
     namespace = "org.wordpress.android.port"
     compileSdk = 35
@@ -15,10 +27,17 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "WPCOM_CLIENT_ID", buildConfigString(if (wpComConfigured) wpComClientId else ""))
+        buildConfigField("String", "WPCOM_CLIENT_SECRET", buildConfigString(if (wpComConfigured) wpComClientSecret else ""))
+        buildConfigField("String", "WPCOM_REDIRECT_URI", buildConfigString(
+            if (wpComConfigured) "https://$wpComCallbackHost/oauth2-callback" else "",
+        ))
+        manifestPlaceholders["wpComCallbackHost"] = if (wpComConfigured) wpComCallbackHost else "wordpress.invalid"
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
