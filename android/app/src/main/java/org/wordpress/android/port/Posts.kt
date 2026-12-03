@@ -33,6 +33,14 @@ data class Post(
     val featuredMediaId: Long = 0L,
 ) {
     val isScheduled: Boolean get() = status == "future"
+
+    internal val siteDateOffset: ZoneOffset?
+        get() {
+            val localAsUtc = siteDate?.toInstant(ZoneOffset.UTC) ?: return null
+            val utc = dateGmt ?: return null
+            return (localAsUtc.epochSecond - utc.epochSecond).takeIf { it in -64_800L..64_800L }
+                ?.let { ZoneOffset.ofTotalSeconds(it.toInt()) }
+        }
 }
 
 internal fun List<Post>.withScheduledPostsInOrder(): List<Post> {

@@ -51,6 +51,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -59,14 +60,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -238,6 +240,7 @@ internal fun WordPressApp(
     } else null
     val clockPreference = rememberClockPreference()
     var showNotifications by rememberSaveable { mutableStateOf(false) }
+    var scheduledOnly by rememberSaveable(state.connectionId) { mutableStateOf(false) }
     var showPublishedActions by rememberSaveable { mutableStateOf(false) }
     val publishNotice = remember { SnackbarHostState() }
     val publishedPost = state.publishedPost.takeIf { state.screen == Screen.Posts && !showNotifications }
@@ -329,6 +332,7 @@ internal fun WordPressApp(
                                 },
                                 initialTitle = draft.title,
                                 initialBody = draft.body,
+                                siteTimeZone = state.sites.firstOrNull { it.id == draft.siteId }?.timeZone,
                             )
                             return@Column
                         }
@@ -402,7 +406,10 @@ internal fun WordPressApp(
                             Screen.Me -> MeScreen(state, posting)
                             Screen.AccountSettings -> AccountSettingsScreen(state, posting)
                             Screen.AppSettings -> AppSettingsScreen(posting.appearance, posting::changeAppearance)
-                            Screen.Posts -> PostsScreen(state, posting, openNotifications, clockPreference)
+                            Screen.Posts -> PostsScreen(
+                                state, posting, openNotifications, clockPreference, scheduledOnly,
+                                onTabSelected = { scheduledOnly = it },
+                            )
                             Screen.Media -> MediaLibraryScreen(posting.mediaLibrary, posting::back)
                             Screen.Reconnect -> ReconnectScreen(state.reconnectWordPressCom) {
                                 posting.reconnect()
@@ -415,6 +422,7 @@ internal fun WordPressApp(
                             Screen.Edit -> key(if (state.customPostType == null) state.current?.id ?: state.demoCreationToken else null) {
                                 BlockEditorScreen(
                                     post = state.current,
+                                    siteTimeZone = state.site?.timeZone,
                                     busy = state.busy,
                                     back = posting::back,
                                     save = posting::save,
@@ -757,9 +765,16 @@ private fun PostsScreen(
     posting: PostingViewModel,
     openNotifications: () -> Unit,
     clockPreference: String?,
+    scheduledOnly: Boolean,
+    onTabSelected: (Boolean) -> Unit,
 ) {
     val type = state.customPostType
-    val posts = remember(state.posts, type) { if (type == null) state.posts.withScheduledPostsInOrder() else state.posts }
+    val posts = remember(state.posts, type, scheduledOnly) {
+        if (type != null) state.posts else {
+            val visiblePosts = if (scheduledOnly) state.posts.filter(Post::isScheduled) else state.posts
+            visiblePosts.withScheduledPostsInOrder()
+        }
+    }
     val search = state.search
     val showResults = search?.active == true
     PullToRefreshBox(
@@ -805,8 +820,17 @@ private fun PostsScreen(
                             }
                         }
                         TextButton(openNotifications, enabled = !state.busy) { Text(stringResource(R.string.notifications_title)) }
-                        if (state.posts.isEmpty() && !state.busy && state.error == null) {
-                            Text(emptyPostsMessage(state), Modifier.padding(vertical = 18.dp))
+                        SecondaryTabRow(selectedTabIndex = if (scheduledOnly) 1 else 0) {
+                            Tab(selected = !scheduledOnly, onClick = { onTabSelected(false) }, text = { Text("All posts") })
+                            Tab(selected = scheduledOnly, onClick = { onTabSelected(true) }, text = { Text("Scheduled") })
+                        }
+                        if (posts.isEmpty() && !state.busy && state.error == null) {
+                            val message = when {
+                                scheduledOnly && state.hasMore -> "No scheduled posts on the loaded pages."
+                                scheduledOnly -> "No scheduled posts yet."
+                                else -> emptyPostsMessage(state)
+                            }
+                            Text(message, Modifier.padding(vertical = 18.dp))
                         }
                     }
                 }
@@ -1033,9 +1057,7 @@ private fun Post.statusLabel(clockPreference: String?): String = when (status) {
 private fun Post.scheduledDateLabel(clockPreference: String?): String? {
     val localAsUtc = siteDate?.toInstant(ZoneOffset.UTC)
     val date = dateGmt ?: localAsUtc ?: return null
-    val offsetSeconds = localAsUtc?.let { it.epochSecond - date.epochSecond }
-        ?.takeIf { it in -64_800L..64_800L } ?: 0
-    val offset = ZoneOffset.ofTotalSeconds(offsetSeconds.toInt())
+    val offset = siteDateOffset ?: ZoneOffset.UTC
     val locale = LocalConfiguration.current.locales[0]
     val zone = TimeZone.getTimeZone(if (offset == ZoneOffset.UTC) "GMT" else "GMT${offset.id}")
     val value = Date.from(date)

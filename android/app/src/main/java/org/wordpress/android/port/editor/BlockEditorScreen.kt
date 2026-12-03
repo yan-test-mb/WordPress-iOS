@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -73,6 +74,7 @@ import org.wordpress.android.port.supports
 @Composable
 internal fun BlockEditorScreen(
     post: Post?,
+    siteTimeZone: ZoneId? = null,
     busy: Boolean,
     back: () -> Unit,
     save: (String, String, PostSaveOptions) -> Unit,
@@ -82,6 +84,7 @@ internal fun BlockEditorScreen(
     initialTitle: String = post?.title.orEmpty(),
     initialBody: String = post?.body.orEmpty(),
 ) {
+    val scheduleZone = siteTimeZone ?: post?.siteDateOffset ?: ZoneId.systemDefault()
     val customTypeName = customType?.name
     val hasTitle = customType.supports("title")
     val initialSettings = remember(post) { PostSettingsDraft.fromPost(post) }
@@ -118,6 +121,7 @@ internal fun BlockEditorScreen(
     var uploadingBlockImage by remember { mutableStateOf(false) }
     var mediaUploadError by remember { mutableStateOf<String?>(null) }
     var publishOverrideStatus by rememberSaveable { mutableStateOf<String?>(null) }
+    var publishOverrideDate by rememberSaveable { mutableStateOf<String?>(null) }
 
     var lastSavedPost by remember { mutableStateOf(post) }
     LaunchedEffect(post) {
@@ -199,11 +203,10 @@ internal fun BlockEditorScreen(
         }
     }
 
-    val buildSaveOptions = { targetStatus: String? ->
-        val settings = draft.settings
+    fun buildSaveOptions(targetStatus: String?, settings: PostSettingsDraft = draft.settings): PostSaveOptions {
         val effectiveStatus = targetStatus ?: settings.status
         val scheduledInstant = settings.parsedScheduledInstant()
-        PostSaveOptions(
+        return PostSaveOptions(
             status = effectiveStatus,
             dateGmt = scheduledInstant,
             clearDateGmt = scheduledInstant == null && effectiveStatus == "publish" && post?.dateGmt != null,
@@ -231,6 +234,7 @@ internal fun BlockEditorScreen(
             showSettings = true
         } else if (effectiveSettings.needsPrepublishingConfirmation(post?.status)) {
             publishOverrideStatus = effectiveStatus
+            publishOverrideDate = null
             draft = draft.copy(confirmPublish = true)
         } else {
             save(draft.title, currentBody, buildSaveOptions(effectiveStatus))
@@ -550,16 +554,23 @@ internal fun BlockEditorScreen(
 
     if (showSettings) {
         PostSettingsDialog(
-            initial = draft.settings,
+            zone = scheduleZone,
+            initial = publishOverrideDate?.let {
+                draft.settings.copy(status = "future", scheduledDateGmt = it)
+            } ?: draft.settings,
             choices = choices,
             savedSettings = initialSettings,
             customType = customType,
             mediaRepository = mediaRepository,
             onApply = { updated ->
                 draft = draft.copy(settings = updated)
+                publishOverrideDate = null
                 showSettings = false
             },
-            onDismiss = { showSettings = false },
+            onDismiss = {
+                publishOverrideDate = null
+                showSettings = false
+            },
         )
     }
 
@@ -685,9 +696,17 @@ internal fun BlockEditorScreen(
 
     if (draft.confirmPublish) {
         val statusToConfirm = publishOverrideStatus ?: draft.settings.status
-        val confirmSettings = draft.settings.copy(status = statusToConfirm)
+        val confirmSettings = draft.settings.copy(
+            status = statusToConfirm,
+            scheduledDateGmt = publishOverrideDate ?: draft.settings.scheduledDateGmt,
+        )
         PrepublishingDialog(
+            zone = scheduleZone,
             settings = confirmSettings,
+            onScheduleDate = {
+                publishOverrideStatus = "future"
+                publishOverrideDate = PostSettingsDraft.formatUtc(it)
+            },
             choices = choices,
             customType = customType,
             mediaRepository = mediaRepository,
@@ -702,10 +721,12 @@ internal fun BlockEditorScreen(
             onConfirm = {
                 draft = draft.copy(confirmPublish = false)
                 publishOverrideStatus = null
-                save(draft.title, currentBody, buildSaveOptions(statusToConfirm))
+                publishOverrideDate = null
+                save(draft.title, currentBody, buildSaveOptions(statusToConfirm, confirmSettings))
             },
             onDismiss = {
                 publishOverrideStatus = null
+                publishOverrideDate = null
                 draft = draft.copy(confirmPublish = false)
             },
         )
