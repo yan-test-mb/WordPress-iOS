@@ -71,6 +71,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -101,6 +102,7 @@ private const val DEMO_CREATION_TOKEN = "demoCreationToken"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
+    private val reader by viewModels<ReaderViewModel>()
     private val notifications by viewModels<NotificationsViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -115,15 +117,6 @@ class MainActivity : ComponentActivity() {
         handleWordPressComCallback(intent)
         posting.restoreSavedConnections()
         setContent {
-            val screen = posting.state.screen
-            SideEffect {
-                val orientation = if (screen == Screen.Connect && resources.configuration.smallestScreenWidthDp < 600) {
-                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                }
-                if (requestedOrientation != orientation) requestedOrientation = orientation
-            }
             val dark = when (posting.appearance) {
                 AppAppearance.System -> isSystemInDarkTheme()
                 AppAppearance.Light -> false
@@ -135,8 +128,17 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            WordPressApp(posting, notifications, dark, ::openWordPressComSignIn)
+            WordPressApp(posting, reader, notifications, dark, ::updateOrientation, ::openWordPressComSignIn)
         }
+    }
+
+    private fun updateOrientation(connectVisible: Boolean) {
+        val orientation = if (connectVisible && resources.configuration.smallestScreenWidthDp < 600) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        if (requestedOrientation != orientation) requestedOrientation = orientation
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -187,11 +189,18 @@ private val WordPressDarkColors = darkColorScheme(
 @Composable
 internal fun WordPressApp(
     posting: PostingViewModel,
+    reader: ReaderViewModel,
     notifications: NotificationsViewModel,
     dark: Boolean = false,
+    onConnectVisibilityChanged: (Boolean) -> Unit = {},
     openWordPressComSignIn: () -> Unit,
 ) {
     val state = posting.state
+    var showReader by rememberSaveable { mutableStateOf(false) }
+    SideEffect { onConnectVisibilityChanged(state.screen == Screen.Connect && !showReader) }
+    val connectionForm = if (state.screen == Screen.Connect) {
+        key(state.connectionId) { rememberSaveable(saver = connectionFormSaver) { ConnectionForm() } }
+    } else null
     val clockPreference = rememberClockPreference()
     var showNotifications by rememberSaveable { mutableStateOf(false) }
     var scheduledOnly by rememberSaveable(state.connectionId) { mutableStateOf(false) }
@@ -200,6 +209,9 @@ internal fun WordPressApp(
     val demoNotifications = !fromSites && state.isDemo
     val wordPressComNotifications = state.signedInToWordPressCom && (fromSites || state.site?.wordpressComId != null)
     val openNotifications = { showNotifications = true }
+    LaunchedEffect(state.signedInToWordPressCom) {
+        if (!state.signedInToWordPressCom && reader.state.signedIn) reader.start(null)
+    }
     LaunchedEffect(inNotifications, demoNotifications, wordPressComNotifications) {
         if (inNotifications) {
             val accessToken = if (wordPressComNotifications) posting::readWordPressComToken else null
@@ -221,7 +233,7 @@ internal fun WordPressApp(
         else -> true
     }
     val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-    BackHandler(handlesBack || inNotifications) {
+    BackHandler(!showReader && (handlesBack || inNotifications)) {
         if (inNotifications) backFromNotifications() else posting.back()
     }
     MaterialTheme(colorScheme = if (dark) WordPressDarkColors else WordPressColors) {
@@ -231,7 +243,19 @@ internal fun WordPressApp(
                 contentAlignment = Alignment.TopCenter,
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
-                    AppHeader(state, posting, inNotifications) { dispatcher?.onBackPressed() }
+                    if (showReader) {
+                        ReaderScreen(
+                            reader,
+                            close = { showReader = false },
+                            accessToken = if (state.signedInToWordPressCom) posting::readWordPressComToken else null,
+                        )
+                        return@Column
+                    }
+                    val canOpenReader = !inNotifications && !state.busy &&
+                        !state.waitingForWordPressCom && (state.screen == Screen.Connect || state.screen == Screen.Posts || fromSites)
+                    AppHeader(state, posting, inNotifications, onReader = if (canOpenReader) ({ showReader = true }) else null) {
+                        dispatcher?.onBackPressed()
+                    }
                     if (inNotifications) {
                         NotificationsScreen(
                             notifications,
@@ -252,7 +276,7 @@ internal fun WordPressApp(
                     key(state.connectionId) {
                         when (state.screen) {
                             Screen.Connect -> ConnectScreen(
-                                state, posting.wordPressComConfigured, openWordPressComSignIn,
+                                checkNotNull(connectionForm), state, posting.wordPressComConfigured, openWordPressComSignIn,
                                 { posting.cancelWordPressCom() }, posting::connect, posting::clearConnectError, posting::openDemo,
                             )
                             Screen.Sites -> SitesScreen(state, posting, openNotifications)
@@ -287,7 +311,13 @@ internal fun WordPressApp(
 }
 
 @Composable
-private fun AppHeader(state: PostingState, posting: PostingViewModel, inNotifications: Boolean, onBack: () -> Unit) {
+private fun AppHeader(
+    state: PostingState,
+    posting: PostingViewModel,
+    inNotifications: Boolean,
+    onReader: (() -> Unit)?,
+    onBack: () -> Unit,
+) {
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -322,6 +352,7 @@ private fun AppHeader(state: PostingState, posting: PostingViewModel, inNotifica
                 Text("Demo", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
             }
         }
+        if (onReader != null) TextButton(onReader) { Text("Reader") }
         if (inNotifications) {
             TextButton(onBack) { Text("Back") }
         } else when (state.screen) {
@@ -352,8 +383,27 @@ private fun AppHeader(state: PostingState, posting: PostingViewModel, inNotifica
     HorizontalDivider()
 }
 
+private class ConnectionForm(
+    site: String = "",
+    username: String = "",
+    step: SelfHostedSignInStep = SelfHostedSignInStep.Prologue,
+    addressError: String? = null,
+) {
+    var site by mutableStateOf(site)
+    var username by mutableStateOf(username)
+    var step by mutableStateOf(step)
+    var addressError by mutableStateOf(addressError)
+    var password by mutableStateOf("")
+}
+
+private val connectionFormSaver = listSaver<ConnectionForm, Any?>(
+    save = { listOf(it.site, it.username, it.step.name, it.addressError) },
+    restore = { ConnectionForm(it[0] as String, it[1] as String, SelfHostedSignInStep.valueOf(it[2] as String), it[3] as String?) },
+)
+
 @Composable
 private fun ConnectScreen(
+    form: ConnectionForm,
     state: PostingState,
     wordPressComConfigured: Boolean,
     openWordPressCom: () -> Unit,
@@ -363,11 +413,11 @@ private fun ConnectScreen(
     openDemo: () -> Unit,
 ) {
     val busy = state.busy || state.waitingForWordPressCom
-    var step by rememberSaveable { mutableStateOf(SelfHostedSignInStep.Prologue) }
-    var site by rememberSaveable { mutableStateOf("") }
-    var addressError by rememberSaveable { mutableStateOf<String?>(null) }
-    var username by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+    var step by form::step
+    var site by form::site
+    var addressError by form::addressError
+    var username by form::username
+    var password by form::password
     val updateSite = { value: String ->
         if (site != value) username = ""
         site = value
