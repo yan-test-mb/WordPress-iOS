@@ -48,6 +48,7 @@ data class PostSettingsDraft(
     val allowComments: Boolean = true,
     val allowPings: Boolean = true,
     val password: String = "",
+    val explicitlySticksWithPassword: Boolean = false,
 ) {
     fun parsedScheduledInstant(): Instant? {
         val trimmed = scheduledDateGmt.trim()

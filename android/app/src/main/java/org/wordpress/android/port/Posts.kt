@@ -48,6 +48,7 @@ data class PostSaveOptions(
     val commentStatus: String? = null,
     val pingStatus: String? = null,
     val password: String? = null,
+    val explicitlySticksWithPassword: Boolean = false,
 )
 
 data class PostPage(val posts: List<Post>, val hasMore: Boolean = false, val canCreatePost: Boolean? = null)

@@ -235,7 +235,7 @@ class WordPressPosts private constructor(
         if (options.slug != null && options.slug != (previous?.slug ?: "")) {
             params.put("slug", options.slug)
         }
-        if (options.sticky != null && options.sticky != (previous?.sticky ?: false)) {
+        if (options.sticky != null && (options.sticky != (previous?.sticky ?: false) || options.explicitlySticksWithPassword)) {
             params.put("sticky", options.sticky)
         }
         if (options.format != null && options.format != (previous?.format ?: "standard")) {

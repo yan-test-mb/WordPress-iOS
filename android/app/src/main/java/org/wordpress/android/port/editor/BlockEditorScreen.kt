@@ -131,6 +131,7 @@ internal fun BlockEditorScreen(
             commentStatus = if (settings.allowComments) "open" else "closed",
             pingStatus = if (settings.allowPings) "open" else "closed",
             password = if (effectiveStatus == "private") "" else settings.password,
+            explicitlySticksWithPassword = settings.explicitlySticksWithPassword,
         )
     }
 

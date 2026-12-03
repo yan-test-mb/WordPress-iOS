@@ -40,6 +40,7 @@ class RevokedCredentialsUiTest {
     private val offline = AtomicBoolean()
     private val canListAllPosts = AtomicBoolean()
     private val startsPasswordProtected = AtomicBoolean()
+    private val explicitlyResticks = AtomicBoolean()
     private val transport = OkHttpClient.Builder().addInterceptor { chain ->
         if (offline.get()) throw IOException("Test connection is offline")
         val request = chain.request()
@@ -75,6 +76,9 @@ class RevokedCredentialsUiTest {
                 val payload = JSONObject(Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8())
                 if (startsPasswordProtected.get()) {
                     check(payload.getBoolean("sticky") && !payload.has("password"))
+                    400 to """{"code":"rest_invalid_field","message":"Sorry, you cannot stick a private post.","data":{"status":400}}"""
+                } else if (explicitlyResticks.get()) {
+                    check(payload.getBoolean("sticky") && payload.getString("password") == "post-password")
                     400 to """{"code":"rest_invalid_field","message":"Sorry, you cannot stick a private post.","data":{"status":400}}"""
                 } else {
                     check(!payload.getBoolean("sticky") && payload.getString("password") == "post-password")
@@ -241,6 +245,17 @@ class RevokedCredentialsUiTest {
         compose.onNodeWithText("Update pending post").performScrollTo().performClick()
         waitFor("Back to posts")
         compose.onNodeWithText("Cached post").assertIsDisplayed()
+    }
+
+    @Test
+    fun turningStickyOnAfterEnteringANewPasswordSendsBothChanges() {
+        explicitlyResticks.set(true)
+        openPendingPostSettings("Pending review · Public")
+        field("Post password (optional)").performTextReplacement("post-password")
+        compose.onNodeWithText("Stick to the top of the blog").performScrollTo().performClick()
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Update pending post").performScrollTo().performClick()
+        waitFor("Sorry, you cannot stick a private post.")
     }
 
     @Test

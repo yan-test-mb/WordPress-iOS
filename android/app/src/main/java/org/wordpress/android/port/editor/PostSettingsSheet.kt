@@ -45,6 +45,8 @@ internal fun PostSettingsDialog(
 ) {
     var draft by rememberSaveable(initial, stateSaver = postSettingsDraftSaver) { mutableStateOf(initial) }
     var confirmDiscard by rememberSaveable(initial) { mutableStateOf(false) }
+    val addsPassword = initial.password.isBlank() && draft.password.isNotBlank()
+    val sticky = draft.sticky && (!addsPassword || draft.explicitlySticksWithPassword)
     val validationError = draft.validate()
     val hasChanges = draft != initial
     val requestDismiss = {
@@ -80,6 +82,7 @@ internal fun PostSettingsDialog(
                                 draft = draft.copy(
                                     status = option.apiValue,
                                     password = nextPassword,
+                                    explicitlySticksWithPassword = draft.explicitlySticksWithPassword && nextPassword.isNotBlank(),
                                     scheduledDateGmt = nextDate,
                                 )
                             },
@@ -158,7 +161,12 @@ internal fun PostSettingsDialog(
                 if (draft.status != "private") {
                     OutlinedTextField(
                         value = draft.password,
-                        onValueChange = { draft = draft.copy(password = it) },
+                        onValueChange = {
+                            draft = draft.copy(
+                                password = it,
+                                explicitlySticksWithPassword = draft.explicitlySticksWithPassword && it.isNotBlank(),
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Post password (optional)") },
                         singleLine = true,
@@ -183,8 +191,13 @@ internal fun PostSettingsDialog(
 
                 SettingToggleRow(
                     title = "Stick to the top of the blog",
-                    checked = draft.sticky,
-                    onCheckedChange = { draft = draft.copy(sticky = it) },
+                    checked = sticky,
+                    onCheckedChange = {
+                        draft = draft.copy(
+                            sticky = it,
+                            explicitlySticksWithPassword = it && (addsPassword || initial.explicitlySticksWithPassword),
+                        )
+                    },
                 )
                 SettingToggleRow(
                     title = "Allow comments",
@@ -209,8 +222,7 @@ internal fun PostSettingsDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val addsPassword = initial.password.isBlank() && draft.password.isNotBlank()
-                    onApply(if (addsPassword) draft.copy(sticky = false) else draft)
+                    onApply(draft.copy(sticky = sticky))
                 },
                 enabled = validationError == null,
             ) {
