@@ -58,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -812,6 +813,12 @@ private fun ReaderArticleBody(
     openRelated: (ReaderPost) -> Unit,
 ) {
     var savedScrollY by rememberSaveable(post.key) { mutableIntStateOf(initialScrollY) }
+    var selectedPhotoIndex by rememberSaveable(post.key, post.url, content) { mutableIntStateOf(-1) }
+    val markup = remember(content, post.url) {
+        ReaderArticleMarkup(content.ifBlank { "<p>No article content is available.</p>" }, post.url)
+    }
+    val currentOpenTag by rememberUpdatedState(openTag)
+    val currentOpenRelated by rememberUpdatedState(openRelated)
     val extras = remember(post.key, post.tags, related) { ReaderArticleExtras(post, related) }
     key(post.key, post.url, content, font, palette, extras) {
         AndroidView(
@@ -846,8 +853,9 @@ private fun ReaderArticleBody(
                                 val tag = extras.tags[target]
                                 val relatedPost = extras.posts[target]
                                 when {
-                                    tag != null -> openTag(tag)
-                                    relatedPost != null -> openRelated(relatedPost)
+                                    tag != null -> currentOpenTag(tag)
+                                    relatedPost != null -> currentOpenRelated(relatedPost)
+                                    target in markup.photos -> selectedPhotoIndex = markup.photos.keys.indexOf(target)
                                     else -> openReaderLink(context, target)
                                 }
                             }
@@ -868,7 +876,7 @@ private fun ReaderArticleBody(
                         .reader-tag-overflow[open] .reader-tag-hide { display: inline; }
                         .reader-related { display: block; margin: 1em 0; } .reader-related img { max-height: 9em; display: block; }
                         .reader-related p { margin: .25em 0; }</style>
-                        </head><body>${articleMarkupWithMediaLinks(content.ifBlank { "<p>No article content is available.</p>" }, post.url)}
+                        </head><body>${markup.html}
                         ${extras.html}</body></html>""",
                         "text/html", "UTF-8", null,
                     )
@@ -877,6 +885,11 @@ private fun ReaderArticleBody(
             update = { it.settings.textZoom = zoom },
             onRelease = { it.destroy() },
         )
+    }
+    if (selectedPhotoIndex >= 0) {
+        markup.photos.values.elementAtOrNull(selectedPhotoIndex)?.let { selection ->
+            ReaderPhotoViewer(selection) { selectedPhotoIndex = -1 }
+        }
     }
 }
 

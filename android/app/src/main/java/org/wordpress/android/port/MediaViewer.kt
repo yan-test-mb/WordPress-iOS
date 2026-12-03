@@ -4,6 +4,7 @@ import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,6 +35,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -45,6 +48,7 @@ internal fun MediaViewer(
     selected: MediaItem,
     authorization: (HttpUrl) -> String?,
     onClose: () -> Unit,
+    onDetails: ((MediaItem) -> Unit)? = null,
 ) {
     val available = items.filter { it.kind == MediaKind.Image || it.kind == MediaKind.Video }
     val pages = if (available.any { it.id == selected.id }) available else available + selected
@@ -58,6 +62,11 @@ internal fun MediaViewer(
             ) {
                 TextButton(onClick = onClose) { Text(stringResource(R.string.media_viewer_close)) }
                 Text(stringResource(R.string.media_viewer_position, pager.currentPage + 1, pages.size))
+                if (onDetails != null) {
+                    TextButton(onClick = { onDetails(pages[pager.currentPage]) }) {
+                        Text(stringResource(R.string.media_viewer_details))
+                    }
+                }
             }
             Text(pages[pager.currentPage].label, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
             HorizontalPager(state = pager, key = { pages[it].id }, modifier = Modifier.fillMaxSize()) { index ->
@@ -74,8 +83,38 @@ internal fun MediaViewer(
 
 @Composable
 private fun ZoomableImage(item: MediaItem) {
+    ZoomableImage { modifier -> MediaPreview(item, modifier, fullSize = true) }
+}
+
+@Composable
+internal fun ZoomableImage(
+    onTap: (() -> Unit)? = null,
+    onSwipeDown: (() -> Unit)? = null,
+    content: @Composable (Modifier) -> Unit,
+) {
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
+    val tap by rememberUpdatedState(onTap)
+    val swipeDown by rememberUpdatedState(onSwipeDown)
+    val dismissGesture = if (onSwipeDown != null && zoom == 1f) {
+        Modifier.pointerInput(Unit) {
+            val tracker = VelocityTracker()
+            var distance = 0f
+            detectVerticalDragGestures(
+                onDragStart = {
+                    tracker.resetTracking()
+                    distance = 0f
+                },
+                onVerticalDrag = { change, amount ->
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    distance += amount
+                },
+                onDragEnd = {
+                    if (distance >= 72.dp.toPx() && tracker.calculateVelocity().y >= 500.dp.toPx()) swipeDown?.invoke()
+                },
+            )
+        }
+    } else Modifier
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val transform = rememberTransformableState { zoomChange, panChange, _ ->
             val nextZoom = (zoom * zoomChange).coerceIn(1f, 3f)
@@ -84,10 +123,9 @@ private fun ZoomableImage(item: MediaItem) {
             pan = Offset((pan.x + panChange.x).coerceIn(-maxX, maxX), (pan.y + panChange.y).coerceIn(-maxY, maxY))
             zoom = nextZoom
         }
-        MediaPreview(
-            item,
-            Modifier.fillMaxSize().pointerInput(item.id) {
-                detectTapGestures(onDoubleTap = { point ->
+        content(
+            Modifier.fillMaxSize().then(dismissGesture).pointerInput(onTap != null) {
+                detectTapGestures(onTap = if (tap != null) ({ tap?.invoke() }) else null, onDoubleTap = { point ->
                     if (zoom > 1f) {
                         zoom = 1f
                         pan = Offset.Zero
@@ -102,7 +140,6 @@ private fun ZoomableImage(item: MediaItem) {
                 translationX = pan.x
                 translationY = pan.y
             },
-            fullSize = true,
         )
     }
 }
@@ -139,7 +176,7 @@ private fun VideoPage(item: MediaItem, active: Boolean, authorization: (HttpUrl)
                 onRelease = { it.stopPlayback() },
             )
         } else {
-            MediaPreview(item, Modifier.fillMaxSize())
+            MediaPreview(item, Modifier.fillMaxSize(), authorization = authorization)
             if (uri == null || error) {
                 Surface { Text(stringResource(R.string.media_playback_unavailable), Modifier.padding(12.dp)) }
             } else if (active) {
