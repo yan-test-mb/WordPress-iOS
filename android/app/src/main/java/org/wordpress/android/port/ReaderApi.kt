@@ -82,6 +82,13 @@ internal data class ReaderPost(
     }
     val canLike: Boolean get() = !isExternal && siteId > 0 && likesEnabled
     val canFollow: Boolean get() = if (isExternal) feedUrl.isNotBlank() else siteId > 0
+    val articleHtml: String get() = if (useExcerpt) excerptHtml else contentHtml.ifBlank { excerptHtml }
+
+    fun withDetail(detail: ReaderPost): ReaderPost = detail.copy(
+        contentHtml = detail.contentHtml.ifBlank { contentHtml },
+        excerptHtml = detail.excerptHtml.ifBlank { excerptHtml },
+        useExcerpt = useExcerpt || detail.useExcerpt,
+    )
 
     fun toJson() = JSONObject()
         .put("ID", id)

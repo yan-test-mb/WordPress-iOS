@@ -136,6 +136,17 @@ class ReaderApiTest {
     }
 
     @Test
+    fun articleWithUseExcerptNeverDisplaysFullContent() {
+        val post = ReaderPost.fromJson(JSONObject(article))!!
+        val excerptOnly = post.copy(useExcerpt = true)
+        assertEquals(post.contentHtml, post.articleHtml)
+        assertEquals(post.excerptHtml, excerptOnly.articleHtml)
+        assertEquals("", excerptOnly.copy(excerptHtml = "").articleHtml)
+        assertEquals(post.excerptHtml, excerptOnly.withDetail(post.copy(excerptHtml = "")).articleHtml)
+        assertEquals(post.excerptHtml, post.withDetail(excerptOnly).articleHtml)
+    }
+
+    @Test
     fun savedArticlesUseServerKeysAndCursor() {
         val key = ReaderSaveKey.Site(70135762, 125073)
         val responseKey = """{"blog_id":70135762,"post_id":125073}"""

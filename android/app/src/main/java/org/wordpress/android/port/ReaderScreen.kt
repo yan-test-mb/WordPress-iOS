@@ -212,7 +212,7 @@ private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderVi
         state.articleError?.let {
             Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         }
-        val content = post.contentHtml.ifBlank { post.excerptHtml }
+        val content = post.articleHtml
         if (content.isNotBlank()) ReaderArticleBody(post, content, Modifier.fillMaxWidth().weight(1f))
         else if (!state.loadingArticle) Text("No article content is available.", Modifier.padding(16.dp))
     }

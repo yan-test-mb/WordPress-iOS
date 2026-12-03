@@ -103,7 +103,7 @@ internal class ReaderViewModel(application: Application) : AndroidViewModel(appl
         articleJob?.cancel()
         val accessToken = token
         state = state.copy(article = post, articleError = null, loadingArticle = false)
-        val needsArticle = post.contentHtml.isBlank() || post.useExcerpt ||
+        val needsArticle = (if (post.useExcerpt) post.excerptHtml else post.contentHtml).isBlank() ||
             (state.feed == ReaderFeed.Saved && accessToken != null)
         val needsKeys = accessToken != null && state.accountKeys == null
         if (!needsArticle && !needsKeys) return
@@ -122,7 +122,7 @@ internal class ReaderViewModel(application: Application) : AndroidViewModel(appl
             try {
                 if (needsArticle) {
                     val article = withContext(Dispatchers.IO) { api.detail(post, accessToken) }
-                    state = state.copy(article = article.copy(contentHtml = article.contentHtml.ifBlank { post.contentHtml }))
+                    state = state.copy(article = post.withDetail(article))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
