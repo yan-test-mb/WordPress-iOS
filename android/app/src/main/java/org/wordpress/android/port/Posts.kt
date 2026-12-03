@@ -26,6 +26,10 @@ data class Post(
     val modifiedGmt: Instant? = null,
     val hasOfflineChanges: Boolean = false,
     val siteDate: LocalDateTime? = null,
+    val categoryIds: List<Long> = emptyList(),
+    val tagIds: List<Long> = emptyList(),
+    val authorId: Long? = null,
+    val link: String = "",
 ) {
     val isScheduled: Boolean get() = status == "future"
 }
@@ -48,6 +52,9 @@ data class PostSaveOptions(
     val commentStatus: String? = null,
     val pingStatus: String? = null,
     val password: String? = null,
+    val categoryIds: List<Long>? = null,
+    val tagIds: List<Long>? = null,
+    val authorId: Long? = null,
 )
 
 data class PostPage(val posts: List<Post>, val hasMore: Boolean = false, val canCreatePost: Boolean? = null)
@@ -104,6 +111,9 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
                 commentStatus = post.optString("comment_status", "open"),
                 pingStatus = post.optString("ping_status", "open"),
                 password = post.optString("password", ""),
+                categoryIds = post.optJSONArray("categories").ids(),
+                tagIds = post.optJSONArray("tags").ids(),
+                authorId = post.optLong("author").takeIf { it > 0 },
             )
         }
     }
@@ -149,6 +159,9 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
             commentStatus = options.commentStatus ?: current?.commentStatus ?: "open",
             pingStatus = options.pingStatus ?: current?.pingStatus ?: "open",
             password = options.password ?: current?.password ?: "",
+            categoryIds = options.categoryIds ?: current?.categoryIds.orEmpty(),
+            tagIds = options.tagIds ?: current?.tagIds.orEmpty(),
+            authorId = options.authorId ?: current?.authorId,
         )
         val saved = JSONArray()
         (listOf(post) + posts.filterNot { it.id == post.id }).forEach {
@@ -165,12 +178,36 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
                     .put("format", it.format)
                     .put("comment_status", it.commentStatus)
                     .put("ping_status", it.pingStatus)
-                    .put("password", it.password),
+                    .put("password", it.password)
+                    .put("categories", JSONArray(it.categoryIds))
+                    .put("tags", JSONArray(it.tagIds))
+                    .put("author", it.authorId),
             )
         }
         val edit = storage.edit().putString("posts", saved.toString())
         creationToken?.let { edit.putLong("created:$it", post.id) }
         check(edit.commit()) { "Could not save the demo post." }
         return post
+    }
+
+    internal val organization: PostOrganization = object : PostOrganization {
+        override fun choices(kind: PostChoiceKind): List<PostChoice> {
+            val defaults = when (kind) {
+                PostChoiceKind.Categories -> listOf("Uncategorized", "News")
+                PostChoiceKind.Tags -> listOf("Writing", "Updates")
+                PostChoiceKind.Author -> listOf("Demo Author", "Demo Editor")
+            }.mapIndexed { index, name -> PostChoice(index + 1L, name) }
+            val saved = JSONArray(storage.getString(kind.route, "[]") ?: "[]")
+            return defaults + List(saved.length()) { index -> PostChoice(index + 3L, saved.getString(index)) }
+        }
+
+        override fun add(kind: PostChoiceKind, name: String): PostChoice {
+            require(kind != PostChoiceKind.Author)
+            val choices = choices(kind)
+            choices.firstOrNull { it.name.equals(name, ignoreCase = true) }?.let { return it }
+            val saved = JSONArray(storage.getString(kind.route, "[]") ?: "[]").put(name)
+            check(storage.edit().putString(kind.route, saved.toString()).commit())
+            return PostChoice(choices.size + 1L, name)
+        }
     }
 }

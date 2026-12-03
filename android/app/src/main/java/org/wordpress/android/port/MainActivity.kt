@@ -45,6 +45,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -266,7 +267,7 @@ internal fun WordPressApp(
                             Screen.Stats -> StatsScreen(posting.statsSource, posting::back, posting::reconnectFromStats)
                             Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit, clockPreference)
                             Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
-                                BlockEditorScreen(state.current, state.busy, posting::back, posting::save)
+                                BlockEditorScreen(state.current, state.busy, posting::back, posting::save, posting.postOrganization)
                             }
                         }
                     }
@@ -275,6 +276,9 @@ internal fun WordPressApp(
         }
         state.conflict?.let {
             ResolvePostConflict(it, state.busy, state.error, posting::cancelConflict, posting::resolveConflict)
+        }
+        if (state.screen == Screen.Preview && state.showPublishSuccess) {
+            state.current?.let { PublishedPostNotice(it, posting::dismissPublishSuccess) }
         }
     }
 }
@@ -524,6 +528,36 @@ private fun PostSyncActions(post: Post, conflicted: Boolean, busy: Boolean, retr
             })
         }
     }
+}
+
+@Composable
+private fun PublishedPostNotice(post: Post, dismiss: () -> Unit) {
+    val context = LocalContext.current
+    val link = post.link.toUri().takeIf { it.scheme in setOf("http", "https") && !it.host.isNullOrBlank() }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Post published!") },
+        text = {
+            Column {
+                TextButton(onClick = {
+                    dismiss()
+                    if (link != null) {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, link))
+                        } catch (_: ActivityNotFoundException) {
+                            // The app preview remains open.
+                        }
+                    }
+                }) { Text("View post") }
+                TextButton(onClick = {
+                    val share = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, link?.toString() ?: post.displayTitle.asText())
+                    context.startActivity(Intent.createChooser(share, null))
+                }) { Text("Share post") }
+            }
+        },
+        confirmButton = { TextButton(onClick = dismiss) { Text("Done") } },
+    )
 }
 
 @Composable

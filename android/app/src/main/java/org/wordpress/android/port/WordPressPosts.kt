@@ -121,6 +121,31 @@ class WordPressPosts private constructor(
     internal fun mediaRepository(): MediaRepository =
         WordPressMedia(client, authorization, wordpressComId != null, ::siteEndpoint)
 
+    internal val organization: PostOrganization = object : PostOrganization {
+        override fun choices(kind: PostChoiceKind): List<PostChoice> = buildList {
+            var page = 1
+            do {
+                val query = buildList {
+                    add("per_page" to "100")
+                    add("page" to page.toString())
+                    add("_fields" to "id,name")
+                    if (kind == PostChoiceKind.Author) add("who" to "authors")
+                }
+                val reply = request(kind.route, *query.toTypedArray())
+                val rows = JSONArray(reply.body)
+                for (index in 0 until rows.length()) add(rows.getJSONObject(index).postChoice())
+            } while (page++ < reply.totalPages)
+        }
+
+        override fun add(kind: PostChoiceKind, name: String): PostChoice {
+            require(kind != PostChoiceKind.Author)
+            val reply = request(kind.route, body = JSONObject().put("name", name))
+            return JSONObject(reply.body).postChoice()
+        }
+    }
+
+    private fun JSONObject.postChoice() = PostChoice(getLong("id"), getString("name"))
+
     override fun list(page: Int): PostPage {
         var status = listStatus
         val mixed = try {
@@ -249,6 +274,15 @@ class WordPressPosts private constructor(
         }
         if (options.password != null && options.password != (previous?.password ?: "")) {
             params.put("password", options.password)
+        }
+        if (options.categoryIds != null && options.categoryIds != previous?.categoryIds.orEmpty()) {
+            params.put("categories", JSONArray(options.categoryIds))
+        }
+        if (options.tagIds != null && options.tagIds != previous?.tagIds.orEmpty()) {
+            params.put("tags", JSONArray(options.tagIds))
+        }
+        if (options.authorId != null && options.authorId != previous?.authorId) {
+            params.put("author", options.authorId)
         }
 
         if (previous != null && params.length() == 0) return open(previous.id)
@@ -443,6 +477,10 @@ class WordPressPosts private constructor(
                 pingStatus = data.optString("ping_status", "open").ifBlank { "open" },
                 password = if (isEditable) data.optString("password", "") else "",
                 siteDate = if (data.isNull("date")) null else parseSiteDate(data.getString("date")),
+                categoryIds = data.optJSONArray("categories").ids(),
+                tagIds = data.optJSONArray("tags").ids(),
+                authorId = data.optLong("author").takeIf { it > 0 },
+                link = data.optString("link", ""),
             )
         }
 

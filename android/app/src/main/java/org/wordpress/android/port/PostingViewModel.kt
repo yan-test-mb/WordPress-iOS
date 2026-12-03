@@ -45,6 +45,7 @@ data class PostingState(
     val error: String? = null,
     val conflict: PostConflict? = null,
     val postConflicts: Map<Long, PostConflict> = emptyMap(),
+    val showPublishSuccess: Boolean = false,
 ) {
     val isDemo: Boolean get() = site?.id == DemoSite.id
 }
@@ -67,6 +68,12 @@ class PostingViewModel internal constructor(
     private val wordPressComSession = WordPressComSessionStore(application)
     private val sessions = SiteSessions()
     private val activeSession get() = sessions[state.site?.id]
+    internal val postOrganization: PostOrganization?
+        get() = when (val posts = activeSession?.posts) {
+            is WordPressPosts -> posts.organization
+            is DemoPosts -> posts.organization
+            else -> null
+        }
     private var hasLoadedWordPressComSites = false
     private var meParent = Screen.Connect
     private var sitesParent = Screen.Dashboard
@@ -616,13 +623,23 @@ class PostingViewModel internal constructor(
             },
             update = { (saved, conflict) ->
                 showPost(saved, previous?.id ?: saved.id)
+                if (saved.status == "publish" && previous?.status != "publish" && !saved.hasOfflineChanges && conflict == null) {
+                    state = state.copy(showPublishSuccess = true)
+                }
                 updateConflict(previous?.id ?: saved.id, saved, conflict)
             },
         )
     }
 
     private fun showPost(post: Post, previousId: Long) {
-        state = state.copy(screen = Screen.Preview, current = post, posts = updatedPosts(post, previousId), demoCreationToken = null)
+        state = state.copy(
+            screen = Screen.Preview, current = post, posts = updatedPosts(post, previousId),
+            demoCreationToken = null, showPublishSuccess = false,
+        )
+    }
+
+    fun dismissPublishSuccess() {
+        state = state.copy(showPublishSuccess = false)
     }
 
     private fun updatedPosts(post: Post, previousId: Long): List<Post> {

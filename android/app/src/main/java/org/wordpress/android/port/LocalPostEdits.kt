@@ -48,6 +48,9 @@ internal data class LocalPostEdit(
         commentStatus = settings.commentStatus ?: "open",
         pingStatus = settings.pingStatus ?: "open",
         password = settings.password.orEmpty(),
+        categoryIds = settings.categoryIds.orEmpty(),
+        tagIds = settings.tagIds.orEmpty(),
+        authorId = settings.authorId,
         modifiedGmt = modifiedGmt,
         hasOfflineChanges = true,
     )
