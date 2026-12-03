@@ -4,11 +4,28 @@ import androidx.compose.runtime.saveable.SaverScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.wordpress.android.port.editor.PostSettingsDraft
 
 class PostEditDraftTest {
     @Test
     fun restoresOnlyForTheSamePost() {
-        val draft = PostEditDraft("Changed title", "Changed content", confirmPublish = true)
+        val draft = PostEditDraft(
+            title = "Changed title",
+            body = "Changed content",
+            confirmPublish = true,
+            codeMode = true,
+            settings = PostSettingsDraft(
+                status = "future",
+                scheduledDateGmt = "2026-12-20T09:00:00",
+                excerpt = "Summary",
+                slug = "changed-title",
+                sticky = true,
+                format = "quote",
+                allowComments = false,
+                allowPings = false,
+                password = "secret",
+            ),
+        )
         val saver = postEditDraftSaver(7L)
         val saved = checkNotNull(with(saver) { SaverScope { true }.save(draft) })
 

@@ -85,7 +85,8 @@ class PostingUiTest {
         }.build()
         compose.activityRule.scenario.onActivity { activity ->
             val posting = PostingViewModel(activity.application, client)
-            activity.setContent { WordPressApp(posting) {} }
+            val notifications = ViewModelProvider(activity)[NotificationsViewModel::class.java]
+            activity.setContent { WordPressApp(posting, notifications) {} }
         }
         field("Username").performTextReplacement("test-user")
         field("Application password").performTextReplacement("not-a-real-password")
