@@ -191,6 +191,42 @@ class ReaderScreenTest {
     }
 
     @Test
+    fun guestSearchesPersistAfterSignInAndSignOutOutsideReader() {
+        val preferences = compose.activity.getSharedPreferences("reader_search", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        val restoration = StateRestorationTester(compose)
+        try {
+            launchReader(restoration = restoration, recreateReader = true) { path ->
+                when (path) {
+                    "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
+                    "/rest/v1.2/read/search" -> """{"posts":[{"ID":1,"site_ID":2,"title":"Found article"}]}"""
+                    else -> error("Unexpected Reader request: $path")
+                }
+            }
+            compose.onNodeWithText("Search").performScrollTo().performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("Before sign-out")
+            compose.onNodeWithText("Go").performClick()
+            waitFor("Found article")
+            compose.runOnIdle {
+                val session = WordPressComSessionStore(compose.activity)
+                session.saveToken("unused-session")
+                session.clearToken()
+                reader.start(null)
+            }
+            compose.onNode(hasSetTextAction()).performTextReplacement("After sign-out")
+            compose.onNodeWithText("Go").performClick()
+            waitFor("Found article")
+
+            restoration.emulateSavedInstanceStateRestore()
+            compose.onNodeWithText("Search").performScrollTo().performClick()
+            waitFor("After sign-out")
+            compose.onNodeWithText("Before sign-out").assertDoesNotExist()
+        } finally {
+            preferences.edit().clear().commit()
+        }
+    }
+
+    @Test
     fun backFromRelatedArticleKeepsTheParentScrollPosition() {
         launchRelatedArticles()
         val parentScrollY = openRelatedFromBottomOfParent()

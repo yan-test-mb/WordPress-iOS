@@ -96,7 +96,8 @@ internal class ReaderViewModel(
     fun search(query: String, sites: Boolean) {
         val term = query.trim()
         if (term.isBlank()) return
-        storeSearchHistory((listOf(term) + searchHistory.filterNot { it.equals(term, ignoreCase = true) }).take(20))
+        val history = searchHistoryStore.read(token).filterNot { it.equals(term, ignoreCase = true) }
+        storeSearchHistory((listOf(term) + history).take(20))
         select(ReaderFeed.Search(term, sites))
     }
 
@@ -104,15 +105,15 @@ internal class ReaderViewModel(
 
     private fun storeSearchHistory(history: List<String>) {
         searchHistory = history
-        searchHistoryStore.save(history)
+        searchHistoryStore.save(token, history)
     }
 
     fun start(accessToken: String?, articleLocation: Bundle? = null) {
         val nextToken = accessToken?.takeIf(String::isNotBlank)
-        if (initialized && token == nextToken) return
-        val feed = if (initialized && state.feed is ReaderFeed.Search) ReaderFeed.SearchPicker else state.feed
         val searchScopeChanged = searchHistoryStore.changeScope(nextToken)
-        searchHistory = searchHistoryStore.read()
+        searchHistory = searchHistoryStore.read(nextToken)
+        if (initialized && token == nextToken && !searchScopeChanged) return
+        val feed = if (initialized && state.feed is ReaderFeed.Search) ReaderFeed.SearchPicker else state.feed
         val restore = articleLocation?.takeUnless { initialized || it.getBoolean("signedIn") != (nextToken != null) }
         initialized = true
         token = nextToken
