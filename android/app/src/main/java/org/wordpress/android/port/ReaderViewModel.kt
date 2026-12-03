@@ -268,7 +268,7 @@ internal class ReaderViewModel(
         try {
             return request()
         } catch (error: IOException) {
-            if (feed !is ReaderFeed.Tag || error is ReaderTagNotFound || error is ReaderSignInRequired ||
+            if (feed.tagSlug == null || error is ReaderTagNotFound || error is ReaderSignInRequired ||
                 error is ReaderHttpFailure
             ) throw error
             state = state.copy(loading = false, offline = true, refreshing = false)

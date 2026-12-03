@@ -100,6 +100,28 @@ class ReaderScreenTest {
     }
 
     @Test
+    fun offlineDailyPromptsReloadsAfterConnectivityReturns() {
+        val online = AtomicBoolean(false)
+        val connected = CompletableDeferred<Unit>()
+        launchReader(networkAvailable = online::get, awaitNetwork = { connected.await() }) { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
+                "/rest/v1.2/read/tags/dailyprompt/posts" -> {
+                    if (!online.get()) throw IOException("No network")
+                    """{"posts":[{"ID":1,"site_ID":2,"title":"Recovered daily prompt"}]}"""
+                }
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        compose.onNodeWithText("Daily Prompts").performScrollTo().performClick()
+        waitFor("No internet connection. Some content may be unavailable while offline.")
+        online.set(true)
+        connected.complete(Unit)
+        waitFor("Recovered daily prompt")
+        compose.onNodeWithText("No internet connection. Some content may be unavailable while offline.").assertDoesNotExist()
+    }
+
+    @Test
     fun searchSuggestsMatchingRecentTermsAndTappingOneSearchesAgain() {
         val preferences = compose.activity.getSharedPreferences("reader_search", Context.MODE_PRIVATE)
         preferences.edit().clear().commit()

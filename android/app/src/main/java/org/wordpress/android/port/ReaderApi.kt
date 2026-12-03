@@ -33,6 +33,12 @@ internal sealed interface ReaderFeed {
 
     val requiresAccount: Boolean get() = this == Following || this == Liked || this == Saved ||
         this == Subscriptions || this == Lists || this is ListStream || this == Interests
+
+    val tagSlug: String? get() = when (this) {
+        is Tag -> slug
+        DiscoverStream(ReaderDiscoverChannel.DailyPrompts) -> "dailyprompt"
+        else -> null
+    }
 }
 
 internal enum class ReaderDiscoverChannel(val label: String) {
@@ -289,12 +295,12 @@ internal class ReaderApi(
         val channel = (feed as? ReaderFeed.DiscoverStream)?.channel
         val cardsFeed = feed == ReaderFeed.Discover || channel == ReaderDiscoverChannel.Latest ||
             channel == ReaderDiscoverChannel.FirstPosts
-        val tagSlug = (feed as? ReaderFeed.Tag)?.slug ?: "dailyprompt".takeIf { channel == ReaderDiscoverChannel.DailyPrompts }
+        val tagSlug = feed.tagSlug
         val (path, tag) = when (feed) {
             ReaderFeed.Discover -> "wpcom/v2/read/streams/discover" to null
             ReaderFeed.Following -> "rest/v1.2/read/following" to null
             ReaderFeed.Liked -> "rest/v1.2/read/liked" to null
-            is ReaderFeed.Tag -> "rest/v1.2/read/tags" to feed.slug
+            is ReaderFeed.Tag -> "rest/v1.2/read/tags" to tagSlug
             ReaderFeed.Saved -> "rest/v1.2/read/saved" to null
             is ReaderFeed.Search -> (if (feed.sites) "rest/v1.1/read/feed" else "rest/v1.2/read/search") to null
             is ReaderFeed.Site -> feed.site.path to null
