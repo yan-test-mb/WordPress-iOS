@@ -192,4 +192,15 @@ class GutenbergBlocksTest {
         assertEquals("core/freeform", block.blockName)
         assertEquals(classic, GutenbergCodec.serialize(parsed))
     }
+
+    @Test
+    fun transformToCurrentBlockTypeIsNoOp() {
+        val heading = EditorBlock.Heading("h1", "Subheading", level = 4)
+        val orderedList = EditorBlock.ListBlock("l1", listOf("One", "Two"), ordered = true)
+        val quote = EditorBlock.Quote("q1", "Body", citation = "Author")
+
+        assertEquals(heading, GutenbergCodec.transform(heading, BlockType.HEADING))
+        assertEquals(orderedList, GutenbergCodec.transform(orderedList, BlockType.LIST))
+        assertEquals(quote, GutenbergCodec.transform(quote, BlockType.QUOTE))
+    }
 }

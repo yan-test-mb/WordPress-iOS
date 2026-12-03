@@ -467,10 +467,13 @@ internal fun BlockEditorScreen(
                                 onClick = {
                                     val idx = blocks.indexOfFirst { it.id == targetId }
                                     if (idx >= 0) {
-                                        val next = blocks.toMutableList().apply {
-                                            set(idx, GutenbergCodec.transform(block, target))
+                                        val transformed = GutenbergCodec.transform(block, target)
+                                        if (transformed != block) {
+                                            val next = blocks.toMutableList().apply {
+                                                set(idx, transformed)
+                                            }
+                                            syncBlocks(next, true)
                                         }
-                                        syncBlocks(next, true)
                                     }
                                     transformBlockId = null
                                 },

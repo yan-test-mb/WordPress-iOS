@@ -161,6 +161,7 @@ object GutenbergCodec {
     }
 
     fun transform(block: EditorBlock, target: BlockType): EditorBlock {
+        if (blockTypeOf(block) == target) return block
         val text = extractPlainText(block)
         return when (target) {
             BlockType.PARAGRAPH -> EditorBlock.Paragraph(block.id, text)
@@ -174,6 +175,17 @@ object GutenbergCodec {
             BlockType.SEPARATOR -> EditorBlock.Separator(block.id)
             BlockType.IMAGE -> EditorBlock.Image(block.id, url = if (text.startsWith("http")) text.trim() else "")
         }
+    }
+
+    private fun blockTypeOf(block: EditorBlock): BlockType? = when (block) {
+        is EditorBlock.Paragraph -> BlockType.PARAGRAPH
+        is EditorBlock.Heading -> BlockType.HEADING
+        is EditorBlock.ListBlock -> BlockType.LIST
+        is EditorBlock.Quote -> BlockType.QUOTE
+        is EditorBlock.Code -> BlockType.CODE
+        is EditorBlock.Separator -> BlockType.SEPARATOR
+        is EditorBlock.Image -> BlockType.IMAGE
+        is EditorBlock.Unsupported -> null
     }
 
     fun applyInlineFormat(text: String, tag: String, href: String? = null): String {
