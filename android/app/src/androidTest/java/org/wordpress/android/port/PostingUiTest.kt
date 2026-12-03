@@ -36,6 +36,7 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -82,12 +83,41 @@ class PostingUiTest {
 
     @Test
     fun blankSignInIsDisabledAndHttpIsRejectedWithoutBlockingDemo() {
-        node("Connect").assertIsNotEnabled()
+        node("Enter your existing site address").assertIsDisplayed()
+        node("Application password").assertDoesNotExist()
+        field("Site address").assertDoesNotExist()
+        click("Enter your existing site address")
+        node("Add Self-Hosted Site").assertIsDisplayed()
+        node("Continue").assertIsNotEnabled()
+        node("Application password").assertDoesNotExist()
+        captureSignInScreenshot("site-address")
         field("Site address").performTextReplacement("http://example.invalid")
-        field("Username").performTextReplacement("test-user")
-        field("Application password").performTextReplacement("not-a-real-password")
-        click("Connect", scroll = true)
-        waitFor("Enter an HTTPS site address without a username, password, or fragment.")
+        click("Continue", scroll = true)
+        val addressError = "Enter an HTTPS site address without a username, password, or fragment."
+        waitFor(addressError)
+        compose.onNodeWithContentDescription("Clear site address").assertIsDisplayed().performClick()
+        node(addressError).assertDoesNotExist()
+        node("Continue").assertIsNotEnabled()
+
+        field("Site address").performTextReplacement("http://example.invalid")
+        click("Continue", scroll = true)
+        waitFor(addressError)
+        field("Site address").performTextReplacement("")
+        node(addressError).assertDoesNotExist()
+        node("Continue").assertIsNotEnabled()
+
+        field("Site address").performTextReplacement("example.com")
+        click("Continue", scroll = true)
+        node("Application password").assertIsDisplayed()
+        node("example.com").assertIsDisplayed()
+        node("Connect").assertIsNotEnabled()
+        captureSignInScreenshot("site-credentials")
+        device.pressBack()
+        field("Site address").assertIsDisplayed()
+        node("Application password").assertDoesNotExist()
+        click("Cancel", scroll = true)
+        node("Enter your existing site address").assertIsDisplayed()
+        captureSignInScreenshot("prologue")
         openDemo()
         click("Back")
         click("Me")

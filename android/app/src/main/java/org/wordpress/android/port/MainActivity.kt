@@ -360,68 +360,157 @@ private fun ConnectScreen(
     openDemo: () -> Unit,
 ) {
     val busy = state.busy || state.waitingForWordPressCom
+    var step by rememberSaveable { mutableStateOf(SelfHostedSignInStep.Prologue) }
     var site by rememberSaveable { mutableStateOf("") }
-    val updateSite = { value: String ->
-        site = value
-        clearError()
-    }
+    var addressError by rememberSaveable { mutableStateOf<String?>(null) }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text(if (state.sites.isEmpty()) "Connect your site" else "Add a site", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        if (state.waitingForWordPressCom) {
-            Text("Finish signing in in your browser, then return to the app.")
-            TextButton(cancelWordPressCom) { Text("Cancel sign-in") }
-        } else if (!state.signedInToWordPressCom) {
-            FilledTonalButton(openWordPressCom, Modifier.fillMaxWidth(), enabled = wordPressComConfigured && !busy) {
-                Text("Sign in to WordPress.com")
+    val updateSite = { value: String ->
+        if (site != value) username = ""
+        site = value
+        addressError = null
+        clearError()
+    }
+    val goBack = {
+        clearError()
+        password = ""
+        step = when (step) {
+            SelfHostedSignInStep.Credentials -> SelfHostedSignInStep.Address
+            else -> {
+                updateSite("")
+                username = ""
+                SelfHostedSignInStep.Prologue
             }
-            if (!wordPressComConfigured) Text("WordPress.com sign-in isn't configured in this build.")
-            HorizontalDivider()
-        }
-        Text("Connect a self-hosted WordPress site that uses HTTPS.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedTextField(
-            site, updateSite, Modifier.fillMaxWidth(),
-            label = { Text("Site address") },
-            placeholder = { Text("https://example.com") },
-            trailingIcon = if (site.isNotEmpty()) {
-                {
-                    IconButton(onClick = { updateSite("") }, enabled = !busy) {
-                        Icon(painterResource(R.drawable.ic_clear), stringResource(R.string.clear_site_address))
-                    }
-                }
-            } else null,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            singleLine = true,
-            enabled = !busy,
-        )
-        OutlinedTextField(
-            username, { username = it }, Modifier.fillMaxWidth(), label = { Text("Username") },
-            singleLine = true, enabled = !busy,
-        )
-        OutlinedTextField(
-            password, { password = it }, Modifier.fillMaxWidth(),
-            label = { Text("Application password") },
-            supportingText = { Text("Create one in your WordPress dashboard under Users → Profile.") },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            singleLine = true,
-            enabled = !busy,
-        )
-        Button(
-            onClick = { connect(site, username, password) },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !busy && site.isNotBlank() && username.isNotBlank() && password.isNotBlank(),
-        ) { Text("Connect") }
-        if (state.sites.none { it.address == null }) {
-            HorizontalDivider(Modifier.padding(vertical = 5.dp))
-            FilledTonalButton(openDemo, Modifier.fillMaxWidth(), enabled = !busy) { Text("Try demo") }
-            Text("No account needed. Demo posts are stored on this device.", style = MaterialTheme.typography.bodySmall)
         }
     }
+    BackHandler(step != SelfHostedSignInStep.Prologue && !busy, onBack = goBack)
+    Column(
+        Modifier.fillMaxSize().verticalScroll(key(step) { rememberScrollState() }).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        when (step) {
+            SelfHostedSignInStep.Prologue -> SignInPrologue(
+                state, wordPressComConfigured, openWordPressCom, cancelWordPressCom, openDemo,
+                openSiteAddress = {
+                    clearError()
+                    step = SelfHostedSignInStep.Address
+                },
+            )
+            SelfHostedSignInStep.Address -> SiteAddressStep(
+                site, addressError, updateSite, goBack,
+                onContinue = {
+                    try {
+                        WordPressPosts.requireSiteUrl(site)
+                        step = SelfHostedSignInStep.Credentials
+                    } catch (error: IllegalArgumentException) {
+                        addressError = error.message
+                    }
+                },
+            )
+            SelfHostedSignInStep.Credentials -> SiteCredentialsStep(
+                site, username, password, busy, { username = it }, { password = it }, goBack,
+                connect = { connect(site, username, password) },
+            )
+        }
+    }
+}
+
+private enum class SelfHostedSignInStep { Prologue, Address, Credentials }
+
+@Composable
+private fun SignInPrologue(
+    state: PostingState,
+    wordPressComConfigured: Boolean,
+    signIn: () -> Unit,
+    cancelSignIn: () -> Unit,
+    openDemo: () -> Unit,
+    openSiteAddress: () -> Unit,
+) {
+    val busy = state.busy || state.waitingForWordPressCom
+    Text(if (state.sites.isEmpty()) "Connect your site" else "Add a site", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    if (state.waitingForWordPressCom) {
+        Text("Finish signing in in your browser, then return to the app.")
+        TextButton(cancelSignIn) { Text("Cancel sign-in") }
+    } else if (!state.signedInToWordPressCom) {
+        FilledTonalButton(signIn, Modifier.fillMaxWidth(), enabled = wordPressComConfigured && !busy) {
+            Text("Sign in to WordPress.com")
+        }
+        if (!wordPressComConfigured) Text("WordPress.com sign-in isn't configured in this build.")
+        HorizontalDivider()
+    }
+    FilledTonalButton(openSiteAddress, Modifier.fillMaxWidth(), enabled = !busy) {
+        Text(stringResource(R.string.sign_in_enter_existing_site))
+    }
+    if (state.sites.none { it.address == null }) {
+        HorizontalDivider(Modifier.padding(vertical = 5.dp))
+        FilledTonalButton(openDemo, Modifier.fillMaxWidth(), enabled = !busy) { Text("Try demo") }
+        Text("No account needed. Demo posts are stored on this device.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun SiteAddressStep(
+    site: String,
+    error: String?,
+    updateSite: (String) -> Unit,
+    cancel: () -> Unit,
+    onContinue: () -> Unit,
+) {
+    Text(stringResource(R.string.sign_in_add_self_hosted_site), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    Text(stringResource(R.string.sign_in_enter_wordpress_address))
+    OutlinedTextField(
+        site, updateSite, Modifier.fillMaxWidth(),
+        label = { Text("Site address") },
+        placeholder = { Text("example.com") },
+        trailingIcon = if (site.isNotEmpty()) {
+            {
+                IconButton(onClick = { updateSite("") }) {
+                    Icon(painterResource(R.drawable.ic_clear), stringResource(R.string.clear_site_address))
+                }
+            }
+        } else null,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        singleLine = true,
+    )
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    Button(onContinue, Modifier.fillMaxWidth(), enabled = site.isNotBlank()) {
+        Text(stringResource(R.string.sign_in_continue))
+    }
+    TextButton(cancel) { Text(stringResource(R.string.sign_in_cancel)) }
+}
+
+@Composable
+private fun SiteCredentialsStep(
+    site: String,
+    username: String,
+    password: String,
+    busy: Boolean,
+    updateUsername: (String) -> Unit,
+    updatePassword: (String) -> Unit,
+    back: () -> Unit,
+    connect: () -> Unit,
+) {
+    Text(stringResource(R.string.sign_in_add_self_hosted_site), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    Text(site)
+    OutlinedTextField(
+        username, updateUsername, Modifier.fillMaxWidth(), label = { Text("Username") },
+        singleLine = true, enabled = !busy,
+    )
+    OutlinedTextField(
+        password, updatePassword, Modifier.fillMaxWidth(),
+        label = { Text("Application password") },
+        supportingText = { Text("Create one in your WordPress dashboard under Users → Profile.") },
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        singleLine = true,
+        enabled = !busy,
+    )
+    Button(
+        onClick = connect,
+        modifier = Modifier.fillMaxWidth(),
+        enabled = !busy && username.isNotBlank() && password.isNotBlank(),
+    ) { Text("Connect") }
+    TextButton(back, enabled = !busy) { Text(stringResource(R.string.sign_in_edit_address)) }
 }
 
 @Composable
