@@ -308,7 +308,7 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
                     Button(posting::create, enabled = !state.busy) { Text("New post") }
                 }
             }
-            Row {
+            FlowRow(Modifier.fillMaxWidth()) {
                 TextButton({ posting.openStats() }, enabled = !state.busy) { Text(stringResource(R.string.stats_title)) }
                 TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
                 if (state.isWordPressCom) {

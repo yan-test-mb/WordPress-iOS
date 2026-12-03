@@ -162,8 +162,35 @@ class PostingUiTest {
         }
     }
 
-    private fun assertSingleLine(label: String) {
-        val action = compose.onNodeWithText(label, useUnmergedTree = true)
+    @Test
+    fun postsActionsStayReadableAtLargeFontOnANarrowScreen() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            assertSingleLine("Stats")
+            assertSingleLine("Refresh")
+            assertSingleLine("Exit demo")
+        }
+    }
+
+    @Test
+    fun statsKeepsPeriodNavigationAndMetricLabelsReadableAtLargeFont() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            click("Stats")
+            waitFor("Insights")
+            assertSingleLine("WordPress")
+            node("Previous period").performScrollTo()
+            assertSingleLine("Previous period")
+            node("Next period").performScrollTo()
+            assertSingleLine("Next period")
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Comments ", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Comments ", substring = true).performScrollTo()
+            assertSingleLine("Comments ", substring = true)
+        }
+    }
+
+    private fun assertSingleLine(label: String, substring: Boolean = false) {
+        val action = compose.onNodeWithText(label, substring = substring, useUnmergedTree = true)
         val layout = mutableListOf<TextLayoutResult>()
         action.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
             it(layout)

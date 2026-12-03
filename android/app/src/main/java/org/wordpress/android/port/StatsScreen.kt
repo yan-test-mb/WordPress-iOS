@@ -4,8 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -153,7 +153,7 @@ private fun Traffic(
         Modifier.fillMaxWidth().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             StatsPeriod.entries.forEach { item ->
                 FilterChip(
                     selected = item == period,
@@ -163,7 +163,7 @@ private fun Traffic(
             }
         }
         Text(dateRangeLabel(range), style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton({ onNavigate(-1) }) { Text(stringResource(R.string.stats_previous_period)) }
             TextButton({ onNavigate(1) }, enabled = offset < 0) { Text(stringResource(R.string.stats_next_period)) }
         }
@@ -172,17 +172,17 @@ private fun Traffic(
                 if (data.totals.isEmpty()) {
                     Text(stringResource(R.string.stats_empty_range))
                 } else {
-                    data.totals.entries.chunked(2).forEach { group ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            group.forEach { (item, count) ->
-                                FilterChip(
-                                    selected = item == metric,
-                                    onClick = { onSelectMetric(item) },
-                                    label = { Text("${stringResource(item.label)} ${formattedCount(count)}") },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            if (group.size == 1) Spacer(Modifier.weight(1f))
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        maxItemsInEachRow = 2,
+                    ) {
+                        data.totals.forEach { (item, count) ->
+                            FilterChip(
+                                selected = item == metric,
+                                onClick = { onSelectMetric(item) },
+                                label = { Text("${stringResource(item.label)} ${formattedCount(count)}") },
+                            )
                         }
                     }
                     val points = data.series[metric].orEmpty()
