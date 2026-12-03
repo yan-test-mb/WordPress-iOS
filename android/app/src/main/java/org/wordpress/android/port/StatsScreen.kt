@@ -55,6 +55,9 @@ import org.json.JSONException
 @Composable
 internal fun StatsScreen(source: StatsSource?, back: () -> Unit) {
     var insights by rememberSaveable { mutableStateOf(false) }
+    var period by rememberSaveable { mutableStateOf(StatsPeriod.Week) }
+    var offset by rememberSaveable { mutableStateOf(0L) }
+    var metric by rememberSaveable { mutableStateOf(StatsMetric.Views) }
     var refresh by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -90,16 +93,36 @@ internal fun StatsScreen(source: StatsSource?, back: () -> Unit) {
         if (insights) {
             Insights(source, refresh)
         } else {
-            Traffic(source, refresh)
+            Traffic(
+                source = source,
+                refresh = refresh,
+                period = period,
+                offset = offset,
+                metric = metric,
+                onSelectPeriod = { item ->
+                    if (item != period) {
+                        period = item
+                        offset = 0
+                    }
+                },
+                onNavigate = { offset += it },
+                onSelectMetric = { metric = it },
+            )
         }
     }
 }
 
 @Composable
-private fun Traffic(source: StatsSource, refresh: Int) {
-    var period by rememberSaveable { mutableStateOf(StatsPeriod.Week) }
-    var offset by rememberSaveable { mutableStateOf(0L) }
-    var metric by rememberSaveable { mutableStateOf(StatsMetric.Views) }
+private fun Traffic(
+    source: StatsSource,
+    refresh: Int,
+    period: StatsPeriod,
+    offset: Long,
+    metric: StatsMetric,
+    onSelectPeriod: (StatsPeriod) -> Unit,
+    onNavigate: (Long) -> Unit,
+    onSelectMetric: (StatsMetric) -> Unit,
+) {
     var retry by remember { mutableStateOf(0) }
     val range = period.range(source.today(), offset)
     val traffic = statsResult(source, range, refresh, retry) { source.traffic(range) }
@@ -111,20 +134,15 @@ private fun Traffic(source: StatsSource, refresh: Int) {
             StatsPeriod.entries.forEach { item ->
                 FilterChip(
                     selected = item == period,
-                    onClick = {
-                        if (item != period) {
-                            period = item
-                            offset = 0
-                        }
-                    },
+                    onClick = { onSelectPeriod(item) },
                     label = { Text(stringResource(item.label)) },
                 )
             }
         }
         Text(dateRangeLabel(range), style = MaterialTheme.typography.titleMedium)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton({ offset-- }) { Text(stringResource(R.string.stats_previous_period)) }
-            TextButton({ offset++ }, enabled = offset < 0) { Text(stringResource(R.string.stats_next_period)) }
+            TextButton({ onNavigate(-1) }) { Text(stringResource(R.string.stats_previous_period)) }
+            TextButton({ onNavigate(1) }, enabled = offset < 0) { Text(stringResource(R.string.stats_next_period)) }
         }
         StatsCard(stringResource(R.string.stats_traffic)) {
             StatsContent(traffic, { retry++ }) { data ->
@@ -136,7 +154,7 @@ private fun Traffic(source: StatsSource, refresh: Int) {
                             group.forEach { (item, count) ->
                                 FilterChip(
                                     selected = item == metric,
-                                    onClick = { metric = item },
+                                    onClick = { onSelectMetric(item) },
                                     label = { Text("${stringResource(item.label)} ${formattedCount(count)}") },
                                     modifier = Modifier.weight(1f),
                                 )
