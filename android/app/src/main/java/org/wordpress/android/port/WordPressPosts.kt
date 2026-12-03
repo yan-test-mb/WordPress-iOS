@@ -67,7 +67,8 @@ class WordPressPosts private constructor(
             null
         }
         val settingsTitle = settings?.optString("title").orEmpty()
-        val index = if (settingsTitle.isBlank()) {
+        val settingsZone = siteTimeZone(settings?.optString("timezone").orEmpty())
+        val index = if (settingsTitle.isBlank() || settingsZone == null) {
             try {
                 JSONObject(request(null, "_fields" to "name,timezone_string,gmt_offset").body)
             } catch (_: IOException) {
@@ -77,7 +78,7 @@ class WordPressPosts private constructor(
             }
         } else null
         val title = settingsTitle.ifBlank { index?.optString("name").orEmpty().ifBlank { siteLabel } }
-        val timeZone = siteTimeZone(settings?.optString("timezone").orEmpty())
+        val timeZone = settingsZone
             ?: index?.let { siteTimeZone(it.optString("timezone_string"), it.optDouble("gmt_offset")) }
         return SiteMetadata(title, canManageSite, timeZone)
     }

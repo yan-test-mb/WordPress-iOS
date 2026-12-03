@@ -1107,6 +1107,20 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun siteMetadataUsesFixedOffsetWhenSettingsHaveTitleButNoNamedZone() {
+        val transport = transport { request ->
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/wp-json/wp/v2/settings" -> reply(request, 200, """{"title":"Settings title","timezone":""}""")
+                "/wp-json/" -> reply(request, 200, """{"name":"Index title","timezone_string":"","gmt_offset":"-3.5"}""")
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+        assertEquals(SiteMetadata("Settings title", true, java.time.ZoneOffset.ofHoursMinutes(-3, -30)), posts.siteMetadata())
+    }
+
+    @Test
     fun retriesInterruptedReadsButWritesStartOnAFreshTlsConnectionAndAreNotRetried() {
         val localhost = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         val serverCertificates = HandshakeCertificates.Builder().heldCertificate(localhost).build()
