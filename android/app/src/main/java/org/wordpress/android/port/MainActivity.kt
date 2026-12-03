@@ -158,6 +158,9 @@ private fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () -
                 }
             }
         }
+        state.conflict?.let {
+            ResolvePostConflict(it, state.busy, state.error, posting::cancelConflict, posting::resolveConflict)
+        }
     }
     BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.busy && state.screen != Screen.Edit) {
         posting.back()
@@ -317,6 +320,9 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
             ) {
                 Text(post.titleForDisplay(), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(post.statusLabel(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                if (post.hasOfflineChanges) {
+                    Text("Offline changes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
             }
         }
         if (state.hasMore) {
@@ -344,6 +350,9 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
             }
         }
         Text(post.statusLabel(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        if (post.hasOfflineChanges) {
+            Text("Offline changes", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
         Text(post.titleForDisplay(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         HorizontalDivider()
         Text(post.preview.asText().ifBlank { "This post has no content." }, style = MaterialTheme.typography.bodyLarge)
@@ -431,7 +440,7 @@ private fun EditScreen(post: Post?, busy: Boolean, back: () -> Unit, save: (Stri
 
 private fun String.asText(): String = HtmlCompat.fromHtml(this, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
 
-private fun Post.titleForDisplay(): String = displayTitle.asText().ifBlank { "(Untitled)" }
+internal fun Post.titleForDisplay(): String = displayTitle.asText().ifBlank { "(Untitled)" }
 
 private fun Post.statusLabel(): String = when (status) {
     "publish" -> "Published"

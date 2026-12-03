@@ -1,5 +1,6 @@
 package org.wordpress.android.port
 
+import java.time.Instant
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -45,6 +46,7 @@ class WordPressPostsTest {
         assertEquals("view", requests[1].url.queryParameter("context"))
         val opened = posts.open(7)
         assertEquals("Draft & preview", opened.title)
+        assertEquals(Instant.parse("2025-06-02T09:00:00Z"), opened.modifiedGmt)
         assertTrue(opened.isEditable)
         assertEquals("Draft &amp; preview", page.posts.single().displayTitle)
         assertEquals("<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->", opened.body)
@@ -237,6 +239,7 @@ class WordPressPostsTest {
         {
           "id":7,
           "status":"draft",
+          "modified_gmt":"2025-06-02T09:00:00",
           "title":{"raw":"Draft & preview","rendered":"Draft &amp; preview"},
           "content":{"raw":"<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->","rendered":"<p>Hello</p>"}
         }

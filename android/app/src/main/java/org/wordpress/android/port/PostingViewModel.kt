@@ -1,6 +1,9 @@
 package org.wordpress.android.port
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -32,6 +35,7 @@ data class PostingState(
     val hasMore: Boolean = false,
     val busy: Boolean = false,
     val error: String? = null,
+    val conflict: PostConflict? = null,
 )
 
 class PostingViewModel(application: Application) : AndroidViewModel(application) {
@@ -40,7 +44,28 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         BuildConfig.WPCOM_CLIENT_ID, BuildConfig.WPCOM_CLIENT_SECRET, BuildConfig.WPCOM_REDIRECT_URI,
     )
     private val session = WordPressComSessionStore(application)
+    private val offline = OfflinePostSync(LocalPostEdits(application.getSharedPreferences("offline-post-edits", 0)))
+    private val connectivity = checkNotNull(application.getSystemService(ConnectivityManager::class.java))
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        private var validatedNetwork: Network? = null
+
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                if (validatedNetwork != network) {
+                    validatedNetwork = network
+                    viewModelScope.launch { retryOfflineChanges() }
+                }
+            } else {
+                onLost(network)
+            }
+        }
+
+        override fun onLost(network: Network) {
+            if (validatedNetwork == network) validatedNetwork = null
+        }
+    }
     private var repository: Posts? = null
+    private var retryWhenIdle = false
 
     val wordPressComConfigured: Boolean get() = wordPressCom.isConfigured
 
@@ -50,9 +75,28 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         private set
 
     init {
+        connectivity.registerDefaultNetworkCallback(networkCallback)
         if (wordPressComConfigured && session.hasToken()) {
             state = PostingState(screen = Screen.WordPressComSites, isWordPressCom = true)
             refreshWordPressComSites()
+        }
+    }
+
+    override fun onCleared() {
+        connectivity.unregisterNetworkCallback(networkCallback)
+        super.onCleared()
+    }
+
+    private fun retryOfflineChanges() {
+        if (state.busy) {
+            retryWhenIdle = true
+            return
+        }
+        if (state.conflict != null) return
+        when (state.screen) {
+            Screen.Posts -> if (state.posts.any(Post::hasOfflineChanges)) loadPosts()
+            Screen.Preview -> state.current?.takeIf(Post::hasOfflineChanges)?.let { open(it.id) }
+            else -> Unit
         }
     }
 
@@ -103,8 +147,9 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
 
     fun openWordPressComSite(site: WordPressComSite) = work(
         load = {
-            val posts = wordPressCom.posts(site, readWordPressComToken())
-            posts to posts.list(1)
+            val token = readWordPressComToken()
+            val posts = wordPressCom.posts(site, token, wordPressCom.userId(token))
+            posts to offline.list(posts, 1)
         },
         update = { (posts, firstPage) ->
             enter(posts, site.name, firstPage, demo = false, wordpressComSite = site)
@@ -119,17 +164,22 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         if (!session.hasToken()) state = PostingState()
     }
 
-    fun connect(site: String, username: String, password: String) = work(
+    fun connect(site: String, username: String, password: String) = connect {
+        val posts = WordPressPosts.connect(site, username, password)
+        posts to posts.siteLabel
+    }
+
+    internal fun connect(loadRepository: () -> Pair<Posts, String>) = work(
         load = {
-            val posts = WordPressPosts.connect(site, username, password)
-            Triple(posts, posts.siteLabel, posts.list(1))
+            val (posts, label) = loadRepository()
+            Triple(posts, label, offline.list(posts, 1))
         },
         update = { (posts, label, firstPage) -> enter(posts, label, firstPage, false) },
     )
 
     fun openDemo() = work(
         load = { demo.list(1) },
-        update = { enter(demo, "Demo site", it, true) },
+        update = { enter(demo, "Demo site", OfflinePostPage(it), true) },
     )
 
     fun restoreDemo(screen: Screen, postId: Long?, creationToken: String?) {
@@ -137,7 +187,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         work(
             load = { demo.list(1) to creationToken?.let(demo::createdPostId) },
             update = { (page, committedId) ->
-                enter(demo, "Demo site", page, true)
+                enter(demo, "Demo site", OfflinePostPage(page), true)
                 val post = page.posts.firstOrNull { it.id == (committedId ?: postId) }
                 if (post != null) {
                     state = state.copy(screen = if (committedId != null) Screen.Preview else screen, current = post)
@@ -154,7 +204,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     private fun enter(
         posts: Posts,
         label: String,
-        firstPage: PostPage,
+        firstPage: OfflinePostPage,
         demo: Boolean,
         wordpressComSite: WordPressComSite? = null,
     ) {
@@ -166,8 +216,9 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
             isWordPressCom = wordpressComSite != null,
             canCreatePost = wordpressComSite?.canEditPosts != false,
             wordPressComSites = if (wordpressComSite != null) state.wordPressComSites else emptyList(),
-            posts = firstPage.posts,
-            hasMore = firstPage.hasMore,
+            posts = firstPage.page.posts,
+            hasMore = firstPage.page.hasMore,
+            conflict = firstPage.conflict,
         )
     }
 
@@ -188,13 +239,15 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     fun loadPosts(more: Boolean = false) {
         val posts = repository ?: return
         val page = if (more) state.page + 1 else 1
+        val cached = PostPage(state.posts, state.hasMore)
         work(
-            load = { posts.list(page) },
-            update = { result ->
+            load = { offline.list(posts, page, cached) },
+            update = { (result, conflict) ->
                 state = state.copy(
                     page = page,
                     posts = if (more) (state.posts + result.posts).distinctBy(Post::id) else result.posts,
                     hasMore = result.hasMore,
+                    conflict = conflict,
                 )
             },
         )
@@ -203,8 +256,11 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     fun open(id: Long) {
         val posts = repository ?: return
         work(
-            load = { posts.open(id) },
-            update = { state = state.copy(screen = Screen.Preview, current = it) },
+            load = { offline.open(posts, id) },
+            update = { (post, conflict) ->
+                showPost(post, id)
+                state = state.copy(conflict = conflict)
+            },
         )
     }
 
@@ -239,18 +295,39 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         work(
             load = {
                 if (creationToken == null) {
-                    posts.save(previous, title, body, status)
+                    offline.save(posts, previous, title, body, status)
                 } else {
-                    demo.create(creationToken, title, body, checkNotNull(status))
+                    PostSyncResult(demo.create(creationToken, title, body, checkNotNull(status)))
                 }
             },
-            update = { saved ->
-                val updated = if (state.posts.any { it.id == saved.id }) {
-                    state.posts.map { if (it.id == saved.id) saved else it }
-                } else {
-                    listOf(saved) + state.posts
-                }
-                state = state.copy(screen = Screen.Preview, current = saved, posts = updated, demoCreationToken = null)
+            update = { (saved, conflict) ->
+                showPost(saved, previous?.id ?: saved.id)
+                state = state.copy(conflict = conflict)
+            },
+        )
+    }
+
+    private fun showPost(post: Post, previousId: Long) {
+        val updated = if (state.posts.any { it.id == previousId }) {
+            state.posts.map { if (it.id == previousId) post else it }.distinctBy(Post::id)
+        } else {
+            listOf(post) + state.posts
+        }
+        state = state.copy(screen = Screen.Preview, current = post, posts = updated, demoCreationToken = null)
+    }
+
+    fun cancelConflict() {
+        if (!state.busy) state = state.copy(conflict = null, error = null)
+    }
+
+    fun resolveConflict(keepLocal: Boolean) {
+        val posts = repository ?: return
+        val conflict = state.conflict ?: return
+        work(
+            load = { offline.resolve(posts, conflict, keepLocal) },
+            update = { chosen ->
+                showPost(chosen, conflict.local.id)
+                state = state.copy(conflict = null)
             },
         )
     }
@@ -300,6 +377,10 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
                 })
             } finally {
                 state = state.copy(busy = false)
+                if (retryWhenIdle) {
+                    retryWhenIdle = false
+                    retryOfflineChanges()
+                }
             }
         }
     }

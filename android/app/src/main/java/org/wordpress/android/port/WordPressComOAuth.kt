@@ -87,8 +87,16 @@ internal class WordPressComOAuth(
         }
     }
 
-    fun posts(site: WordPressComSite, token: String): WordPressPosts =
-        WordPressPosts.forWordPressCom(site, token, http)
+    fun userId(token: String): Long {
+        val request = Request.Builder()
+            .url(api.resolve("/rest/v1.1/me?fields=ID")!!)
+            .header("Authorization", "Bearer $token")
+            .build()
+        return execute(request).getLong("ID")
+    }
+
+    fun posts(site: WordPressComSite, token: String, userId: Long? = null): WordPressPosts =
+        WordPressPosts.forWordPressCom(site, token, http, userId)
 
     private fun execute(request: Request): JSONObject = http.newCall(request).execute().use { response ->
         if (!response.isSuccessful) throw WordPressComAuthException(response.code)

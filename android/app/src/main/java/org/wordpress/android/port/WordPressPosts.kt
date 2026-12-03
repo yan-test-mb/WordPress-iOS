@@ -20,8 +20,11 @@ class WordPressPosts private constructor(
     private val client: OkHttpClient,
     private val wordpressComId: Long? = null,
     private val listStatus: String = "any",
+    private val userId: Long? = null,
 ) : Posts {
     val siteLabel: String get() = root.host
+    override val offlineEditsKey: String?
+        get() = userId?.let { id -> "${wordpressComId?.let { "wordpress.com:$it" } ?: root}:user:$id" }
 
     override fun list(page: Int): PostPage {
         val response = request("posts", "context" to "view", "status" to listStatus, "per_page" to "20", "page" to page.toString())
@@ -81,10 +84,16 @@ class WordPressPosts private constructor(
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
-        internal fun forWordPressCom(site: WordPressComSite, token: String, client: OkHttpClient): WordPressPosts =
+        internal fun forWordPressCom(
+            site: WordPressComSite,
+            token: String,
+            client: OkHttpClient,
+            userId: Long?,
+        ): WordPressPosts =
             WordPressPosts(
                 WordPressComOAuth.api, "Bearer $token", client, site.id,
                 listStatus = if (site.canEditPosts) "any" else "publish",
+                userId = userId,
             )
 
         fun connect(site: String, username: String, password: String, client: OkHttpClient = OkHttpClient()): WordPressPosts {
@@ -98,8 +107,8 @@ class WordPressPosts private constructor(
             for ((index, root) in roots.withIndex()) {
                 val posts = WordPressPosts(root, authorization, noRedirects)
                 try {
-                    JSONObject(posts.request("users/me", "context" to "edit").body).getLong("id")
-                    return posts
+                    val userId = JSONObject(posts.request("users/me", "context" to "edit").body).getLong("id")
+                    return WordPressPosts(root, authorization, noRedirects, userId = userId)
                 } catch (error: WordPressRequestException) {
                     if (error.status != 404 || index == roots.lastIndex) throw error
                 } catch (_: JSONException) {
@@ -151,6 +160,7 @@ class WordPressPosts private constructor(
                 displayTitle = title.getString("rendered"),
                 isEditable = isEditable,
                 dateGmt = if (data.isNull("date_gmt")) null else parseDateGmt(data.getString("date_gmt")),
+                modifiedGmt = if (data.isNull("modified_gmt")) null else parseDateGmt(data.getString("modified_gmt")),
             )
         }
 
