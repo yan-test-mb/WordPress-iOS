@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import org.json.JSONException
 
-enum class Screen { Connect, WordPressComSites, Posts, Preview, Edit, Stats, Reconnect }
+enum class Screen { Connect, WordPressComSites, Posts, Preview, Edit, Stats, Reconnect, Media }
 
 data class PostingState(
     val screen: Screen = Screen.Connect,
@@ -47,9 +47,11 @@ class PostingViewModel internal constructor(
     )
 
     private val demo = DemoPosts(application.getSharedPreferences("demo", 0))
+    private val demoMedia = DemoMedia()
     private val session = WordPressComSessionStore(application)
     private val selfHostedSession = SelfHostedSessionStore(application)
     private var repository: Posts? = null
+    internal val mediaLibrary = MediaLibraryViewModel(viewModelScope)
     private var selectedWordPressComSiteId: Long? = null
     internal var statsSource: StatsSource? = null
         private set
@@ -221,9 +223,21 @@ class PostingViewModel internal constructor(
 
     private fun leaveSession() {
         repository = null
+        mediaLibrary.close()
         selectedWordPressComSiteId = null
         statsSource = null
         state = PostingState()
+    }
+
+    fun openMedia() {
+        if (state.screen != Screen.Posts || state.busy) return
+        val media = when (val posts = repository) {
+            is WordPressPosts -> posts.mediaRepository()
+            is DemoPosts -> demoMedia
+            else -> return
+        }
+        state = state.copy(screen = Screen.Media, error = null)
+        mediaLibrary.open(media)
     }
 
     fun reconnect() {
@@ -347,6 +361,12 @@ class PostingViewModel internal constructor(
                 error = null,
             )
             Screen.Preview -> state.copy(screen = Screen.Posts, current = null, error = null)
+            Screen.Media -> {
+                if (mediaLibrary.back()) state else {
+                    mediaLibrary.close()
+                    state.copy(screen = Screen.Posts)
+                }
+            }
             Screen.Stats -> {
                 statsSource = null
                 state.copy(screen = Screen.Posts)

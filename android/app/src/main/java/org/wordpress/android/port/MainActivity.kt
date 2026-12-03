@@ -207,6 +207,7 @@ internal fun WordPressApp(
                         Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
                             BlockEditorScreen(state.current, state.busy, posting::back, posting::save)
                         }
+                        Screen.Media -> MediaLibraryScreen(posting.mediaLibrary, posting::back)
                     }
                 }
             }
@@ -402,6 +403,7 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel, openNoti
             FlowRow(Modifier.fillMaxWidth()) {
                 TextButton({ posting.openStats() }, enabled = !state.busy) { Text(stringResource(R.string.stats_title)) }
                 TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
+                TextButton(posting::openMedia, enabled = !state.busy) { Text(stringResource(R.string.media_library)) }
                 if (state.isWordPressCom) {
                     TextButton(posting::leavePosts, enabled = !state.busy) { Text("Sites") }
                 }

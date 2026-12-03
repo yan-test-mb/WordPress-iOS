@@ -32,6 +32,9 @@ class WordPressPosts private constructor(
     val siteLabel: String get() = root.host
     internal val siteRoot: String get() = root.toString()
 
+    internal fun mediaRepository(): MediaRepository =
+        WordPressMedia(client, authorization, wordpressComId != null, ::siteEndpoint)
+
     override fun list(page: Int): PostPage {
         val response = try {
             request("posts", "context" to "view", "status" to listStatus, "per_page" to "20", "page" to page.toString())
@@ -122,14 +125,16 @@ class WordPressPosts private constructor(
         ).body))
     }
 
+    private fun siteEndpoint(route: String): HttpUrl =
+        wordpressComId?.let { root.resolve("wp/v2/sites/$it/$route")!! } ?: endpoint(root, route)
+
     private fun request(
         route: String,
         vararg query: Pair<String, String>,
         body: JSONObject? = null,
         signingIn: Boolean = false,
     ): Reply {
-        val url = (wordpressComId?.let { root.resolve("wp/v2/sites/$it/$route")!! }
-            ?: endpoint(root, route)).newBuilder().apply {
+        val url = siteEndpoint(route).newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
         val request = Request.Builder()
