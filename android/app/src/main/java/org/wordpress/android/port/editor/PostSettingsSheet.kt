@@ -28,19 +28,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import java.util.Locale
+import org.wordpress.android.port.CustomPostType
 import org.wordpress.android.port.MediaRepository
+import org.wordpress.android.port.R
 import org.wordpress.android.port.postSettingsDraftSaver
 import org.wordpress.android.port.PostChoiceKind
+import org.wordpress.android.port.supports
 
 @Composable
 internal fun PostSettingsDialog(
     initial: PostSettingsDraft,
     choices: PostChoiceCatalog,
+    customType: CustomPostType?,
     mediaRepository: MediaRepository? = null,
     onApply: (PostSettingsDraft) -> Unit,
     onDismiss: () -> Unit,
@@ -87,13 +93,14 @@ internal fun PostSettingsDialog(
 
                 HorizontalDivider()
 
-                FeaturedImageSection(
-                    featuredMediaId = draft.featuredMediaId,
-                    mediaRepository = mediaRepository,
-                    onFeaturedMediaChange = { draft = draft.copy(featuredMediaId = it) },
-                )
-
-                HorizontalDivider()
+                if (customType.supports("thumbnail")) {
+                    FeaturedImageSection(
+                        featuredMediaId = draft.featuredMediaId,
+                        mediaRepository = mediaRepository,
+                        onFeaturedMediaChange = { draft = draft.copy(featuredMediaId = it) },
+                    )
+                    HorizontalDivider()
+                }
 
                 Text("Publish date (UTC)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(
@@ -154,13 +161,15 @@ internal fun PostSettingsDialog(
                     }
                 }
 
-                OutlinedTextField(
-                    value = draft.excerpt,
-                    onValueChange = { draft = draft.copy(excerpt = it) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Excerpt") },
-                    minLines = 2,
-                )
+                if (customType.supports("excerpt")) {
+                    OutlinedTextField(
+                        value = draft.excerpt,
+                        onValueChange = { draft = draft.copy(excerpt = it) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Excerpt") },
+                        minLines = 2,
+                    )
+                }
 
                 OutlinedTextField(
                     value = draft.slug,
@@ -181,37 +190,42 @@ internal fun PostSettingsDialog(
                     )
                 }
 
-                Text("Post format", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PostFormatOption.entries.forEach { option ->
-                        FilterChip(
-                            selected = draft.format == option.apiValue,
-                            onClick = { draft = draft.copy(format = option.apiValue) },
-                            label = { Text(option.label) },
-                        )
+                if (customType.supports("post-formats")) {
+                    Text("Post format", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PostFormatOption.entries.forEach { option ->
+                            FilterChip(
+                                selected = draft.format == option.apiValue,
+                                onClick = { draft = draft.copy(format = option.apiValue) },
+                                label = { Text(option.label) },
+                            )
+                        }
                     }
                 }
 
-                HorizontalDivider()
-
-                SettingToggleRow(
-                    title = "Stick to the top of the blog",
-                    checked = draft.sticky,
-                    onCheckedChange = { draft = draft.copy(sticky = it) },
-                )
-                SettingToggleRow(
-                    title = "Allow comments",
-                    checked = draft.allowComments,
-                    onCheckedChange = { draft = draft.copy(allowComments = it) },
-                )
-                SettingToggleRow(
-                    title = "Allow pingbacks & trackbacks",
-                    checked = draft.allowPings,
-                    onCheckedChange = { draft = draft.copy(allowPings = it) },
-                )
+                if (customType.supports("comments")) {
+                    HorizontalDivider()
+                    if (customType == null) {
+                        SettingToggleRow(
+                            title = "Stick to the top of the blog",
+                            checked = draft.sticky,
+                            onCheckedChange = { draft = draft.copy(sticky = it) },
+                        )
+                    }
+                    SettingToggleRow(
+                        title = "Allow comments",
+                        checked = draft.allowComments,
+                        onCheckedChange = { draft = draft.copy(allowComments = it) },
+                    )
+                    SettingToggleRow(
+                        title = "Allow pingbacks & trackbacks",
+                        checked = draft.allowPings,
+                        onCheckedChange = { draft = draft.copy(allowPings = it) },
+                    )
+                }
 
                 if (validationError != null) {
                     Text(
@@ -255,6 +269,7 @@ internal fun PostSettingsDialog(
 internal fun PrepublishingDialog(
     settings: PostSettingsDraft,
     choices: PostChoiceCatalog,
+    customType: CustomPostType?,
     mediaRepository: MediaRepository? = null,
     onFeaturedMediaChange: (Long) -> Unit = {},
     onEditSettings: () -> Unit,
@@ -266,7 +281,13 @@ internal fun PrepublishingDialog(
         "future" -> "Schedule this post?"
         "pending" -> "Submit for review?"
         "private" -> "Publish privately?"
-        else -> "Publish this post?"
+        else -> if (customType == null) {
+            "Publish this post?"
+        } else {
+            val name = customType.singularName?.replaceFirstChar { it.lowercase(Locale.getDefault()) }
+                ?: stringResource(R.string.custom_posts_item)
+            stringResource(R.string.custom_posts_publish_confirmation, name)
+        }
     }
     val confirmText = when (settings.status) {
         "future" -> "Schedule"
@@ -302,12 +323,14 @@ internal fun PrepublishingDialog(
                 if (settings.sticky) {
                     SummaryRow("Sticky", "Pinned to top")
                 }
-                HorizontalDivider()
-                FeaturedImageSection(
-                    featuredMediaId = settings.featuredMediaId,
-                    mediaRepository = mediaRepository,
-                    onFeaturedMediaChange = onFeaturedMediaChange,
-                )
+                if (customType.supports("thumbnail")) {
+                    HorizontalDivider()
+                    FeaturedImageSection(
+                        featuredMediaId = settings.featuredMediaId,
+                        mediaRepository = mediaRepository,
+                        onFeaturedMediaChange = onFeaturedMediaChange,
+                    )
+                }
                 if (validationError != null) {
                     Spacer(Modifier.height(4.dp))
                     Text(

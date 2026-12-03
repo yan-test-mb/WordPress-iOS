@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +59,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.wordpress.android.port.CustomPostType
 import org.wordpress.android.port.MediaItem
 import org.wordpress.android.port.MediaRepository
 import org.wordpress.android.port.Post
@@ -67,6 +69,7 @@ import org.wordpress.android.port.PostSaveOptions
 import org.wordpress.android.port.R
 import org.wordpress.android.port.mediaUpload
 import org.wordpress.android.port.postEditDraftSaver
+import org.wordpress.android.port.supports
 
 @Composable
 internal fun BlockEditorScreen(
@@ -75,14 +78,17 @@ internal fun BlockEditorScreen(
     back: () -> Unit,
     save: (String, String, PostSaveOptions) -> Unit,
     organization: PostOrganization? = null,
+    customType: CustomPostType? = null,
     mediaRepository: MediaRepository? = null,
 ) {
+    val customTypeName = customType?.name
+    val hasTitle = customType.supports("title")
     val initialTitle = post?.title.orEmpty()
     val initialBody = post?.body.orEmpty()
     val initialSettings = remember(post) { PostSettingsDraft.fromPost(post) }
     val choices = remember(organization) { PostChoiceCatalog(organization) }
 
-    var draft by rememberSaveable(post?.id, stateSaver = postEditDraftSaver(post?.id)) {
+    var draft by rememberSaveable(stateSaver = postEditDraftSaver(post?.id)) {
         mutableStateOf(
             PostEditDraft(
                 title = initialTitle,
@@ -92,24 +98,36 @@ internal fun BlockEditorScreen(
         )
     }
 
-    var blocks by remember(post?.id) {
+    var blocks by remember {
         val parsed = GutenbergCodec.parse(draft.body)
         mutableStateOf(parsed.ifEmpty { listOf(GutenbergCodec.createEmpty(BlockType.PARAGRAPH)) })
     }
-    var selectedBlockId by remember(post?.id) { mutableStateOf<String?>(blocks.firstOrNull()?.id) }
-    var history by remember(post?.id) { mutableStateOf(EditorHistory<List<EditorBlock>>()) }
+    var selectedBlockId by remember { mutableStateOf<String?>(blocks.firstOrNull()?.id) }
+    var history by remember { mutableStateOf(EditorHistory<List<EditorBlock>>()) }
 
     var showMoreMenu by remember { mutableStateOf(false) }
     var showInserter by remember { mutableStateOf(false) }
-    var showSettings by rememberSaveable(post?.id) { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var showPreview by remember { mutableStateOf(false) }
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
     var imageSitePickerBlockId by remember { mutableStateOf<String?>(null) }
-    var deviceUploadBlockId by rememberSaveable(post?.id) { mutableStateOf<String?>(null) }
+    var deviceUploadBlockId by rememberSaveable { mutableStateOf<String?>(null) }
     var uploadingBlockImage by remember { mutableStateOf(false) }
     var mediaUploadError by remember { mutableStateOf<String?>(null) }
-    var publishOverrideStatus by rememberSaveable(post?.id) { mutableStateOf<String?>(null) }
+    var publishOverrideStatus by rememberSaveable { mutableStateOf<String?>(null) }
+
+    var lastSavedPost by remember { mutableStateOf(post) }
+    LaunchedEffect(post) {
+        if (post != lastSavedPost) {
+            lastSavedPost = post
+            if (draft.body != initialBody) {
+                blocks = GutenbergCodec.parse(initialBody).ifEmpty { listOf(GutenbergCodec.createEmpty(BlockType.PARAGRAPH)) }
+                selectedBlockId = blocks.firstOrNull()?.id
+            }
+            draft = draft.copy(title = initialTitle, body = initialBody, settings = initialSettings)
+        }
+    }
 
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
@@ -216,7 +234,8 @@ internal fun BlockEditorScreen(
     }
 
     val allowQuickPublish = post == null || post.status == "draft"
-    val canSave = !busy && (draft.title.isNotBlank() || currentBody.isNotBlank())
+    val canSave = !busy && (draft.title.isNotBlank() || currentBody.isNotBlank() ||
+        customType != null && customType.supports("excerpt") && draft.settings.excerpt.isNotBlank())
     val stats = remember(blocks, draft.codeMode, draft.body) {
         val targetBlocks = if (draft.codeMode) GutenbergCodec.parse(draft.body) else blocks
         GutenbergCodec.stats(targetBlocks)
@@ -331,7 +350,12 @@ internal fun BlockEditorScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                if (post == null) "New post" else "Edit post",
+                when {
+                    customTypeName != null && post == null -> stringResource(R.string.custom_posts_new_editor, customTypeName)
+                    customTypeName != null -> stringResource(R.string.custom_posts_edit_editor, customTypeName)
+                    post == null -> "New post"
+                    else -> "Edit post"
+                },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
@@ -349,14 +373,16 @@ internal fun BlockEditorScreen(
             }
         }
 
-        OutlinedTextField(
-            value = draft.title,
-            onValueChange = { draft = draft.copy(title = it) },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Title") },
-            singleLine = true,
-            enabled = !busy,
-        )
+        if (hasTitle) {
+            OutlinedTextField(
+                value = draft.title,
+                onValueChange = { draft = draft.copy(title = it) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Title") },
+                singleLine = true,
+                enabled = !busy,
+            )
+        }
 
         if (draft.codeMode) {
             Text(
@@ -507,6 +533,7 @@ internal fun BlockEditorScreen(
         PostSettingsDialog(
             initial = draft.settings,
             choices = choices,
+            customType = customType,
             mediaRepository = mediaRepository,
             onApply = { updated ->
                 draft = draft.copy(settings = updated)
@@ -683,6 +710,7 @@ internal fun BlockEditorScreen(
         PrepublishingDialog(
             settings = confirmSettings,
             choices = choices,
+            customType = customType,
             mediaRepository = mediaRepository,
             onFeaturedMediaChange = { mediaId ->
                 draft = draft.copy(settings = draft.settings.copy(featuredMediaId = mediaId))

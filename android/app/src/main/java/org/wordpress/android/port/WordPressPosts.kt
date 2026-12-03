@@ -34,8 +34,13 @@ class WordPressPosts private constructor(
     private val listStatus: String = "any",
     internal val userId: Long? = null,
     private val selfHostedUsername: String? = null,
+    private val customType: CustomPostType? = null,
+    private val customFilter: CustomPostFilter = CustomPostFilter.All,
 ) : Posts, SitePreferences {
     private var scheduledCursor: ScheduledCursor? = null
+    private val postsRoute get() = customType?.restBase ?: "posts"
+    private val postsNamespace get() = customType?.restNamespace ?: "wp/v2"
+    private val hasTitle get() = customType.supports("title")
     private val readClient = client.newBuilder().retryOnConnectionFailure(true).build()
     private val writeClient = if (wordpressComId != null) client else client.newBuilder()
         .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
@@ -100,7 +105,10 @@ class WordPressPosts private constructor(
         userId.takeIf { wordpressComId != null && authorization == "Bearer $token" }
 
     override val offlineEditsKey: String?
-        get() = userId?.let { id -> "${wordpressComId?.let { "wordpress.com:$it" } ?: root}:user:$id" }
+        get() = userId?.let { id ->
+            val site = "${wordpressComId?.let { "wordpress.com:$it" } ?: root}:user:$id"
+            customType?.let { "$site:post-type:${it.slug}" } ?: site
+        }
 
     internal fun withVerifiedUser(password: String): WordPressPosts = withVerifiedUser(signingIn = false, password)
 
@@ -119,7 +127,13 @@ class WordPressPosts private constructor(
     }
 
     internal fun mediaRepository(): MediaRepository =
-        WordPressMedia(client, authorization, wordpressComId != null, ::siteEndpoint)
+        WordPressMedia(client, authorization, wordpressComId != null) { siteEndpoint(it) }
+
+    internal fun customPostTypes(): List<CustomPostType> =
+        JSONObject(request("types", "context" to "edit").body).customPostTypes()
+
+    internal fun forType(type: CustomPostType, filter: CustomPostFilter): WordPressPosts =
+        WordPressPosts(site, root, authorization, client, wordpressComId, listStatus, userId, selfHostedUsername, type, filter)
 
     internal val organization: PostOrganization = object : PostOrganization {
         override fun choices(kind: PostChoiceKind): List<PostChoice> = buildList {
@@ -147,6 +161,13 @@ class WordPressPosts private constructor(
     private fun JSONObject.postChoice() = PostChoice(getLong("id"), getString("name"))
 
     override fun list(page: Int): PostPage {
+        if (customType != null) {
+            val listed = listPosts(
+                customFilter.statuses, page,
+                if (customFilter == CustomPostFilter.Scheduled) "asc" else "desc",
+            )
+            return PostPage(listed.posts, page < listed.totalPages, canCreatePost = listed.allowsCreate)
+        }
         var status = listStatus
         val mixed = try {
             listPosts(status, page, "desc")
@@ -191,8 +212,10 @@ class WordPressPosts private constructor(
     private fun listPosts(status: String, page: Int, order: String): ListedPosts {
         val response = try {
             request(
-                "posts", "context" to "view", "status" to status, "per_page" to "20",
-                "page" to page.toString(), "orderby" to "date", "order" to order,
+                postsRoute, "context" to if (customType == null) "view" else "edit",
+                "status" to status, "per_page" to "20", "page" to page.toString(),
+                "orderby" to if (customFilter == CustomPostFilter.Drafts) "modified" else "date",
+                "order" to order, namespace = postsNamespace,
                 allowMissingPage = status == "future" && page > 1,
             )
         } catch (error: WordPressRequestException) {
@@ -203,12 +226,13 @@ class WordPressPosts private constructor(
         }
         val data = JSONArray(response.body)
         return ListedPosts(
-            List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
+            List(data.length()) { index -> parsePost(data.getJSONObject(index), hasTitle, isEditable = false) },
             response.totalPages,
+            response.allowsCreate,
         )
     }
 
-    private data class ListedPosts(val posts: List<Post>, val totalPages: Int)
+    private data class ListedPosts(val posts: List<Post>, val totalPages: Int, val allowsCreate: Boolean)
 
     private fun currentUserRejectsCredentials(): Boolean = try {
         request("users/me", "context" to "edit")
@@ -220,12 +244,12 @@ class WordPressPosts private constructor(
     }
 
     override fun open(id: Long): Post {
-        val route = "posts/$id"
+        val route = "$postsRoute/$id"
         return try {
-            parsePost(JSONObject(request(route, "context" to "edit").body))
+            parsePost(JSONObject(request(route, "context" to "edit", namespace = postsNamespace).body), hasTitle)
         } catch (error: WordPressRequestException) {
             if (error.status != 401 && error.status != 403) throw error
-            parsePost(JSONObject(request(route, "context" to "view").body), isEditable = false)
+            parsePost(JSONObject(request(route, "context" to "view", namespace = postsNamespace).body), hasTitle, isEditable = false)
         }
     }
 
@@ -235,7 +259,7 @@ class WordPressPosts private constructor(
     override fun save(previous: Post?, title: String, body: String, options: PostSaveOptions): Post {
         val params = JSONObject()
         val status = options.status
-        if (title != previous?.title) params.put("title", title)
+        if (hasTitle && title != previous?.title) params.put("title", title)
         if (body != previous?.body) params.put("content", body)
         if (status != null || previous == null) params.put("status", status ?: "draft")
 
@@ -254,22 +278,22 @@ class WordPressPosts private constructor(
             }
         }
 
-        if (options.excerpt != null && options.excerpt != (previous?.excerpt ?: "")) {
+        if (customType.supports("excerpt") && options.excerpt != null && options.excerpt != (previous?.excerpt ?: "")) {
             params.put("excerpt", options.excerpt)
         }
         if (options.slug != null && options.slug != (previous?.slug ?: "")) {
             params.put("slug", options.slug)
         }
-        if (options.sticky != null && options.sticky != (previous?.sticky ?: false)) {
+        if (customType == null && options.sticky != null && options.sticky != (previous?.sticky ?: false)) {
             params.put("sticky", options.sticky)
         }
-        if (options.format != null && options.format != (previous?.format ?: "standard")) {
+        if (customType.supports("post-formats") && options.format != null && options.format != (previous?.format ?: "standard")) {
             params.put("format", options.format)
         }
-        if (options.commentStatus != null && (previous == null || options.commentStatus != previous.commentStatus)) {
+        if (customType.supports("comments") && options.commentStatus != null && options.commentStatus != previous?.commentStatus) {
             params.put("comment_status", options.commentStatus)
         }
-        if (options.pingStatus != null && (previous == null || options.pingStatus != previous.pingStatus)) {
+        if (customType.supports("comments") && options.pingStatus != null && options.pingStatus != previous?.pingStatus) {
             params.put("ping_status", options.pingStatus)
         }
         if (options.password != null && options.password != (previous?.password ?: "")) {
@@ -284,20 +308,23 @@ class WordPressPosts private constructor(
         if (options.authorId != null && options.authorId != previous?.authorId) {
             params.put("author", options.authorId)
         }
-        if (options.featuredMediaId != null && options.featuredMediaId != (previous?.featuredMediaId ?: 0L)) {
+        if (customType.supports("thumbnail") && options.featuredMediaId != null &&
+            options.featuredMediaId != (previous?.featuredMediaId ?: 0L)
+        ) {
             params.put("featured_media", options.featuredMediaId)
         }
 
         if (previous != null && params.length() == 0) return open(previous.id)
         return parsePost(JSONObject(request(
-            if (previous == null) "posts" else "posts/${previous.id}",
+            if (previous == null) postsRoute else "$postsRoute/${previous.id}",
             "context" to "edit",
             body = params,
-        ).body))
+            namespace = postsNamespace,
+        ).body), hasTitle)
     }
 
-    private fun siteEndpoint(route: String): HttpUrl =
-        wordpressComId?.let { root.resolve("wp/v2/sites/$it/$route")!! } ?: endpoint(root, route)
+    private fun siteEndpoint(route: String, namespace: String = "wp/v2"): HttpUrl =
+        wordpressComId?.let { root.resolve("$namespace/sites/$it/$route")!! } ?: endpoint(root, "$namespace/$route")
 
     private fun request(
         route: String?,
@@ -305,8 +332,9 @@ class WordPressPosts private constructor(
         body: JSONObject? = null,
         signingIn: Boolean = false,
         allowMissingPage: Boolean = false,
+        namespace: String = "wp/v2",
     ): Reply {
-        val url = (if (route == null) root else siteEndpoint(route)).newBuilder().apply {
+        val url = (if (route == null) root else siteEndpoint(route, namespace)).newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
         val request = Request.Builder()
@@ -335,11 +363,14 @@ class WordPressPosts private constructor(
                     restCode = error?.optString("code").orEmpty(),
                 )
             }
-            return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
+            return Reply(
+                response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1,
+                response.headers("Allow").any { methods -> methods.split(',').any { it.trim().equals("POST", ignoreCase = true) } },
+            )
         }
     }
 
-    private data class Reply(val body: String, val totalPages: Int)
+    private data class Reply(val body: String, val totalPages: Int, val allowsCreate: Boolean = false)
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
@@ -448,13 +479,13 @@ class WordPressPosts private constructor(
 
         private fun endpoint(root: HttpUrl, route: String): HttpUrl =
             if (root.queryParameter("rest_route") != null) {
-                root.newBuilder().setQueryParameter("rest_route", "/wp/v2/$route").build()
+                root.newBuilder().setQueryParameter("rest_route", "/$route").build()
             } else {
-                root.resolve("wp/v2/$route")!!
+                root.resolve(route)!!
             }
 
-        private fun parsePost(data: JSONObject, isEditable: Boolean = true): Post {
-            val title = data.getJSONObject("title")
+        private fun parsePost(data: JSONObject, hasTitle: Boolean, isEditable: Boolean = true): Post {
+            val title = if (hasTitle) data.getJSONObject("title") else null
             val content = data.getJSONObject("content")
             val excerptObj = data.optJSONObject("excerpt")
             val excerpt = when {
@@ -464,11 +495,11 @@ class WordPressPosts private constructor(
             }
             return Post(
                 id = data.getLong("id"),
-                title = if (isEditable) title.getString("raw") else "",
+                title = if (isEditable) title?.getString("raw").orEmpty() else "",
                 body = if (isEditable) content.getString("raw") else "",
                 status = data.getString("status"),
                 preview = content.getString("rendered"),
-                displayTitle = title.getString("rendered"),
+                displayTitle = title?.getString("rendered").orEmpty(),
                 isEditable = isEditable,
                 dateGmt = if (data.isNull("date_gmt")) null else parseDateGmt(data.getString("date_gmt")),
                 modifiedGmt = if (data.isNull("modified_gmt")) null else parseDateGmt(data.getString("modified_gmt")),
