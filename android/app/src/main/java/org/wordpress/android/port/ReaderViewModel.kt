@@ -118,7 +118,11 @@ internal class ReaderViewModel(
         }
         val accessToken = token
         val cursor = if (more) state.next else null
-        state = state.copy(loading = true, error = null, offline = false)
+        val needsKeys = accessToken != null && (state.accountKeys == null || feed == ReaderFeed.Saved && !more)
+        state = state.copy(
+            loading = true, error = null, offline = false, feedActionError = null,
+            accountKeys = if (needsKeys) null else state.accountKeys,
+        )
         feedJob = viewModelScope.launch {
             try {
                 val page = withContext(Dispatchers.IO) { api.page(feed, accessToken, cursor) }
@@ -126,6 +130,18 @@ internal class ReaderViewModel(
                 val sites = if (more) state.sites + page.sites else page.sites
                 state = state.copy(loading = false, posts = posts.distinctBy(ReaderPost::key), sites = sites.distinct(),
                     lists = page.lists, interests = page.interests, next = page.next)
+                if (needsKeys && accessToken != null) {
+                    try {
+                        val keys = withContext(Dispatchers.IO) { api.savedKeys(accessToken) }
+                        if (state.accountKeys == null && state.article == null) state = state.copy(accountKeys = keys)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        if (state.accountKeys == null && state.article == null) {
+                            state = state.copy(feedActionError = error.readerMessage("Couldn’t load bookmarks. Refresh to try again."))
+                        }
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -220,13 +236,10 @@ internal class ReaderViewModel(
 
     fun toggleSave(post: ReaderPost) {
         if (state.signedIn) {
+            if (state.accountKeys == null) return
+            val savedKey = state.accountSaveKey(post)
+            val save = savedKey == null
             updateArticle { accessToken ->
-                if (state.accountKeys == null || state.article == null && state.feed == ReaderFeed.Saved) {
-                    val keys = withContext(Dispatchers.IO) { api.savedKeys(accessToken) }
-                    state = state.copy(accountKeys = keys)
-                }
-                val savedKey = state.accountSaveKey(post)
-                val save = savedKey == null
                 val key = withContext(Dispatchers.IO) { api.setSaved(savedKey ?: post.saveKey, save, accessToken) }
                 val keys = state.accountKeys.orEmpty()
                 state = state.copy(

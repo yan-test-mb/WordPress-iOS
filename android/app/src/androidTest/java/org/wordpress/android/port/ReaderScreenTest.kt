@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -11,6 +12,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.cancel
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -76,7 +79,8 @@ class ReaderScreenTest {
         waitFor("Like (3)")
         compose.onNodeWithText("Like (3)").performClick()
         waitFor("Unlike (4)")
-        compose.onNodeWithText("Bookmark").performClick()
+        waitFor("Save")
+        compose.onNodeWithText("Save").performClick()
         waitFor("Remove save")
         compose.onNodeWithText("More").performScrollTo().performClick()
         compose.onNodeWithText("Follow site").performClick()
@@ -84,6 +88,29 @@ class ReaderScreenTest {
         compose.onNodeWithText("More").performScrollTo().performClick()
         compose.onNodeWithText("Unfollow site").assertIsDisplayed()
         compose.runOnIdle { assertEquals(null, reader.state.article) }
+    }
+
+    @Test
+    fun cardWaitsForBookmarkStatusBeforeAllowingRemoval() {
+        val releaseKeys = CountDownLatch(1)
+        launchReader("test") { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Saved article"}}]}"""
+                "/rest/v1.3/read/menu" -> "{}"
+                "/wpcom/v2/read/saved/keys" -> {
+                    check(releaseKeys.await(10, TimeUnit.SECONDS))
+                    """{"keys":[{"blog_id":2,"post_id":1}]}"""
+                }
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        try {
+            waitFor("Bookmark")
+            compose.onNodeWithText("Bookmark").assertIsNotEnabled()
+        } finally {
+            releaseKeys.countDown()
+        }
+        waitFor("Remove save")
     }
 
     @Test

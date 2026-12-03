@@ -407,10 +407,13 @@ private fun ReaderCard(post: ReaderPost, state: ReaderState, reader: ReaderViewM
             if (state.signedIn && post.canLike) TextButton({ reader.toggleLike(post) }, enabled = !state.updating) {
                 Text(if (post.liked) "Unlike (${post.likeCount})" else "Like (${post.likeCount})")
             }
-            if (state.signedIn || !post.isPrivate) TextButton({ reader.toggleSave(post) }, enabled = !state.updating) {
+            if (state.signedIn || !post.isPrivate) TextButton(
+                { reader.toggleSave(post) },
+                enabled = !state.updating && (!state.signedIn || state.accountKeys != null),
+            ) {
                 Text(
                     when {
-                        state.isSaved(post) || state.signedIn && state.feed == ReaderFeed.Saved -> "Remove save"
+                        state.isSaved(post) -> "Remove save"
                         state.signedIn && state.accountKeys == null -> "Bookmark"
                         else -> "Save"
                     },
