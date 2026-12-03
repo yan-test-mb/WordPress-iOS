@@ -244,6 +244,69 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun parsesAndSavesPublishingOptionsWithMinimalDiff() {
+        val writes = mutableListOf<JSONObject>()
+        val richPost = """
+            {
+              "id": 9,
+              "status": "draft",
+              "title": {"raw": "My Post", "rendered": "My Post"},
+              "content": {"raw": "<!-- wp:paragraph --><p>Body</p><!-- /wp:paragraph -->", "rendered": "<p>Body</p>"},
+              "excerpt": {"raw": "Initial excerpt", "rendered": "<p>Initial excerpt</p>"},
+              "slug": "my-post",
+              "sticky": false,
+              "format": "standard",
+              "comment_status": "open",
+              "ping_status": "open",
+              "password": ""
+            }
+        """.trimIndent()
+        val transport = transport { request ->
+            if (request.method == "POST") {
+                val buffer = Buffer()
+                checkNotNull(request.body).writeTo(buffer)
+                writes += JSONObject(buffer.readUtf8())
+            }
+            reply(request, 200, if (request.url.encodedPath.endsWith("/users/me")) """{"id":1}""" else richPost)
+        }
+        val posts = WordPressPosts.connect("https://example.org", "writer", "token", transport)
+        val opened = posts.open(9)
+        assertEquals("Initial excerpt", opened.excerpt)
+        assertEquals("my-post", opened.slug)
+        assertFalse(opened.sticky)
+
+        val scheduledAt = java.time.Instant.parse("2027-01-15T14:30:00Z")
+        posts.save(
+            opened,
+            opened.title,
+            opened.body,
+            PostSaveOptions(
+                status = "future",
+                dateGmt = scheduledAt,
+                excerpt = "Updated excerpt",
+                slug = "my-post",
+                sticky = true,
+                format = "quote",
+                commentStatus = "closed",
+                pingStatus = "open",
+                password = "secret",
+            ),
+        )
+
+        assertEquals(1, writes.size)
+        val payload = writes.single()
+        assertEquals("future", payload.getString("status"))
+        assertEquals("2027-01-15T14:30:00", payload.getString("date_gmt"))
+        assertEquals("Updated excerpt", payload.getString("excerpt"))
+        assertFalse(payload.has("slug"))
+        assertTrue(payload.getBoolean("sticky"))
+        assertEquals("quote", payload.getString("format"))
+        assertEquals("closed", payload.getString("comment_status"))
+        assertFalse(payload.has("ping_status"))
+        assertEquals("secret", payload.getString("password"))
+    }
+
+    @Test
     fun fallsBackToQueryStyleRestRootForSubdirectorySite() {
         val routes = mutableListOf<String?>()
         val transport = transport { request ->
@@ -260,6 +323,31 @@ class WordPressPostsTest {
 
         assertFalse(posts.list(1).hasMore)
         assertEquals(listOf(null, "/wp/v2/users/me", "/wp/v2/posts", "/wp/v2/posts"), routes)
+    }
+
+    @Test
+    fun creatingPostSendsExplicitOpenDiscussionSettings() {
+        val writes = mutableListOf<JSONObject>()
+        val transport = transport { request ->
+            if (request.method == "POST") {
+                val buffer = Buffer()
+                checkNotNull(request.body).writeTo(buffer)
+                writes += JSONObject(buffer.readUtf8())
+            }
+            val response = if (request.url.encodedPath.endsWith("/users/me")) """{"id":1}""" else draft
+            reply(request, 200, response)
+        }
+        val posts = WordPressPosts.connect("https://example.org/wp-json", "writer", "token", transport)
+        posts.save(
+            previous = null,
+            title = "Discussion post",
+            body = "Hello",
+            options = PostSaveOptions(status = "draft", commentStatus = "open", pingStatus = "open"),
+        )
+
+        assertEquals(1, writes.size)
+        assertEquals("open", writes[0].getString("comment_status"))
+        assertEquals("open", writes[0].getString("ping_status"))
     }
 
     @Test
