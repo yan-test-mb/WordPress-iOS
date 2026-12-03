@@ -47,7 +47,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.text.HtmlCompat
 import org.wordpress.android.port.Post
 import org.wordpress.android.port.PostEditDraft
 import org.wordpress.android.port.PostSaveOptions
@@ -433,24 +432,11 @@ internal fun BlockEditorScreen(
     }
 
     if (showPreview) {
-        val rendered = remember(currentBody) {
-            HtmlCompat.fromHtml(currentBody, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
-        }
-        AlertDialog(
-            onDismissRequest = { showPreview = false },
-            title = { Text(draft.title.ifBlank { "(Untitled)" }, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "${PostStatusOption.fromApi(draft.settings.status).label} · ${stats.blockCount} blocks · ${stats.wordCount} words",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    HorizontalDivider()
-                    Text(rendered.ifBlank { "This post has no content." }, style = MaterialTheme.typography.bodyMedium)
-                }
-            },
-            confirmButton = { TextButton(onClick = { showPreview = false }) { Text("Close") } },
+        EditorPreview(
+            title = draft.title,
+            summary = "${PostStatusOption.fromApi(draft.settings.status).label} · ${stats.blockCount} blocks · ${stats.wordCount} words",
+            html = currentBody,
+            onClose = { showPreview = false },
         )
     }
 
