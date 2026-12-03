@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -151,6 +152,7 @@ private fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () -
                         )
                         Screen.WordPressComSites -> WordPressComSitesScreen(state, posting)
                         Screen.Posts -> PostsScreen(state, posting)
+                        Screen.Stats -> StatsScreen(posting.statsSource, posting::back)
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                         Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
                             EditScreen(state.current, state.busy, posting::back, posting::save)
@@ -161,7 +163,7 @@ private fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () -
             }
         }
     }
-    BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.busy && state.screen != Screen.Edit) {
+    BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.screen == Screen.Stats || state.busy && state.screen != Screen.Edit) {
         posting.back()
     }
 }
@@ -294,7 +296,8 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
                     Button(posting::create, enabled = !state.busy) { Text("New post") }
                 }
             }
-            Row {
+            FlowRow {
+                TextButton({ posting.openStats() }, enabled = !state.busy) { Text(stringResource(R.string.stats_title)) }
                 TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
                 TextButton(posting::openMedia, enabled = !state.busy) { Text(stringResource(R.string.media_library)) }
                 if (state.isWordPressCom) {
