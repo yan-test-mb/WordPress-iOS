@@ -689,7 +689,7 @@ class PostingViewModel internal constructor(
                 val notice = if (state.customPostType != null && conflict == null && !saved.hasOfflineChanges) {
                     when (saved.status) {
                         "draft" -> R.string.custom_posts_draft_saved
-                        "publish" -> R.string.custom_posts_published
+                        "publish" -> if (previous?.status != "publish") R.string.custom_posts_published else null
                         else -> null
                     }
                 } else null

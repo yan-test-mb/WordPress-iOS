@@ -89,7 +89,12 @@ class CustomPostTypesUiTest {
                 "/wp-json/wp/v2/books/4" -> if (request.method == "POST") {
                     val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
                     assertEquals("publish", body.getString("status"))
-                    JSONObject(checkNotNull(created.get()).toString()).put("status", "publish").also(created::set).toString()
+                    JSONObject(checkNotNull(created.get()).toString()).apply {
+                        put("status", "publish")
+                        body.optString("title").takeIf { it.isNotBlank() }?.let {
+                            getJSONObject("title").put("raw", it).put("rendered", it)
+                        }
+                    }.also(created::set).toString()
                 } else {
                     checkNotNull(created.get()).toString()
                 }
@@ -182,11 +187,21 @@ class CustomPostTypesUiTest {
         node("A new book").assertDoesNotExist()
         node("Published").performClick()
         waitFor("A new book")
+        node("A new book").performClick()
+        waitFor("Edit item")
+        node("Edit item").performClick()
+        compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("An updated book")
+        node("Update").performScrollTo().performClick()
+        waitFor("Back to Books")
+        node("An updated book").assertIsDisplayed()
+        node("Back to Books").performClick()
+        node("Published").assertIsSelected()
         node("My Site").performClick()
         waitFor("Books")
         node("Posts").performClick()
         waitFor("Regular post")
         node("A new book").assertDoesNotExist()
+        node("An updated book").assertDoesNotExist()
 
         node("My Site").performClick()
         node("Notes").performClick()
