@@ -1,16 +1,30 @@
 package org.wordpress.android.port
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -18,6 +32,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -26,18 +42,32 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
@@ -66,13 +96,106 @@ internal fun SitesScreen(state: PostingState, posting: PostingViewModel, openNot
                 "WordPress.com".takeIf { site.wordpressComId != null },
                 "Current site".takeIf { site.id == state.site?.id },
             ).joinToString(" · ")
-            SettingsRow(site.label, detail, enabled = !state.busy) { posting.selectSite(site.id) }
+            key(site.id) {
+                SitePickerRow(site, detail, enabled = !state.busy) { posting.selectSite(site.id) }
+            }
         }
         if (state.signedInToWordPressCom) {
             TextButton(posting::refreshWordPressComSites, enabled = !state.busy) { Text("Refresh WordPress.com sites") }
             TextButton(openNotifications, enabled = !state.busy) { Text(stringResource(R.string.notifications_title)) }
         }
         Button(posting::showConnect, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("Add a site") }
+    }
+}
+
+private enum class SiteRowSwipe { Closed, View, Share }
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SitePickerRow(site: SiteSummary, detail: String, enabled: Boolean, select: () -> Unit) {
+    val address = site.address?.toHttpUrlOrNull()?.toString()
+    if (address == null) {
+        SettingsRow(site.label, detail, enabled, select)
+        return
+    }
+
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val viewLabel = stringResource(R.string.site_row_view)
+    val shareLabel = stringResource(R.string.site_row_share)
+    val menuLabel = stringResource(R.string.site_row_link_actions)
+    val actionWidth = 88.dp
+    val actionOffset = with(LocalDensity.current) { actionWidth.toPx() }
+    val swipe = remember(actionOffset) {
+        AnchoredDraggableState(SiteRowSwipe.Closed, DraggableAnchors {
+            SiteRowSwipe.Closed at 0f
+            SiteRowSwipe.View at actionOffset
+            SiteRowSwipe.Share at -actionOffset
+        })
+    }
+    var showMenu by remember { mutableStateOf(false) }
+    val closeSwipe = { scope.launch { swipe.animateTo(SiteRowSwipe.Closed) } }
+    val view: () -> Unit = {
+        closeSwipe()
+        openSiteInBrowser(context, address)
+    }
+    val share: () -> Unit = {
+        showMenu = false
+        closeSwipe()
+        val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, address)
+        context.startActivity(Intent.createChooser(intent, null))
+    }
+
+    Column {
+        Box(Modifier.fillMaxWidth().clipToBounds().anchoredDraggable(swipe, Orientation.Horizontal, enabled = enabled)) {
+            if (swipe.offset != 0f) {
+                val leading = swipe.offset > 0f
+                val action = if (leading) SiteRowSwipe.View else SiteRowSwipe.Share
+                Box(Modifier.matchParentSize(), contentAlignment = if (leading) Alignment.CenterStart else Alignment.CenterEnd) {
+                    Box(
+                        Modifier.width(actionWidth).fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.primary)
+                            .then(
+                                if (swipe.settledValue == action) {
+                                    Modifier.clickable(enabled = enabled, role = Role.Button, onClick = if (leading) view else share)
+                                } else Modifier.clearAndSetSemantics {},
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(if (leading) viewLabel else shareLabel, color = MaterialTheme.colorScheme.onPrimary)
+                    }
+                }
+            }
+            SettingsRowContent(
+                site.label, detail,
+                Modifier.offset { IntOffset(swipe.requireOffset().roundToInt(), 0) }
+                    .background(MaterialTheme.colorScheme.background)
+                    .combinedClickable(
+                        enabled = enabled,
+                        role = Role.Button,
+                        onClick = select,
+                        onLongClickLabel = menuLabel,
+                        onLongClick = {
+                            closeSwipe()
+                            showMenu = true
+                        },
+                    )
+                    .semantics {
+                        if (enabled && swipe.settledValue != SiteRowSwipe.View) {
+                            customActions = listOf(CustomAccessibilityAction(viewLabel) { view(); true })
+                        }
+                    },
+            )
+            DropdownMenu(expanded = enabled && showMenu, onDismissRequest = { showMenu = false }) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.site_row_copy_link)) }, onClick = {
+                    showMenu = false
+                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(site.label, address))) }
+                })
+                DropdownMenuItem(text = { Text(shareLabel) }, onClick = share)
+            }
+        }
+        HorizontalDivider()
     }
 }
 
@@ -275,16 +398,21 @@ private fun SettingsPage(title: String, content: @Composable ColumnScope.() -> U
 @Composable
 private fun SettingsRow(title: String, detail: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
     Column {
-        Column(
-            Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            if (!detail.isNullOrEmpty()) {
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        SettingsRowContent(title, detail, Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick))
         HorizontalDivider()
+    }
+}
+
+@Composable
+private fun SettingsRowContent(title: String, detail: String?, modifier: Modifier) {
+    Column(
+        Modifier.fillMaxWidth().then(modifier).padding(vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        if (!detail.isNullOrEmpty()) {
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -292,11 +420,13 @@ private fun SettingsRow(title: String, detail: String? = null, enabled: Boolean 
 private fun BrowserRow(title: String, url: String) {
     val context = LocalContext.current
     val address = url.toHttpUrlOrNull() ?: return
-    SettingsRow(title) {
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, address.toString().toUri()))
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, "No browser is available.", Toast.LENGTH_SHORT).show()
-        }
+    SettingsRow(title) { openSiteInBrowser(context, address.toString()) }
+}
+
+private fun openSiteInBrowser(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No browser is available.", Toast.LENGTH_SHORT).show()
     }
 }
