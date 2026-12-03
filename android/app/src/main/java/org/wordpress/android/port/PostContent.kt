@@ -5,9 +5,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,6 +20,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -240,9 +240,15 @@ private fun ContentBlocks(blocks: List<ContentBlock>, modifier: Modifier = Modif
 private fun ContentBlockView(block: ContentBlock) {
     when (block) {
         is ContentBlock.Paragraph -> Text(block.text, Modifier.fillMaxWidth(), style = block.role.textStyle(), textAlign = block.role.align())
-        is ContentBlock.Quote -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            Box(Modifier.width(4.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outline))
-            ContentBlocks(block.blocks, Modifier.padding(start = 12.dp))
+        is ContentBlock.Quote -> {
+            val bar = MaterialTheme.colorScheme.outline
+            ContentBlocks(
+                block.blocks,
+                Modifier
+                    .fillMaxWidth()
+                    .drawBehind { drawRect(bar, size = Size(4.dp.toPx(), size.height)) }
+                    .padding(start = 16.dp),
+            )
         }
         is ContentBlock.Code -> Surface(
             Modifier.fillMaxWidth(),
