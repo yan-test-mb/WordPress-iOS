@@ -15,18 +15,22 @@ internal fun Post.offlineSettings() = PostSaveOptions(
     password = password,
 )
 
-internal fun PostSaveOptions.changesFrom(previous: PostSaveOptions) = copy(
-    status = status.takeUnless { it == previous.status },
-    dateGmt = dateGmt.takeUnless { it == previous.dateGmt },
-    clearDateGmt = clearDateGmt && previous.dateGmt != null,
-    excerpt = excerpt.takeUnless { it == previous.excerpt },
-    slug = slug.takeUnless { it == previous.slug },
-    sticky = sticky.takeUnless { it == previous.sticky },
-    format = format.takeUnless { it == previous.format },
-    commentStatus = commentStatus.takeUnless { it == previous.commentStatus },
-    pingStatus = pingStatus.takeUnless { it == previous.pingStatus },
-    password = password.takeUnless { it == previous.password },
-)
+internal fun PostSaveOptions.changesFrom(previous: PostSaveOptions): PostSaveOptions {
+    val changedStatus = status.takeUnless { it == previous.status }
+    val scheduledPublish = changedStatus == "publish" && dateGmt?.isAfter(Instant.now()) == true
+    return copy(
+        status = changedStatus,
+        dateGmt = dateGmt.takeUnless { it == previous.dateGmt && !scheduledPublish },
+        clearDateGmt = clearDateGmt && previous.dateGmt != null,
+        excerpt = excerpt.takeUnless { it == previous.excerpt },
+        slug = slug.takeUnless { it == previous.slug },
+        sticky = sticky.takeUnless { it == previous.sticky },
+        format = format.takeUnless { it == previous.format },
+        commentStatus = commentStatus.takeUnless { it == previous.commentStatus },
+        pingStatus = pingStatus.takeUnless { it == previous.pingStatus },
+        password = password.takeUnless { it == previous.password },
+    )
+}
 
 internal fun PostSaveOptions.overlay(newer: PostSaveOptions) = PostSaveOptions(
     status = newer.status ?: status,
