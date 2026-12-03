@@ -1,6 +1,10 @@
 package org.wordpress.android.port
 
+import android.app.Activity
+import android.app.Application
 import android.content.res.Configuration
+import android.os.Bundle
+import android.os.SystemClock
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -19,7 +23,9 @@ import androidx.compose.ui.test.printToString
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import org.junit.Assert.assertTrue
@@ -148,6 +154,62 @@ class PostingUiTest {
         click("Save draft", scroll = true)
         waitFor("Back to posts")
         node("Unsaved demo title").assertIsDisplayed()
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun committedFirstSaveRestoresTheSavedPostInsteadOfANewEditor() {
+        openDemo()
+        click("New post")
+        val title = "First save interrupted by process death"
+        val body = "Saved content"
+        field("Title").performTextReplacement(title)
+        field("Content").performTextReplacement(body)
+
+        val scenario = compose.activityRule.scenario
+        val activity = compose.activity
+        val application = activity.application
+        val preferences = application.getSharedPreferences("demo", 0)
+        val callbacks = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityPreSaveInstanceState(activity: Activity, outState: Bundle) {
+                if (activity === composeActivity) {
+                    ViewModelProvider(composeActivity)[PostingViewModel::class.java].save(title, body)
+                }
+            }
+
+            override fun onActivityPostSaveInstanceState(activity: Activity, outState: Bundle) {
+                if (activity !== composeActivity) return
+                val deadline = SystemClock.elapsedRealtime() + 5_000
+                val posts = DemoPosts(preferences)
+                while (posts.list(1).posts.none { it.title == title }) {
+                    check(SystemClock.elapsedRealtime() < deadline) { "Demo save did not reach storage" }
+                    SystemClock.sleep(10)
+                }
+                check(preferences.edit().commit())
+                composeActivity.viewModelStore.clear()
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+            private val composeActivity = activity
+        }
+        application.registerActivityLifecycleCallbacks(callbacks)
+        try {
+            scenario.recreate()
+        } finally {
+            application.unregisterActivityLifecycleCallbacks(callbacks)
+        }
+
+        waitFor("Back to posts")
+        node(title).assertIsDisplayed()
+        node(body).assertIsDisplayed()
+        click("Back to posts")
+        compose.onAllNodesWithText(title).assertCountEquals(1)
     }
 
     @Test

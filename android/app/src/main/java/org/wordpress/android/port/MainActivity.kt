@@ -62,6 +62,7 @@ import androidx.core.text.HtmlCompat
 
 private const val DEMO_SCREEN = "demoScreen"
 private const val DEMO_POST_ID = "demoPostId"
+private const val DEMO_CREATION_TOKEN = "demoCreationToken"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
@@ -72,7 +73,7 @@ class MainActivity : ComponentActivity() {
         savedInstanceState?.getString(DEMO_SCREEN)?.let { name ->
             Screen.entries.firstOrNull { it.name == name }?.let { screen ->
                 val postId = savedInstanceState.getLong(DEMO_POST_ID).takeIf { savedInstanceState.containsKey(DEMO_POST_ID) }
-                posting.restoreDemo(screen, postId)
+                posting.restoreDemo(screen, postId, savedInstanceState.getString(DEMO_CREATION_TOKEN))
             }
         }
         setContent { WordPressApp(posting) }
@@ -84,6 +85,7 @@ class MainActivity : ComponentActivity() {
         if (state.isDemo) {
             outState.putString(DEMO_SCREEN, state.screen.name)
             state.current?.let { outState.putLong(DEMO_POST_ID, it.id) }
+            state.demoCreationToken?.let { outState.putString(DEMO_CREATION_TOKEN, it) }
         }
     }
 }
