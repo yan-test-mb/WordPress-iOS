@@ -1,6 +1,7 @@
 package org.wordpress.android.port
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -31,6 +32,16 @@ class SiteSessionsTest {
         assertEquals(AppAppearance.System, AppAppearance.fromPreference(null))
         assertEquals(AppAppearance.System, AppAppearance.fromPreference("unknown"))
         assertEquals(AppAppearance.Dark, AppAppearance.fromPreference("Dark"))
+    }
+
+    @Test
+    fun formStateScopeSurvivesSiteUpdatesButNotReconnection() {
+        val first = session("https://example.org/")
+        val updated = first.copy(summary = first.summary.copy(label = "New title"))
+        val reconnected = session(first.summary.id)
+
+        assertEquals(first.connectionId, updated.connectionId)
+        assertNotEquals(first.connectionId, reconnected.connectionId)
     }
 
     private fun session(id: String): SiteSession {

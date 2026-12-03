@@ -21,6 +21,7 @@ data class PostingState(
     val screen: Screen = Screen.Connect,
     val sites: List<SiteSummary> = emptyList(),
     val site: SiteSummary? = null,
+    val connectionId: String? = null,
     val canManageSite: Boolean = false,
     val siteSettings: SiteSettings? = null,
     val account: SiteAccount? = null,
@@ -68,6 +69,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
             screen = if (session == null) Screen.Connect else Screen.Dashboard,
             sites = sessions.summaries,
             site = session?.summary,
+            connectionId = session?.connectionId,
             canManageSite = session?.preferences != null,
         )
     }

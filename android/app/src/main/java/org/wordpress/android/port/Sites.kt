@@ -1,5 +1,7 @@
 package org.wordpress.android.port
 
+import java.util.UUID
+
 data class SiteSettings(val title: String, val tagline: String)
 
 data class SiteAccount(val username: String, val displayName: String, val email: String)
@@ -17,6 +19,7 @@ internal data class SiteSession(
     val summary: SiteSummary,
     val posts: Posts,
     val preferences: SitePreferences? = null,
+    val connectionId: String = UUID.randomUUID().toString(),
 )
 
 internal class SiteSessions {

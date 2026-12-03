@@ -121,18 +121,20 @@ private fun WordPressApp(posting: PostingViewModel, dark: Boolean) {
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    when (state.screen) {
-                        Screen.Connect -> ConnectScreen(state, posting::connect, posting::openDemo)
-                        Screen.Sites -> SitesScreen(state, posting)
-                        Screen.Dashboard -> DashboardScreen(state, posting)
-                        Screen.SiteSettings -> SiteSettingsScreen(state, posting)
-                        Screen.Me -> MeScreen(state, posting)
-                        Screen.AccountSettings -> AccountSettingsScreen(state, posting)
-                        Screen.AppSettings -> AppSettingsScreen(posting.appearance, posting::changeAppearance)
-                        Screen.Posts -> PostsScreen(state, posting)
-                        Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
-                        Screen.Edit -> key(state.current?.id) {
-                            EditScreen(state.current, state.busy, posting::back, posting::save)
+                    key(state.connectionId) {
+                        when (state.screen) {
+                            Screen.Connect -> ConnectScreen(state, posting::connect, posting::openDemo)
+                            Screen.Sites -> SitesScreen(state, posting)
+                            Screen.Dashboard -> DashboardScreen(state, posting)
+                            Screen.SiteSettings -> SiteSettingsScreen(state, posting)
+                            Screen.Me -> MeScreen(state, posting)
+                            Screen.AccountSettings -> AccountSettingsScreen(state, posting)
+                            Screen.AppSettings -> AppSettingsScreen(posting.appearance, posting::changeAppearance)
+                            Screen.Posts -> PostsScreen(state, posting)
+                            Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
+                            Screen.Edit -> key(state.current?.id) {
+                                EditScreen(state.current, state.busy, posting::back, posting::save)
+                            }
                         }
                     }
                 }
