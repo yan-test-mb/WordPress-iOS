@@ -36,7 +36,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.UiObject2
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -244,12 +243,20 @@ class ReaderScreenTest {
         openRelatedFromBottomOfParent()
 
         compose.onNodeWithText("Example site").performClick()
+        compose.waitUntil("the related chain closes to the site feed", 5_000) {
+            compose.runOnUiThread { reader.state.article == null && reader.state.feed is ReaderFeed.Site }
+        }
         waitFor("Parent article")
         compose.onNodeWithText("Parent article").performClick()
 
+        compose.runOnIdle {
+            val reopened = checkNotNull(reader.state.article)
+            assertEquals("Parent article", reopened.titleHtml)
+            assertEquals("The abandoned chain must not retain the parent offset", 0, reader.articleScroll(reopened).first)
+        }
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        compose.waitUntil(10_000) {
-            device.findObject(By.text("Long article"))?.visibleBounds?.height()?.let { it > 0 } == true
+        compose.waitUntil("the top of the reopened article is visible in WebView", 10_000) {
+            device.findObject(By.text("Long article"))?.visibleBounds?.let { !it.isEmpty } == true
         }
         assertEquals(0, compose.runOnUiThread { checkNotNull(currentWebView()).scrollY })
     }
@@ -272,15 +279,25 @@ class ReaderScreenTest {
         waitFor("Parent article")
         compose.onNodeWithText("Parent article").performClick()
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        lateinit var relatedLink: UiObject2
-        compose.waitUntil(10_000) {
-            compose.runOnUiThread { currentWebView()?.pageDown(true) }
-            val link = device.findObject(By.descContains("Related article")) ?: device.findObject(By.text("Related article"))
-            if (link != null && link.visibleBounds.height() > 0) relatedLink = link
-            link != null && link.visibleBounds.height() > 0
+        fun relatedLink() = device.findObject(By.descContains("Related article")) ?: device.findObject(By.text("Related article"))
+        var parentScrollY = 0
+        compose.waitUntil("the parent WebView is at the bottom with its scroll saved and the related link visible", 10_000) {
+            val atSavedBottom = compose.runOnUiThread {
+                val parent = reader.state.article ?: return@runOnUiThread false
+                val view = currentWebView() ?: return@runOnUiThread false
+                if (view.canScrollVertically(1)) {
+                    view.scrollTo(0, (view.contentHeight * view.resources.displayMetrics.density).toInt())
+                    return@runOnUiThread false
+                }
+                parentScrollY = view.scrollY
+                parentScrollY > 0 && reader.articleScroll(parent).first == parentScrollY
+            }
+            atSavedBottom && relatedLink()?.visibleBounds?.let { !it.isEmpty } == true
         }
-        val parentScrollY = compose.runOnUiThread { checkNotNull(currentWebView()).scrollY }
-        relatedLink.click()
+        checkNotNull(relatedLink()).click()
+        compose.waitUntil("the WebView link opens the related article", 5_000) {
+            compose.runOnUiThread { reader.state.article?.titleHtml == "Related article" }
+        }
         waitFor("Related article")
         return parentScrollY
     }
