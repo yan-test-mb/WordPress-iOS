@@ -4,6 +4,13 @@ import android.content.SharedPreferences
 import java.io.IOException
 import java.lang.reflect.Proxy
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -86,6 +93,42 @@ class LocalPostEditsTest {
         posts.failure = null
         assertEquals(listOf(excerpted), sync.search(posts, 1, "keyword").posts.filter { it.id == 9L })
         assertEquals(0, posts.uploads)
+    }
+
+    @Test
+    fun cancelledSearchReloadDoesNotSendAnotherAuthenticatedPage() = runBlocking {
+        val firstPageStarted = CompletableDeferred<Unit>()
+        val releaseFirstPage = CountDownLatch(1)
+        val requestedPages = mutableListOf<String?>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertTrue(request.header("Authorization")?.startsWith("Basic ") == true)
+            val page = request.url.queryParameter("page")
+            requestedPages += page
+            if (page == "1") {
+                firstPageStarted.complete(Unit)
+                check(releaseFirstPage.await(10, TimeUnit.SECONDS))
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").header("X-WP-TotalPages", "2").body("[]".toResponseBody()).build()
+        }.build()
+        val connected = WordPressPosts.restore(
+            SelfHostedCredentials("https://example.org/wp-json/", "writer", "password", 42),
+            client,
+        )
+
+        val reload = launch(Dispatchers.IO) {
+            sync.searchPages(connected, firstPage = 1, lastPage = 2, term = "draft")
+        }
+        try {
+            withTimeout(5_000) { firstPageStarted.await() }
+        } finally {
+            reload.cancel()
+            releaseFirstPage.countDown()
+        }
+        reload.join()
+
+        assertEquals(listOf("1"), requestedPages)
     }
 
     @Test

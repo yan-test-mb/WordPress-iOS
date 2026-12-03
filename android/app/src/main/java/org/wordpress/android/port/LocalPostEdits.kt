@@ -3,6 +3,8 @@ package org.wordpress.android.port
 import android.content.SharedPreferences
 import java.io.IOException
 import java.time.Instant
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -170,6 +172,18 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
         val found = listed.posts.map { local[it.id] ?: it }.filter { it.id !in local || it.matchesSearch(term) }
         val added = if (page == 1) pending.filter { post -> post.matchesSearch(term) && found.none { it.id == post.id } } else emptyList()
         return listed.copy(posts = added + found)
+    }
+
+    suspend fun searchPages(posts: Posts, firstPage: Int, lastPage: Int, term: String): Pair<Int, PostPage> {
+        var page = firstPage
+        currentCoroutineContext().ensureActive()
+        var results = search(posts, page, term)
+        while (page < lastPage && results.hasMore) {
+            currentCoroutineContext().ensureActive()
+            val next = search(posts, ++page, term)
+            results = next.copy(posts = (results.posts + next.posts).distinctBy(Post::id))
+        }
+        return page to results
     }
 
     fun open(posts: Posts, id: Long): PostSyncResult {

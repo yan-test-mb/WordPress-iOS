@@ -948,13 +948,7 @@ class PostingViewModel internal constructor(
             current()?.let { state = state.copy(search = it.copy(loading = true, error = null), refreshing = pulled) }
             try {
                 val (loadedPage, result) = withContext(Dispatchers.IO) {
-                    var currentPage = if (reloadLoadedPages) 1 else page
-                    var results = offline.search(session.posts, currentPage, term)
-                    while (currentPage < page && results.hasMore) {
-                        val next = offline.search(session.posts, ++currentPage, term)
-                        results = next.copy(posts = (results.posts + next.posts).distinctBy(Post::id))
-                    }
-                    currentPage to results
+                    offline.searchPages(session.posts, firstPage = if (reloadLoadedPages) 1 else page, lastPage = page, term = term)
                 }
                 val search = current() ?: return@launch
                 state = state.copy(search = search.copy(
