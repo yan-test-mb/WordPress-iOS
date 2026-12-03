@@ -1,0 +1,145 @@
+package org.wordpress.android.port
+
+import okhttp3.Credentials
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import okio.Buffer
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WordPressPostsTest {
+    @Test
+    fun verifiesSessionAndLoadsPageAndRawPost() {
+        val requests = mutableListOf<Request>()
+        val transport = transport { request ->
+            requests += request
+            when (request.url.encodedPath) {
+                "/blog/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/blog/wp-json/wp/v2/posts" -> reply(request, 200, "[$draft]", pages = "3")
+                "/blog/wp-json/wp/v2/posts/7" -> reply(request, 200, draft)
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }
+        val posts = WordPressPosts.connect("example.org/blog", "writer", "abcd efgh", transport)
+
+        val page = posts.list(2)
+        assertTrue(page.hasMore)
+        assertEquals(listOf(7L), page.posts.map(Post::id))
+        assertEquals("2", requests[1].url.queryParameter("page"))
+        assertEquals("any", requests[1].url.queryParameter("status"))
+        assertEquals("Draft & preview", posts.open(7).title)
+        assertEquals("Draft &amp; preview", page.posts.single().displayTitle)
+        assertEquals("<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->", page.posts.single().body)
+        assertEquals("<p>Hello</p>", page.posts.single().preview)
+        assertTrue(requests.all {
+            it.url.isHttps && it.url.host == "example.org" &&
+                it.header("Authorization") == Credentials.basic("writer", "abcdefgh")
+        })
+    }
+
+    @Test
+    fun createsDraftPreservesStatusOnEditAndPublishesOnlyWhenRequested() {
+        val writes = mutableListOf<Pair<String, JSONObject>>()
+        val transport = transport { request ->
+            if (request.method == "GET") {
+                reply(request, 200, """{"id":1}""")
+            } else {
+                val buffer = Buffer()
+                checkNotNull(request.body).writeTo(buffer)
+                writes += request.url.encodedPath to JSONObject(buffer.readUtf8())
+                reply(request, 200, draft)
+            }
+        }
+        val posts = WordPressPosts.connect("https://example.org/wp-json", "writer", "token", transport)
+        posts.save(null, "First", "Original body", null)
+        posts.save(7, "Edited", "<!-- wp:paragraph --><p>Changed</p><!-- /wp:paragraph -->", null)
+        posts.save(7, "Edited", "Changed", "publish")
+
+        assertEquals("/wp-json/wp/v2/posts", writes[0].first)
+        assertEquals("draft", writes[0].second.getString("status"))
+        assertEquals("/wp-json/wp/v2/posts/7", writes[1].first)
+        assertFalse(writes[1].second.has("status"))
+        assertEquals("Edited", writes[1].second.getString("title"))
+        assertEquals("<!-- wp:paragraph --><p>Changed</p><!-- /wp:paragraph -->", writes[1].second.getString("content"))
+        assertEquals("publish", writes[2].second.getString("status"))
+    }
+
+    @Test
+    fun fallsBackToQueryStyleRestRootForSubdirectorySite() {
+        val routes = mutableListOf<String?>()
+        val transport = transport { request ->
+            val route = request.url.queryParameter("rest_route")
+            routes += route
+            when (route) {
+                null -> reply(request, 404, "")
+                "/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/wp/v2/posts" -> reply(request, 200, "[]")
+                else -> error("Unexpected route: $route")
+            }
+        }
+        val posts = WordPressPosts.connect("https://example.org/blog/", "writer", "token", transport)
+
+        assertFalse(posts.list(1).hasMore)
+        assertEquals(listOf(null, "/wp/v2/users/me", "/wp/v2/posts"), routes)
+    }
+
+    @Test
+    fun refusesHttpAndDoesNotFollowRedirectWithCredentials() {
+        assertThrows(IllegalArgumentException::class.java) {
+            WordPressPosts.connect("http://example.org", "writer", "token")
+        }
+        val localhost = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val serverCertificates = HandshakeCertificates.Builder().heldCertificate(localhost).build()
+        val clientCertificates = HandshakeCertificates.Builder().addTrustedCertificate(localhost.certificate).build()
+        val transport = OkHttpClient.Builder()
+            .sslSocketFactory(clientCertificates.sslSocketFactory(), clientCertificates.trustManager)
+            .build()
+        MockWebServer().use { site ->
+            site.useHttps(serverCertificates.sslSocketFactory(), false)
+            MockWebServer().use { otherOrigin ->
+                otherOrigin.useHttps(serverCertificates.sslSocketFactory(), false)
+                otherOrigin.enqueue(MockResponse().setBody("""{"id":1}"""))
+                site.enqueue(MockResponse().setResponseCode(301).addHeader("Location", otherOrigin.url("/")))
+
+                assertEquals(301, assertThrows(WordPressRequestException::class.java) {
+                    WordPressPosts.connect(site.url("/").toString(), "writer", "token", transport)
+                }.status)
+                assertEquals(1, site.requestCount)
+                assertEquals(0, otherOrigin.requestCount)
+            }
+        }
+    }
+
+    private fun transport(reply: (Request) -> Response): OkHttpClient =
+        OkHttpClient.Builder().addInterceptor { reply(it.request()) }.build()
+
+    private fun reply(request: Request, status: Int, json: String, pages: String = "1"): Response =
+        Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(status)
+            .message(status.toString())
+            .header("X-WP-TotalPages", pages)
+            .body(json.toResponseBody())
+            .build()
+
+    private val draft = """
+        {
+          "id":7,
+          "status":"draft",
+          "title":{"raw":"Draft & preview","rendered":"Draft &amp; preview"},
+          "content":{"raw":"<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->","rendered":"<p>Hello</p>"}
+        }
+    """.trimIndent()
+}

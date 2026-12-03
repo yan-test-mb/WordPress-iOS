@@ -1,0 +1,313 @@
+package org.wordpress.android.port
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.text.HtmlCompat
+
+class MainActivity : ComponentActivity() {
+    private val posting by viewModels<PostingViewModel>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { WordPressApp(posting) }
+    }
+}
+
+private val WordPressColors = lightColorScheme(
+    primary = Color(0xFF145DA0),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFD5E8FF),
+    onPrimaryContainer = Color(0xFF123355),
+    background = Color(0xFFF7F9FC),
+    surface = Color(0xFFF7F9FC),
+    onSurface = Color(0xFF162332),
+    onSurfaceVariant = Color(0xFF415366),
+)
+
+@Composable
+private fun WordPressApp(posting: PostingViewModel) {
+    val state = posting.state
+    MaterialTheme(colorScheme = WordPressColors) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Box(
+                modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
+                    AppHeader(state)
+                    if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    state.error?.let {
+                        Text(
+                            it,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    when (state.screen) {
+                        Screen.Connect -> ConnectScreen(state.busy, posting::connect, posting::openDemo)
+                        Screen.Posts -> PostsScreen(state, posting)
+                        Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
+                        Screen.Edit -> EditScreen(state.current, state.busy, posting::back, posting::save)
+                    }
+                }
+            }
+        }
+    }
+    BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.busy && state.screen != Screen.Edit) {
+        posting.back()
+    }
+}
+
+@Composable
+private fun AppHeader(state: PostingState) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier.size(38.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("W", color = Color.White, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleLarge)
+        }
+        Column(Modifier.weight(1f)) {
+            Text("WordPress", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (state.siteLabel.isNotEmpty()) {
+                Text(state.siteLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (state.isDemo) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                Text("Demo", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+    HorizontalDivider()
+}
+
+@Composable
+private fun ConnectScreen(busy: Boolean, connect: (String, String, String) -> Unit, openDemo: () -> Unit) {
+    var site by rememberSaveable { mutableStateOf("") }
+    var username by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text("Connect your site", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("Manage posts on a self-hosted WordPress site that uses HTTPS.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(
+            site, { site = it }, Modifier.fillMaxWidth(),
+            label = { Text("Site address") },
+            placeholder = { Text("https://example.com") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            singleLine = true,
+            enabled = !busy,
+        )
+        OutlinedTextField(
+            username, { username = it }, Modifier.fillMaxWidth(), label = { Text("Username") },
+            singleLine = true, enabled = !busy,
+        )
+        OutlinedTextField(
+            password, { password = it }, Modifier.fillMaxWidth(),
+            label = { Text("Application password") },
+            supportingText = { Text("Create one in your WordPress dashboard under Users → Profile.") },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            singleLine = true,
+            enabled = !busy,
+        )
+        Button(
+            onClick = { connect(site, username, password) },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !busy && site.isNotBlank() && username.isNotBlank() && password.isNotBlank(),
+        ) { Text("Connect") }
+        HorizontalDivider(Modifier.padding(vertical = 5.dp))
+        FilledTonalButton(openDemo, Modifier.fillMaxWidth(), enabled = !busy) { Text("Try demo") }
+        Text("No account needed. Demo posts are stored on this device.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+        item {
+            Spacer(Modifier.height(24.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Posts", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Button(posting::create, enabled = !state.busy) { Text("New post") }
+            }
+            Row {
+                TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
+                TextButton(posting::disconnect, enabled = !state.busy) {
+                    Text(if (state.isDemo) "Exit demo" else "Disconnect")
+                }
+            }
+            if (state.posts.isEmpty()) {
+                Text("No posts yet. Create a post to get started.", Modifier.padding(vertical = 18.dp))
+            }
+        }
+        items(state.posts, key = Post::id) { post ->
+            HorizontalDivider()
+            Column(
+                Modifier.fillMaxWidth().clickable(enabled = !state.busy) { posting.open(post.id) }.padding(vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(post.titleForDisplay(), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(post.statusLabel(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+        if (state.hasMore) {
+            item { TextButton({ posting.loadPosts(more = true) }, enabled = !state.busy) { Text("Load more posts") } }
+        }
+    }
+}
+
+@Composable
+private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(back) { Text("Back to posts") }
+            Button(edit) { Text("Edit post") }
+        }
+        Text(post.statusLabel(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text(post.titleForDisplay(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        HorizontalDivider()
+        Text(post.preview.asText().ifBlank { "This post has no content." }, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
+private fun EditScreen(post: Post?, busy: Boolean, back: () -> Unit, save: (String, String, Boolean) -> Unit) {
+    val initialTitle = post?.title.orEmpty()
+    val initialBody = post?.body.orEmpty()
+    var title by rememberSaveable(post?.id) { mutableStateOf(initialTitle) }
+    var body by rememberSaveable(post?.id) { mutableStateOf(initialBody) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    var confirmPublish by rememberSaveable { mutableStateOf(false) }
+    val leave = { if (!busy) { if (title != initialTitle || body != initialBody) confirmDiscard = true else back() } }
+    val allowPublish = post == null || post.status == "draft"
+    val canSave = !busy && (title.isNotBlank() || body.isNotBlank())
+    BackHandler(onBack = leave)
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        TextButton(leave, enabled = !busy) { Text("Cancel") }
+        Text(
+            if (post == null) "New post" else "Edit post",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        OutlinedTextField(
+            title, { title = it }, Modifier.fillMaxWidth(),
+            label = { Text("Title") }, singleLine = true, enabled = !busy,
+        )
+        OutlinedTextField(
+            body, { body = it }, Modifier.fillMaxWidth(),
+            label = { Text("Content") },
+            supportingText = { Text("Plain text or HTML. Existing blocks appear as HTML markup.") },
+            minLines = 6, enabled = !busy,
+        )
+        Button({ save(title, body, false) }, Modifier.fillMaxWidth(), enabled = canSave) {
+            Text(when {
+                post?.status == "publish" -> "Update published post"
+                allowPublish -> "Save draft"
+                else -> "Save changes"
+            })
+        }
+        if (allowPublish) {
+            FilledTonalButton({ confirmPublish = true }, Modifier.fillMaxWidth(), enabled = canSave) { Text("Publish…") }
+        }
+    }
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("Discard unsaved changes?") },
+            confirmButton = { TextButton({ confirmDiscard = false; back() }) { Text("Discard") } },
+            dismissButton = { TextButton({ confirmDiscard = false }) { Text("Keep editing") } },
+        )
+    }
+    if (confirmPublish) {
+        AlertDialog(
+            onDismissRequest = { confirmPublish = false },
+            title = { Text("Publish this post?") },
+            text = { Text("The post will be published immediately on this site.") },
+            confirmButton = { TextButton({ confirmPublish = false; save(title, body, true) }) { Text("Publish") } },
+            dismissButton = { TextButton({ confirmPublish = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+private fun String.asText(): String = HtmlCompat.fromHtml(this, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+
+private fun Post.titleForDisplay(): String = displayTitle.asText().ifBlank { "(Untitled)" }
+
+private fun Post.statusLabel(): String = when (status) {
+    "publish" -> "Published"
+    "draft" -> "Draft"
+    "pending" -> "Pending review"
+    "future" -> "Scheduled"
+    "private" -> "Private"
+    else -> status
+}
