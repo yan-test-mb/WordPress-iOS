@@ -54,7 +54,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.text.HtmlCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -109,7 +108,7 @@ internal fun BlockEditorScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showInserter by remember { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
-    var showPreview by remember { mutableStateOf(false) }
+    var showPreview by rememberSaveable { mutableStateOf(false) }
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
     var deviceUploadBlockId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -559,56 +558,11 @@ internal fun BlockEditorScreen(
     }
 
     if (showPreview) {
-        val previewBlocks = remember(currentBody, draft.codeMode, blocks) {
-            if (draft.codeMode) GutenbergCodec.parse(currentBody) else blocks
-        }
-        AlertDialog(
-            onDismissRequest = { showPreview = false },
-            title = { Text(draft.title.ifBlank { "(Untitled)" }, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "${PostStatusOption.fromApi(draft.settings.status).label} · ${stats.blockCount} blocks · ${stats.wordCount} words",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    HorizontalDivider()
-                    if (previewBlocks.isEmpty() || currentBody.isBlank()) {
-                        Text("This post has no content.", style = MaterialTheme.typography.bodyMedium)
-                    } else {
-                        previewBlocks.forEach { block ->
-                            when (block) {
-                                is EditorBlock.Image -> {
-                                    EditorImagePreview(url = block.url, alt = block.alt)
-                                    val captionOrAlt = block.caption.ifBlank { block.alt }
-                                    if (captionOrAlt.isNotBlank()) {
-                                        Text(
-                                            captionOrAlt,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    } else if (block.url.isNotBlank()) {
-                                        Text(
-                                            block.url,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                is EditorBlock.Separator -> HorizontalDivider(thickness = 2.dp)
-                                else -> {
-                                    val blockHtml = GutenbergCodec.serialize(listOf(block))
-                                    val rendered = HtmlCompat.fromHtml(blockHtml, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
-                                    if (rendered.isNotBlank()) {
-                                        Text(rendered, style = MaterialTheme.typography.bodyMedium)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showPreview = false }) { Text("Close") } },
+        EditorPreview(
+            title = draft.title,
+            summary = "${PostStatusOption.fromApi(draft.settings.status).label} · ${stats.blockCount} blocks · ${stats.wordCount} words",
+            html = currentBody,
+            onClose = { showPreview = false },
         )
     }
 
