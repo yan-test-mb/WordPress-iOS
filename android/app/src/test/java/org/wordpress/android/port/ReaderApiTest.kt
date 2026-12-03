@@ -195,6 +195,29 @@ class ReaderApiTest {
         assertThrows(ReaderSignInRequired::class.java) { api.page(ReaderFeed.Liked, token = "expired") }
     }
 
+    @Test
+    fun searchQueriesPostsAndSitesAndOpensAFeedResult() {
+        respond("""{"posts":[$article]}""")
+        respond("""{"feeds":[{"blog_ID":42,"title":"WordPress site"},
+            {"meta":{"data":{"feed":{"feed_ID":"8","blog_ID":"0","name":"External feed"}}}}],"total":41}""")
+        respond("""{"posts":[$article]}""")
+        val query = "bread & butter"
+        assertEquals(125073L, api.page(ReaderFeed.Search(query, sites = false), null).posts.single().id)
+        val sites = api.page(ReaderFeed.Search(query, sites = true), null, "20")
+        assertEquals("40", sites.next)
+        assertEquals(listOf("WordPress site", "External feed"), sites.sites.map(ReaderSite::title))
+        assertEquals(125073L, api.page(ReaderFeed.Site(sites.sites.last()), null).posts.single().id)
+
+        val postSearch = server.takeRequest().requestUrl!!
+        assertEquals("/rest/v1.2/read/search", postSearch.encodedPath)
+        assertEquals(query, postSearch.queryParameter("q"))
+        val siteSearch = server.takeRequest().requestUrl!!
+        assertEquals("/rest/v1.1/read/feed", siteSearch.encodedPath)
+        assertEquals(query, siteSearch.queryParameter("q"))
+        assertEquals("20", siteSearch.queryParameter("offset"))
+        assertEquals("/rest/v1.2/read/feed/8/posts", server.takeRequest().requestUrl!!.encodedPath)
+    }
+
     private fun respond(body: String) = server.enqueue(MockResponse().setBody(body))
 
     private val article = """{"ID":125073,"site_ID":70135762,"site_name":"Longreads",

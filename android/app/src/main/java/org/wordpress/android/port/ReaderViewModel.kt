@@ -16,6 +16,7 @@ import org.json.JSONArray
 internal data class ReaderState(
     val feed: ReaderFeed = ReaderFeed.Discover,
     val posts: List<ReaderPost> = emptyList(),
+    val sites: List<ReaderSite> = emptyList(),
     val next: String? = null,
     val article: ReaderPost? = null,
     val loading: Boolean = false,
@@ -72,7 +73,7 @@ internal class ReaderViewModel(
     fun select(feed: ReaderFeed) {
         articleJob?.cancel()
         state = state.copy(
-            feed = feed, posts = emptyList(), next = null, article = null,
+            feed = feed, posts = emptyList(), sites = emptyList(), next = null, article = null,
             error = null, articleError = null, loadingArticle = false,
         )
         load()
@@ -82,7 +83,7 @@ internal class ReaderViewModel(
         if (more && (state.next == null || state.loading)) return
         feedJob?.cancel()
         val feed = state.feed
-        if (feed == ReaderFeed.TagPicker) {
+        if (feed == ReaderFeed.TagPicker || feed == ReaderFeed.SearchPicker) {
             state = state.copy(loading = false)
             return
         }
@@ -101,7 +102,8 @@ internal class ReaderViewModel(
             try {
                 val page = withContext(Dispatchers.IO) { api.page(feed, accessToken, cursor) }
                 val posts = if (more) state.posts + page.posts else page.posts
-                state = state.copy(loading = false, posts = posts.distinctBy(ReaderPost::key), next = page.next)
+                val sites = if (more) state.sites + page.sites else page.sites
+                state = state.copy(loading = false, posts = posts.distinctBy(ReaderPost::key), sites = sites.distinct(), next = page.next)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

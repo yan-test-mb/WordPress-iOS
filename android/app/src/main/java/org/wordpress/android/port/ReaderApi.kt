@@ -20,6 +20,9 @@ internal sealed interface ReaderFeed {
     data object Saved : ReaderFeed
     data object TagPicker : ReaderFeed
     data class Tag(val slug: String) : ReaderFeed
+    data object SearchPicker : ReaderFeed
+    data class Search(val query: String, val sites: Boolean) : ReaderFeed
+    data class Site(val site: ReaderSite) : ReaderFeed
 
     val requiresAccount: Boolean get() = this == Following || this == Liked || this == Saved
 }
@@ -147,7 +150,26 @@ internal data class ReaderPost(
     }
 }
 
-internal data class ReaderPage(val posts: List<ReaderPost>, val next: String?)
+internal data class ReaderSite(val blogId: Long, val feedId: Long, val title: String) {
+    val path: String get() = if (blogId > 0) "rest/v1.2/read/sites/$blogId/posts"
+        else "rest/v1.2/read/feed/$feedId/posts"
+
+    companion object {
+        fun fromSearch(json: JSONObject): ReaderSite? {
+            val data = json.optJSONObject("meta")?.optJSONObject("data")
+            val site = data?.optJSONObject("site")
+            val feed = data?.optJSONObject("feed") ?: json
+            val blogId = site?.optLong("ID")?.takeIf { it > 0 } ?: feed.optLong("blog_ID")
+            val feedId = feed.optLong("feed_ID")
+            if (blogId <= 0 && feedId <= 0) return null
+            val title = site?.string("name").orEmpty().ifBlank { feed.string("name") }
+                .ifBlank { feed.string("title") }.ifBlank { feed.string("URL") }
+            return ReaderSite(blogId, feedId, title)
+        }
+    }
+}
+
+internal data class ReaderPage(val posts: List<ReaderPost>, val next: String?, val sites: List<ReaderSite> = emptyList())
 
 internal class ReaderApi(
     client: OkHttpClient = OkHttpClient(),
@@ -163,10 +185,20 @@ internal class ReaderApi(
             ReaderFeed.Liked -> "rest/v1.2/read/liked" to null
             is ReaderFeed.Tag -> "rest/v1.2/read/tags" to feed.slug
             ReaderFeed.Saved -> "rest/v1.2/read/saved" to null
-            ReaderFeed.TagPicker -> error("No tag selected.")
+            is ReaderFeed.Search -> (if (feed.sites) "rest/v1.1/read/feed" else "rest/v1.2/read/search") to null
+            is ReaderFeed.Site -> feed.site.path to null
+            ReaderFeed.TagPicker, ReaderFeed.SearchPicker -> error("No Reader stream selected.")
         }
         val url = root.newBuilder().addPathSegments(path).apply {
             if (tag != null) addPathSegment(tag).addPathSegment("posts")
+            if (feed is ReaderFeed.Search) {
+                addQueryParameter("q", feed.query)
+                if (feed.sites) {
+                    addQueryParameter("exclude_followed", "false")
+                    addQueryParameter("sort", "relevance")
+                    addQueryParameter("meta", "site,feed")
+                }
+            }
             if (feed == ReaderFeed.Discover) {
                 addQueryParameter("count", PAGE_SIZE.toString())
                 if (cursor != null) addQueryParameter("page_handle", cursor)
@@ -182,6 +214,11 @@ internal class ReaderApi(
             }
         }.build()
         val response = call(url, token)
+        if (feed is ReaderFeed.Search && feed.sites) {
+            val sites = response.getJSONArray("feeds").readerObjects().mapNotNull(ReaderSite::fromSearch)
+            val nextOffset = (cursor?.toIntOrNull() ?: 0) + PAGE_SIZE
+            return ReaderPage(emptyList(), nextOffset.toString().takeIf { nextOffset < response.optInt("total") }, sites)
+        }
         if (feed == ReaderFeed.Discover) {
             val cards = response.getJSONArray("cards").readerObjects()
             val posts = cards.filter { it.string("type") == "post" }

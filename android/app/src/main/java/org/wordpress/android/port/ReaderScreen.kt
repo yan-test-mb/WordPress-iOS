@@ -95,7 +95,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
-            if (state.article == null && state.feed != ReaderFeed.TagPicker &&
+            if (state.article == null && state.feed != ReaderFeed.TagPicker && state.feed != ReaderFeed.SearchPicker &&
                 (state.feed != ReaderFeed.Saved || state.signedIn)
             ) {
                 TextButton({ reader.load() }, enabled = !state.loading) { Text("Refresh") }
@@ -111,7 +111,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
             LazyColumn(state = feedScroll, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (state.error != null) {
                     item { Text(state.error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-                } else if (!state.loading && state.posts.isEmpty()) {
+                } else if (!state.loading && state.posts.isEmpty() && state.sites.isEmpty()) {
                     item {
                         Text(
                             when (state.feed) {
@@ -120,6 +120,8 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                                 ReaderFeed.Liked -> "You haven’t liked any articles yet."
                                 ReaderFeed.Following -> "No articles from followed sites yet."
                                 ReaderFeed.TagPicker -> "Enter a tag to browse articles."
+                                ReaderFeed.SearchPicker -> "Search for posts or sites."
+                                is ReaderFeed.Search -> "No search results."
                                 else -> "No articles found."
                             },
                             Modifier.padding(16.dp),
@@ -133,6 +135,11 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                 }
                 items(state.posts, key = ReaderPost::key) { post ->
                     ReaderCard(post) { reader.open(post) }
+                }
+                items(state.sites) { site ->
+                    TextButton({ reader.select(ReaderFeed.Site(site)) }, Modifier.padding(horizontal = 8.dp)) {
+                        Text(readerText(site.title).ifBlank { "Untitled site" })
+                    }
                 }
                 if (state.next != null) {
                     item {
@@ -149,7 +156,10 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
 @Composable
 private fun ReaderFeedPicker(feed: ReaderFeed, select: (ReaderFeed) -> Unit) {
     val showTags = feed == ReaderFeed.TagPicker || feed is ReaderFeed.Tag
+    val showSearch = feed == ReaderFeed.SearchPicker || feed is ReaderFeed.Search
     var tag by rememberSaveable { mutableStateOf((feed as? ReaderFeed.Tag)?.slug.orEmpty()) }
+    var query by rememberSaveable { mutableStateOf((feed as? ReaderFeed.Search)?.query.orEmpty()) }
+    var searchSites by rememberSaveable { mutableStateOf((feed as? ReaderFeed.Search)?.sites == true) }
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -161,6 +171,26 @@ private fun ReaderFeedPicker(feed: ReaderFeed, select: (ReaderFeed) -> Unit) {
             FilterChip(feed == stream, { select(stream) }, { Text(label) })
         }
         FilterChip(showTags, { select(if (showTags) ReaderFeed.Discover else ReaderFeed.TagPicker) }, { Text("Tags") })
+        FilterChip(showSearch, { select(if (showSearch) ReaderFeed.Discover else ReaderFeed.SearchPicker) }, { Text("Search") })
+    }
+    if (feed is ReaderFeed.Site) {
+        Text(readerText(feed.site.title), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
+    }
+    if (showSearch) {
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((label, sites) in listOf("Posts" to false, "Sites" to true)) {
+                FilterChip(searchSites == sites, {
+                    searchSites = sites
+                    if (feed is ReaderFeed.Search) select(feed.copy(sites = sites))
+                }, { Text(label) })
+            }
+        }
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(query, { query = it }, Modifier.weight(1f), label = { Text("Search Reader") }, singleLine = true)
+            TextButton({ select(ReaderFeed.Search(query.trim(), searchSites)) }, enabled = query.isNotBlank()) {
+                Text("Go")
+            }
+        }
     }
     if (showTags) {
         Row(
