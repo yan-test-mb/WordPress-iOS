@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -116,12 +117,49 @@ class OfflinePostingUiTest {
     fun cancelLeavesOfflineChangesAndCanResolveLater() {
         openConflictFromRefresh()
         click("Cancel")
-        node("Offline changes").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Post conflict").assertIsDisplayed()
+        node("Offline changes").assertDoesNotExist()
         node(localTitle).assertIsDisplayed()
         assertEquals(remoteBody, posts.server.body)
         screenshot("06-canceled-conflict")
         click(localTitle)
         waitFor("Resolve Conflict")
+    }
+
+    @Test
+    fun conflictIconAndRetryOpenConflictResolver() {
+        openConflictFromRefresh()
+        click("Cancel")
+        compose.onNodeWithContentDescription("Post conflict").assertIsDisplayed()
+        screenshot("07-conflict-row-icon")
+        openPostMenu()
+        node("The content was modified on another device").assertIsDisplayed()
+        screenshot("08-conflict-retry-menu")
+        click("Retry")
+        waitFor("Resolve Conflict")
+        assertEquals(0, posts.uploads)
+    }
+
+    @Test
+    fun offlineRetryKeepsPendingEditUntilUploadSucceeds() {
+        saveOffline()
+        click("Back to posts")
+        openPostMenu()
+        node("The Internet connection appears to be offline.").assertIsDisplayed()
+        screenshot("09-offline-retry-menu")
+        click("Retry")
+        node("Offline changes").assertIsDisplayed()
+        assertEquals(0, posts.uploads)
+
+        posts.offline = false
+        openPostMenu()
+        click("Retry")
+        compose.waitUntil(10_000) { posts.server.body == localBody }
+        node("Offline changes").assertDoesNotExist()
+    }
+
+    private fun openPostMenu() {
+        compose.onNodeWithContentDescription("More options for $localTitle").performClick()
     }
 
     private fun connectToSite() {

@@ -114,7 +114,7 @@ internal data class PostSyncResult(val post: Post, val conflict: PostConflict? =
 
 internal data class OfflinePostPage(
     val page: PostPage,
-    val conflict: PostConflict? = null,
+    val conflicts: List<PostConflict> = emptyList(),
 )
 
 internal class OfflinePostSync(private val edits: LocalPostEdits) {
@@ -137,7 +137,7 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
         }
         return OfflinePostPage(
             listed.copy(posts = merge(listed.posts, synced.map { it.post })),
-            synced.firstNotNullOfOrNull { it.conflict },
+            synced.mapNotNull { it.conflict },
         )
     }
 

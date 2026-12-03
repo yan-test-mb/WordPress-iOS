@@ -36,6 +36,7 @@ data class PostingState(
     val busy: Boolean = false,
     val error: String? = null,
     val conflict: PostConflict? = null,
+    val postConflicts: Map<Long, PostConflict> = emptyMap(),
 )
 
 class PostingViewModel internal constructor(
@@ -263,7 +264,8 @@ class PostingViewModel internal constructor(
             wordPressComSites = if (wordpressComSite != null) state.wordPressComSites else emptyList(),
             posts = firstPage.page.posts,
             hasMore = firstPage.page.hasMore,
-            conflict = firstPage.conflict,
+            conflict = firstPage.conflicts.firstOrNull(),
+            postConflicts = firstPage.conflicts.associateBy { it.local.id },
         )
     }
 
@@ -325,12 +327,16 @@ class PostingViewModel internal constructor(
         work(
             reconnectOnRejection = !more,
             load = { offline.list(posts, page, cached) },
-            update = { (result, conflict) ->
+            update = { (result, conflicts) ->
+                val listed = if (more) (state.posts + result.posts).distinctBy(Post::id) else result.posts
                 state = state.copy(
                     page = page,
-                    posts = if (more) (state.posts + result.posts).distinctBy(Post::id) else result.posts,
+                    posts = listed,
                     hasMore = result.hasMore,
-                    conflict = conflict,
+                    conflict = conflicts.firstOrNull(),
+                    postConflicts = state.postConflicts.filterKeys { id ->
+                        listed.any { it.id == id && it.hasOfflineChanges }
+                    } + conflicts.associateBy { it.local.id },
                 )
             },
         )
@@ -342,7 +348,7 @@ class PostingViewModel internal constructor(
             load = { offline.open(posts, id) },
             update = { (post, conflict) ->
                 showPost(post, id)
-                state = state.copy(conflict = conflict)
+                updateConflict(id, post, conflict)
             },
         )
     }
@@ -391,18 +397,47 @@ class PostingViewModel internal constructor(
             },
             update = { (saved, conflict) ->
                 showPost(saved, previous?.id ?: saved.id)
-                state = state.copy(conflict = conflict)
+                updateConflict(previous?.id ?: saved.id, saved, conflict)
             },
         )
     }
 
     private fun showPost(post: Post, previousId: Long) {
-        val updated = if (state.posts.any { it.id == previousId }) {
+        state = state.copy(screen = Screen.Preview, current = post, posts = updatedPosts(post, previousId), demoCreationToken = null)
+    }
+
+    private fun updatedPosts(post: Post, previousId: Long): List<Post> {
+        return if (state.posts.any { it.id == previousId }) {
             state.posts.map { if (it.id == previousId) post else it }.distinctBy(Post::id)
         } else {
             listOf(post) + state.posts
         }
-        state = state.copy(screen = Screen.Preview, current = post, posts = updated, demoCreationToken = null)
+    }
+
+    private fun updateConflict(id: Long, post: Post, conflict: PostConflict?) {
+        val conflicts = when {
+            conflict != null -> state.postConflicts + (id to conflict)
+            !post.hasOfflineChanges -> state.postConflicts - id
+            else -> state.postConflicts
+        }
+        state = state.copy(conflict = conflict, postConflicts = conflicts)
+    }
+
+    fun retryPost(id: Long) {
+        if (state.busy) return
+        val knownConflict = state.postConflicts[id]
+        if (knownConflict != null) {
+            state = state.copy(conflict = knownConflict, error = null)
+            return
+        }
+        val posts = repository ?: return
+        work(
+            load = { offline.open(posts, id) },
+            update = { (post, conflict) ->
+                state = state.copy(posts = updatedPosts(post, id))
+                updateConflict(id, post, conflict)
+            },
+        )
     }
 
     fun cancelConflict() {
@@ -416,7 +451,7 @@ class PostingViewModel internal constructor(
             load = { offline.resolve(posts, conflict, keepLocal) },
             update = { result ->
                 if (result.conflict == null) showPost(result.post, conflict.local.id)
-                state = state.copy(conflict = result.conflict)
+                updateConflict(conflict.local.id, result.post, result.conflict)
             },
         )
     }

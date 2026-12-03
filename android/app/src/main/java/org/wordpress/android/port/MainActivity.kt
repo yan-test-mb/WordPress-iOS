@@ -36,6 +36,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -57,6 +59,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -393,19 +397,58 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel, openNoti
         }
         items(state.posts, key = Post::id) { post ->
             HorizontalDivider()
-            Column(
-                Modifier.fillMaxWidth().clickable(enabled = !state.busy) { posting.open(post.id) }.padding(vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            val conflicted = post.id in state.postConflicts
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(post.titleForDisplay(), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(post.statusLabel(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                if (post.hasOfflineChanges) {
-                    Text("Offline changes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Column(
+                    Modifier.weight(1f).clickable(enabled = !state.busy) { posting.open(post.id) }.padding(vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(post.titleForDisplay(), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(post.statusLabel(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    if (post.hasOfflineChanges && !conflicted) {
+                        Text("Offline changes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
+                if (post.hasOfflineChanges) PostSyncActions(post, conflicted, state.busy) { posting.retryPost(post.id) }
             }
         }
         if (state.hasMore) {
             item { TextButton({ posting.loadPosts(more = true) }, enabled = !state.busy) { Text("Load more posts") } }
+        }
+    }
+}
+
+@Composable
+private fun PostSyncActions(post: Post, conflicted: Boolean, busy: Boolean, retry: () -> Unit) {
+    val status = if (conflicted) "The content was modified on another device"
+        else "The Internet connection appears to be offline."
+    var expanded by remember { mutableStateOf(false) }
+    if (conflicted) {
+        Box(
+            Modifier.size(22.dp).background(MaterialTheme.colorScheme.error, CircleShape)
+                .semantics { contentDescription = "Post conflict" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("!", color = MaterialTheme.colorScheme.onError, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+    Box {
+        TextButton(
+            onClick = { expanded = true },
+            modifier = Modifier.semantics { contentDescription = "More options for ${post.titleForDisplay()}" },
+            enabled = !busy,
+        ) {
+            Text("⋮", style = MaterialTheme.typography.titleLarge)
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            Text(status, Modifier.widthIn(max = 260.dp).padding(horizontal = 12.dp, vertical = 8.dp))
+            DropdownMenuItem(text = { Text("Retry") }, onClick = {
+                expanded = false
+                retry()
+            })
         }
     }
 }
