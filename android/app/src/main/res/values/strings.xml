@@ -1,5 +1,21 @@
 <resources>
     <string name="app_name">WordPress</string>
+    <string name="custom_posts_back_to_type">Back to %1$s</string>
+    <string name="custom_posts_add_new">Add new</string>
+    <string name="custom_posts_new_editor">New item in %1$s</string>
+    <string name="custom_posts_edit_editor">Edit item in %1$s</string>
+    <string name="custom_posts_edit_item">Edit item</string>
+    <string name="custom_posts_draft_saved">Draft saved.</string>
+    <string name="custom_posts_published">Post published.</string>
+    <string name="custom_posts_item">item</string>
+    <string name="custom_posts_publish_confirmation">Publish this %1$s?</string>
+    <string name="custom_posts_empty">No items in this filter.</string>
+    <string name="custom_posts_load_more">Load more</string>
+    <string name="custom_posts_filter_all">All</string>
+    <string name="custom_posts_filter_published">Published</string>
+    <string name="custom_posts_filter_drafts">Drafts</string>
+    <string name="custom_posts_filter_scheduled">Scheduled</string>
+    <string name="custom_posts_filter_trash">Trash</string>
     <string name="editor_format_bold">Bold</string>
     <string name="editor_format_italic">Italic</string>
     <string name="editor_format_strikethrough">Strikethrough</string>
