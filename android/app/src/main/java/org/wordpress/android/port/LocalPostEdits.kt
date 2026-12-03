@@ -192,7 +192,12 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
 
     private fun sync(posts: Posts, edit: LocalPostEdit): PostSyncResult {
         return try {
-            val remote = if (edit.id < 0) null else posts.open(edit.id)
+            val remote = try {
+                if (edit.id < 0) null else posts.open(edit.id)
+            } catch (error: WordPressRequestException) {
+                if (error.status != 404 && error.status != 410) throw error
+                return PostSyncResult(edit.asPost())
+            }
             if (remote?.isEditable == false) throw WordPressRequestException(403)
             if (remote != null && edit.conflictsWith(remote)) {
                 val local = edit.asPost()

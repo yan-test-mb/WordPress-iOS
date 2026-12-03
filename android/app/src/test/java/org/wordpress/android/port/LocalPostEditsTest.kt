@@ -69,6 +69,23 @@ class LocalPostEditsTest {
     }
 
     @Test
+    fun openingAMissingRemotePostKeepsThePendingEdit() {
+        val original = posts.open(7)
+        posts.failure = IOException()
+        val local = sync.save(posts, original, "Local title", "Local body", PostSaveOptions()).post
+
+        for (status in listOf(404, 410)) {
+            posts.failure = WordPressRequestException(status)
+            assertEquals(PostSyncResult(local), sync.open(posts, 7))
+            assertEquals(local, edits.list(posts.offlineEditsKey).single().asPost())
+        }
+        assertEquals(0, posts.uploads)
+        assertThrows(WordPressRequestException::class.java) { sync.open(posts, 8) }
+        posts.failure = WordPressRequestException(403)
+        assertThrows(WordPressRequestException::class.java) { sync.open(posts, 7) }
+    }
+
+    @Test
     fun failedConflictUploadDoesNotDiscardTheLocalVersion() {
         val original = posts.open(7)
         posts.failure = IOException()
