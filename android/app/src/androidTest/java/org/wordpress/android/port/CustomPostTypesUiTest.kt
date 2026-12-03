@@ -1,0 +1,153 @@
+package org.wordpress.android.port
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import java.io.File
+import java.util.concurrent.atomic.AtomicReference
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class CustomPostTypesUiTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private val session get() = SelfHostedSessionStore(compose.activity.application)
+
+    @After
+    fun clearSession() = session.clear()
+
+    @Test
+    fun listsFiltersCreatesAndPublishesBooksWithoutChangingPosts() {
+        session.clear()
+        val created = AtomicReference<JSONObject?>()
+        val draft = post(2, "Unfinished manuscript", "draft")
+        val published = post(3, "Published novel", "publish")
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val status = request.url.queryParameter("status")
+            val response = when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> """{"id":1}"""
+                "/wp-json/wp/v2/types" -> """
+                    {"book":{"name":"Books","slug":"book","rest_base":"books","rest_namespace":"wp/v2",
+                    "viewable":true,"visibility":{"show_ui":true},"supports":{"title":true,"editor":true}}}
+                """.trimIndent()
+                "/wp-json/wp/v2/posts" -> if (status == "future") "[]" else "[${post(1, "Regular post", "publish")}]"
+                "/wp-json/wp/v2/books" -> if (request.method == "POST") {
+                    val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+                    assertEquals("draft", body.getString("status"))
+                    post(4, body.getString("title"), "draft").also(created::set).toString()
+                } else {
+                    val books = listOfNotNull(draft, published, created.get())
+                    JSONArray(books.filter { status == "any" || it.getString("status") in status.orEmpty().split(',') }).toString()
+                }
+                "/wp-json/wp/v2/books/4" -> if (request.method == "POST") {
+                    val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+                    assertEquals("publish", body.getString("status"))
+                    JSONObject(checkNotNull(created.get()).toString()).put("status", "publish").also(created::set).toString()
+                } else {
+                    checkNotNull(created.get()).toString()
+                }
+                else -> error("Unexpected request: ${request.url}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build()
+
+        val activity = compose.activity
+        val factory = viewModelFactory {
+            initializer {
+                PostingViewModel(activity.application, WordPressComOAuth("", "", "")) { site, user, password ->
+                    WordPressPosts.connect(site, user, password, transport)
+                }
+            }
+        }
+        val viewModel = ViewModelProvider(activity, factory)[PostingViewModel::class]
+        val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
+        compose.setContent { WordPressApp(viewModel, notifications) {} }
+        compose.runOnIdle { viewModel.connect("books.example", "writer", "test-app-password") }
+
+        waitFor("Books")
+        node("Regular post").assertIsDisplayed()
+        node("Books").performClick()
+        waitFor("Published novel")
+        node("All").assertIsSelected()
+        node("Unfinished manuscript").assertIsDisplayed()
+        node("Regular post").assertDoesNotExist()
+        capture("books-list")
+
+        node("Drafts").performClick()
+        waitFor("Unfinished manuscript")
+        node("Drafts").assertIsSelected()
+        node("Published novel").assertDoesNotExist()
+        node("Published").performClick()
+        waitFor("Published novel")
+        node("Unfinished manuscript").assertDoesNotExist()
+        node("Trash").performClick()
+        waitFor("No items in this filter.")
+        node("Drafts").performClick()
+        waitFor("Unfinished manuscript")
+
+        node("Add new").performClick()
+        waitFor("New item in Books")
+        capture("books-editor")
+        compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("A new book")
+        node("Save draft").performScrollTo().performClick()
+        waitFor("Edit item")
+        node("Back to Books").performClick()
+        waitFor("A new book")
+        node("A new book").performClick()
+        waitFor("Edit item")
+        node("Edit item").performClick()
+        node("Publish…").performScrollTo().performClick()
+        waitFor("Publish this post?")
+        node("Publish").performClick()
+        waitFor("Edit item")
+        assertEquals("publish", created.get()?.getString("status"))
+        node("Back to Books").performClick()
+        node("A new book").assertDoesNotExist()
+        node("Published").performClick()
+        waitFor("A new book")
+        node("Back to posts").performClick()
+        waitFor("Regular post")
+        node("A new book").assertDoesNotExist()
+    }
+
+    private fun post(id: Int, title: String, status: String) = JSONObject()
+        .put("id", id).put("status", status)
+        .put("title", JSONObject().put("raw", title).put("rendered", title))
+        .put("content", JSONObject().put("raw", "").put("rendered", ""))
+
+    private fun node(text: String) = compose.onNodeWithText(text)
+
+    private fun waitFor(text: String) {
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun capture(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("captureCustomPostScreenshots") != "true") return
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+        check(UiDevice.getInstance(instrumentation).takeScreenshot(File(directory, "$name.png")))
+    }
+}

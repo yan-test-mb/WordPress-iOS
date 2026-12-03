@@ -30,6 +30,27 @@ Self-hosted credentials are encrypted at rest using Android Keystore and restore
 
 The editor accepts plain text or raw HTML so it can preserve the markup in existing posts; it is not a block editor. New posts default to drafts. Publishing is a separate confirmed action; updates to already-published posts go live when saved.
 
+### Test a custom post type
+
+On a test site that already has the **Books** type, connect with an account that can edit and publish books. Open **Books** from the connected site's Posts screen, check **All**, **Drafts**, and **Published**, then use **Add new** to save a draft and publish it. The new entry should move from Drafts to Published in Books without appearing in the regular Posts list. In iOS, open **Books** from the same site's menu to compare.
+
+If you don't have a seeded test site, put the following in a must-use plugin (e.g. `wp-content/mu-plugins/parity-books.php`) on your own test WordPress instance:
+
+```php
+<?php
+add_action( 'init', function () {
+    register_post_type( 'book', array(
+        'labels'       => array( 'name' => 'Books', 'singular_name' => 'Book' ),
+        'public'       => true,
+        'show_in_rest' => true,
+        'rest_base'    => 'books',
+        'supports'     => array( 'title', 'editor' ),
+    ) );
+} );
+```
+
+Seed a draft and a published book in WP Admin under **Books → Add New**, or run `wp post create --post_type=book --post_title='Draft book' --post_status=draft` and `wp post create --post_type=book --post_title='Published book' --post_status=publish` from that instance. The Android Compose test uses an in-process REST fixture and does not need a running WordPress site or real credentials.
+
 ## Sign in to WordPress.com
 
 1. Create a WordPress.com OAuth application for this Android preview in the [developer dashboard](https://developer.wordpress.com/apps/). Register `https://<callback-host>/oauth2-callback` exactly as its redirect URL, using an HTTPS domain you control.

@@ -30,27 +30,47 @@ class WordPressPosts private constructor(
     private val wordpressComId: Long? = null,
     private val listStatus: String = "any",
     internal val userId: Long? = null,
+    private val customType: CustomPostType? = null,
+    private val customFilter: CustomPostFilter = CustomPostFilter.All,
 ) : Posts {
     val siteLabel: String get() = root.host
     internal val siteRoot: String get() = root.toString()
     private var scheduledCursor: ScheduledCursor? = null
+    private val postsRoute get() = customType?.restBase ?: "posts"
+    private val postsNamespace get() = customType?.restNamespace ?: "wp/v2"
 
     internal val needsSelfHostedUserId: Boolean get() = wordpressComId == null && userId == null
     override val offlineEditsKey: String?
-        get() = userId?.let { id -> "${wordpressComId?.let { "wordpress.com:$it" } ?: root}:user:$id" }
+        get() = userId?.let { id ->
+            val site = "${wordpressComId?.let { "wordpress.com:$it" } ?: root}:user:$id"
+            customType?.let { "$site:post-type:${it.slug}" } ?: site
+        }
 
     internal fun withVerifiedUser(): WordPressPosts = withVerifiedUser(signingIn = false)
 
     private fun withVerifiedUser(signingIn: Boolean): WordPressPosts {
         if (userId != null) return this
         val verifiedId = JSONObject(request("users/me", "context" to "edit", signingIn = signingIn).body).getLong("id")
-        return WordPressPosts(root, authorization, client, wordpressComId, listStatus, verifiedId)
+        return WordPressPosts(root, authorization, client, wordpressComId, listStatus, verifiedId, customType, customFilter)
     }
 
     internal fun mediaRepository(): MediaRepository =
-        WordPressMedia(client, authorization, wordpressComId != null, ::siteEndpoint)
+        WordPressMedia(client, authorization, wordpressComId != null) { siteEndpoint(it) }
+
+    internal fun customPostTypes(): List<CustomPostType> =
+        JSONObject(request("types", "context" to "edit").body).customPostTypes()
+
+    internal fun forType(type: CustomPostType, filter: CustomPostFilter): WordPressPosts =
+        WordPressPosts(root, authorization, client, wordpressComId, listStatus, userId, type, filter)
 
     override fun list(page: Int): PostPage {
+        if (customType != null) {
+            val listed = listPosts(
+                customFilter.statuses, page,
+                if (customFilter == CustomPostFilter.Scheduled) "asc" else "desc",
+            )
+            return PostPage(listed.posts, page < listed.totalPages)
+        }
         val mixed = listPosts(listStatus, page, "desc")
         if (listStatus != "any") return PostPage(mixed.posts, page < mixed.totalPages)
 
@@ -84,8 +104,10 @@ class WordPressPosts private constructor(
     private fun listPosts(status: String, page: Int, order: String): ListedPosts {
         val response = try {
             request(
-                "posts", "context" to "view", "status" to status, "per_page" to "20",
-                "page" to page.toString(), "orderby" to "date", "order" to order,
+                postsRoute, "context" to if (customType == null) "view" else "edit",
+                "status" to status, "per_page" to "20", "page" to page.toString(),
+                "orderby" to if (customFilter == CustomPostFilter.Drafts) "modified" else "date",
+                "order" to order, namespace = postsNamespace,
                 allowMissingPage = status == "future" && page > 1,
             )
         } catch (error: WordPressRequestException) {
@@ -113,12 +135,12 @@ class WordPressPosts private constructor(
     }
 
     override fun open(id: Long): Post {
-        val route = "posts/$id"
+        val route = "$postsRoute/$id"
         return try {
-            parsePost(JSONObject(request(route, "context" to "edit").body))
+            parsePost(JSONObject(request(route, "context" to "edit", namespace = postsNamespace).body))
         } catch (error: WordPressRequestException) {
             if (error.status != 401 && error.status != 403) throw error
-            parsePost(JSONObject(request(route, "context" to "view").body), isEditable = false)
+            parsePost(JSONObject(request(route, "context" to "view", namespace = postsNamespace).body), isEditable = false)
         }
     }
 
@@ -171,14 +193,15 @@ class WordPressPosts private constructor(
 
         if (previous != null && params.length() == 0) return open(previous.id)
         return parsePost(JSONObject(request(
-            if (previous == null) "posts" else "posts/${previous.id}",
+            if (previous == null) postsRoute else "$postsRoute/${previous.id}",
             "context" to "edit",
             body = params,
+            namespace = postsNamespace,
         ).body))
     }
 
-    private fun siteEndpoint(route: String): HttpUrl =
-        wordpressComId?.let { root.resolve("wp/v2/sites/$it/$route")!! } ?: endpoint(root, route)
+    private fun siteEndpoint(route: String, namespace: String = "wp/v2"): HttpUrl =
+        wordpressComId?.let { root.resolve("$namespace/sites/$it/$route")!! } ?: endpoint(root, "$namespace/$route")
 
     private fun request(
         route: String,
@@ -186,8 +209,9 @@ class WordPressPosts private constructor(
         body: JSONObject? = null,
         signingIn: Boolean = false,
         allowMissingPage: Boolean = false,
+        namespace: String = "wp/v2",
     ): Reply {
-        val url = siteEndpoint(route).newBuilder().apply {
+        val url = siteEndpoint(route, namespace).newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
         val request = Request.Builder()
@@ -315,9 +339,9 @@ class WordPressPosts private constructor(
 
         private fun endpoint(root: HttpUrl, route: String): HttpUrl =
             if (root.queryParameter("rest_route") != null) {
-                root.newBuilder().setQueryParameter("rest_route", "/wp/v2/$route").build()
+                root.newBuilder().setQueryParameter("rest_route", "/$route").build()
             } else {
-                root.resolve("wp/v2/$route")!!
+                root.resolve(route)!!
             }
 
         private fun parsePost(data: JSONObject, isEditable: Boolean = true): Post {

@@ -13,6 +13,7 @@ import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -37,6 +38,9 @@ data class PostingState(
     val error: String? = null,
     val conflict: PostConflict? = null,
     val postConflicts: Map<Long, PostConflict> = emptyMap(),
+    val customPostTypes: List<CustomPostType> = emptyList(),
+    val customPostType: CustomPostType? = null,
+    val customPostFilter: CustomPostFilter = CustomPostFilter.All,
 )
 
 class PostingViewModel internal constructor(
@@ -76,6 +80,7 @@ class PostingViewModel internal constructor(
         }
     }
     private var repository: Posts? = null
+    private var customTypeDiscovery: Job? = null
     private var retryWhenIdle = false
     internal val mediaLibrary = MediaLibraryViewModel(viewModelScope)
     private var selectedWordPressComSiteId: Long? = null
@@ -280,7 +285,49 @@ class PostingViewModel internal constructor(
             conflict = firstPage.conflicts.firstOrNull(),
             postConflicts = firstPage.conflicts.associateBy { it.local.id },
         )
+        discoverCustomPostTypes()
     }
+
+    private fun discoverCustomPostTypes() {
+        customTypeDiscovery?.cancel()
+        val site = repository as? WordPressPosts ?: return
+        customTypeDiscovery = viewModelScope.launch {
+            val types = withContext(Dispatchers.IO) {
+                try {
+                    site.customPostTypes()
+                } catch (_: IOException) {
+                    null
+                } catch (_: JSONException) {
+                    null
+                }
+            }
+            if (repository === site && types != null) state = state.copy(customPostTypes = types)
+        }
+    }
+
+    internal fun openCustomPostType(type: CustomPostType) {
+        if (state.busy || state.screen != Screen.Posts || type !in state.customPostTypes) return
+        changePostList(type, CustomPostFilter.All)
+    }
+
+    internal fun filterCustomPosts(filter: CustomPostFilter) {
+        val type = state.customPostType ?: return
+        if (state.busy || state.screen != Screen.Posts || state.customPostFilter == filter) return
+        changePostList(type, filter)
+    }
+
+    private fun changePostList(type: CustomPostType?, filter: CustomPostFilter) {
+        state = state.copy(
+            customPostType = type, customPostFilter = filter, posts = emptyList(), page = 1,
+            hasMore = false, conflict = null, postConflicts = emptyMap(),
+        )
+        loadPosts()
+    }
+
+    private fun Posts.forCurrentType(type: CustomPostType?, filter: CustomPostFilter): Posts =
+        if (type != null && this is WordPressPosts) forType(type, filter) else this
+
+    private fun currentPosts(): Posts? = repository?.forCurrentType(state.customPostType, state.customPostFilter)
 
     fun disconnect() {
         if (state.busy) return
@@ -292,6 +339,7 @@ class PostingViewModel internal constructor(
     }
 
     private fun leaveSession() {
+        customTypeDiscovery?.cancel()
         repository = null
         mediaLibrary.close()
         selectedWordPressComSiteId = null
@@ -346,9 +394,12 @@ class PostingViewModel internal constructor(
     }
 
     fun loadPosts(more: Boolean = false) {
+        if (state.busy) return
         val posts = repository ?: return
         val page = if (more) state.page + 1 else 1
         val cached = PostPage(state.posts, state.hasMore)
+        val type = state.customPostType
+        val filter = state.customPostFilter
         work(
             reconnectOnRejection = true,
             load = {
@@ -357,12 +408,14 @@ class PostingViewModel internal constructor(
                 } else {
                     posts
                 }
-                verified to offline.list(verified, page, cached)
+                verified to offline.list(verified.forCurrentType(type, filter), page, cached)
             },
             update = { (verified, firstPage) ->
                 repository = verified
+                if (!more && type == null) discoverCustomPostTypes()
                 val (result, conflicts) = firstPage
-                val listed = if (more) (state.posts + result.posts).distinctBy(Post::id) else result.posts
+                val filtered = result.posts.filter(filter::matches)
+                val listed = if (more) (state.posts + filtered).distinctBy(Post::id) else filtered
                 state = state.copy(
                     page = page,
                     posts = listed,
@@ -377,7 +430,7 @@ class PostingViewModel internal constructor(
     }
 
     fun open(id: Long) {
-        val posts = repository ?: return
+        val posts = currentPosts() ?: return
         work(
             load = { offline.open(posts, id) },
             update = { (post, conflict) ->
@@ -388,7 +441,7 @@ class PostingViewModel internal constructor(
     }
 
     fun create() {
-        if (!state.busy && state.screen == Screen.Posts && state.canCreatePost) {
+        if (!state.busy && state.screen == Screen.Posts && (state.canCreatePost || state.customPostType != null)) {
             state = state.copy(
                 screen = Screen.Edit,
                 current = null,
@@ -406,7 +459,7 @@ class PostingViewModel internal constructor(
 
     fun save(title: String, body: String, publish: Boolean = false) {
         val previous = state.current
-        if (previous == null && !state.canCreatePost) return
+        if (previous == null && !state.canCreatePost && state.customPostType == null) return
         val status = when {
             publish -> "publish"
             previous == null -> "draft"
@@ -416,10 +469,10 @@ class PostingViewModel internal constructor(
     }
 
     fun save(title: String, body: String, options: PostSaveOptions) {
-        val posts = repository ?: return
+        val posts = currentPosts() ?: return
         if (state.busy) return
         val previous = state.current
-        if (previous == null && !state.canCreatePost) return
+        if (previous == null && !state.canCreatePost && state.customPostType == null) return
         val creationToken = state.demoCreationToken
         work(
             load = {
@@ -441,6 +494,7 @@ class PostingViewModel internal constructor(
     }
 
     private fun updatedPosts(post: Post, previousId: Long): List<Post> {
+        if (!state.customPostFilter.matches(post)) return state.posts.filterNot { it.id == previousId }
         return if (state.posts.any { it.id == previousId }) {
             state.posts.map { if (it.id == previousId) post else it }.distinctBy(Post::id)
         } else {
@@ -458,7 +512,7 @@ class PostingViewModel internal constructor(
     }
 
     fun retryPost(id: Long) {
-        val posts = repository ?: return
+        val posts = currentPosts() ?: return
         work(
             load = { offline.open(posts, id) },
             update = { (post, conflict) ->
@@ -473,7 +527,7 @@ class PostingViewModel internal constructor(
     }
 
     fun resolveConflict(keepLocal: Boolean) {
-        val posts = repository ?: return
+        val posts = currentPosts() ?: return
         val conflict = state.conflict ?: return
         work(
             load = { offline.resolve(posts, conflict, keepLocal) },
@@ -504,7 +558,7 @@ class PostingViewModel internal constructor(
                 state.copy(screen = Screen.Posts)
             }
             Screen.Posts -> {
-                leavePosts()
+                if (state.customPostType != null) changePostList(null, CustomPostFilter.All) else leavePosts()
                 state
             }
             Screen.Connect, Screen.WordPressComSites, Screen.Reconnect -> state
@@ -518,6 +572,7 @@ class PostingViewModel internal constructor(
             return
         }
         if (!state.isWordPressCom) return
+        customTypeDiscovery?.cancel()
         repository = null
         selectedWordPressComSiteId = null
         state = PostingState(
@@ -536,6 +591,7 @@ class PostingViewModel internal constructor(
             state = state.copy(error = error.message)
             return
         }
+        customTypeDiscovery?.cancel()
         repository = null
         selectedWordPressComSiteId = null
         statsSource = null

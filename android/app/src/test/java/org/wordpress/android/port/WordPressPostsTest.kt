@@ -26,6 +26,79 @@ import org.junit.Test
 
 class WordPressPostsTest {
     @Test
+    fun discoversOnlyViewableCustomTypesWithUiAndEditorSupport() {
+        val eligible = JSONObject("""{"viewable":true,"visibility":{"show_ui":true},"supports":{"editor":true}}""")
+        fun entry(name: String) = JSONObject(eligible.toString()).put("name", name)
+        val types = JSONObject()
+            .put("attachment", entry("Media"))
+            .put("page", entry("Pages"))
+            .put("book", entry("Books").put("rest_base", "library"))
+            .put("album", entry("Albums").put("rest_namespace", "music/v1"))
+            .put("internal", entry("Internal").put("viewable", false))
+            .put("hidden", entry("Hidden").put("visibility", JSONObject("""{"show_ui":false}""")))
+            .put("title_only", entry("Title only").put("supports", JSONObject("""{"title":true}""")))
+            .put("invalid", entry("Invalid").put("rest_base", "../posts"))
+
+        val transport = transport { request ->
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/wp-json/wp/v2/types" -> {
+                    assertEquals("edit", request.url.queryParameter("context"))
+                    reply(request, 200, types.toString())
+                }
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+        val site = WordPressPosts.connect("example.org", "writer", "token", transport)
+
+        assertEquals(
+            listOf(CustomPostType("album", "Albums", "album", "music/v1"), CustomPostType("book", "Books", "library", "wp/v2")),
+            site.customPostTypes(),
+        )
+    }
+
+    @Test
+    fun customListsAndWritesUseTheRestBaseAndNamespaceEvenWithPlainPermalinks() {
+        val expectedQueries = listOf("any:date:desc", "publish,private:date:desc", "draft,pending:modified:desc", "future:date:asc", "trash:date:desc")
+        val queries = mutableListOf<String>()
+        val writes = mutableListOf<Pair<String, String>>()
+        val transport = transport { request ->
+            val url = request.url
+            val route = checkNotNull(url.queryParameter("rest_route"))
+            val body = when {
+                route == "/wp/v2/users/me" -> """{"id":1}"""
+                request.method == "POST" -> {
+                    val status = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).getString("status")
+                    writes += route to status
+                    JSONObject(draft).put("status", status).toString()
+                }
+                route == "/library/v1/titles/7" -> draft
+                route == "/library/v1/titles" -> {
+                    assertEquals("edit", url.queryParameter("context"))
+                    assertEquals("2", url.queryParameter("page"))
+                    queries += listOf("status", "orderby", "order").joinToString(":") { url.queryParameter(it).orEmpty() }
+                    "[$draft]"
+                }
+                else -> error("Unexpected request: $url")
+            }
+            reply(request, 200, body, pages = "3")
+        }
+        val site = WordPressPosts.connect("https://example.org/?rest_route=/", "writer", "token", transport)
+        val type = CustomPostType("book", "Books", "titles", "library/v1")
+        for (filter in CustomPostFilter.entries) {
+            assertTrue(site.forType(type, filter).list(2).hasMore)
+        }
+        val books = site.forType(type, CustomPostFilter.All)
+        assertTrue(books.offlineEditsKey != site.offlineEditsKey)
+        assertEquals(books.offlineEditsKey, site.forType(type, CustomPostFilter.Drafts).offlineEditsKey)
+        val created = books.save(null, "A book", "Content", "draft")
+        assertEquals(created, books.open(created.id))
+        assertEquals("publish", books.save(created, created.title, created.body, "publish").status)
+        assertEquals(expectedQueries, queries)
+        assertEquals(listOf("/library/v1/titles" to "draft", "/library/v1/titles/7" to "publish"), writes)
+    }
+
+    @Test
     fun retainsUtcAndSiteLocalScheduledDatesForListAndPreview() {
         val future = JSONObject(draft)
             .put("status", "future")

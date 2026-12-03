@@ -43,6 +43,7 @@ class RevokedCredentialsUiTest {
         val scheduled = request.url.queryParameter("status") == "future"
         val (status, body) = when (request.url.encodedPath) {
             "/wp-json/wp/v2/users/me" -> 200 to """{"id":1}"""
+            "/wp-json/wp/v2/types" -> 200 to "{}"
             "/wp-json/wp/v2/posts" -> if (rejected) {
                 400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
             } else if (scheduled) {
@@ -212,6 +213,7 @@ class RevokedCredentialsUiTest {
                 "/rest/v1.1/me/sites" -> 200 to
                     """{"sites":[{"ID":7,"name":"OAuth site","URL":"https://example.org","capabilities":{"edit_posts":true}}]}"""
                 "/rest/v1.1/me" -> 200 to """{"ID":1}"""
+                "/wp/v2/sites/7/types" -> 200 to "{}"
                 "/wp/v2/sites/7/posts" -> if (revoked.get() && oldToken) {
                     400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
                 } else if (request.url.queryParameter("status") == "future") {

@@ -60,6 +60,7 @@ internal fun BlockEditorScreen(
     busy: Boolean,
     back: () -> Unit,
     save: (String, String, PostSaveOptions) -> Unit,
+    customTypeName: String? = null,
 ) {
     val initialTitle = post?.title.orEmpty()
     val initialBody = post?.body.orEmpty()
@@ -265,7 +266,12 @@ internal fun BlockEditorScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                if (post == null) "New post" else "Edit post",
+                when {
+                    customTypeName != null && post == null -> stringResource(R.string.custom_posts_new_editor, customTypeName)
+                    customTypeName != null -> stringResource(R.string.custom_posts_edit_editor, customTypeName)
+                    post == null -> "New post"
+                    else -> "Edit post"
+                },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
