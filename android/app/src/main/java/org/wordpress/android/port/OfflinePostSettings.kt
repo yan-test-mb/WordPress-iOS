@@ -30,7 +30,7 @@ internal fun PostSaveOptions.changesFrom(previous: PostSaveOptions): PostSaveOpt
         commentStatus = commentStatus.takeUnless { it == previous.commentStatus },
         pingStatus = pingStatus.takeUnless { it == previous.pingStatus },
         password = password.takeUnless { it == previous.password },
-        featuredMediaId = featuredMediaId.takeUnless { it == previous.featuredMediaId },
+        featuredMediaId = featuredMediaId.takeUnless { it == (previous.featuredMediaId ?: 0L) },
     )
 }
 
