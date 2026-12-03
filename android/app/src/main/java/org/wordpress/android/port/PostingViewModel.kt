@@ -81,10 +81,19 @@ data class PostingState(
 internal data class CustomPostDraftLocation(
     val siteId: String,
     val username: String,
+    val userId: Long?,
     val token: String,
     val typeSlug: String,
     val filter: CustomPostFilter,
-)
+) {
+    fun belongsTo(session: SiteSession?): Boolean {
+        val posts = session?.posts as? WordPressPosts ?: return false
+        val signedInUsername = posts.selfHostedUsername ?: return false
+        if (session.summary.id != siteId) return false
+        return if (userId != null && posts.userId != null) userId == posts.userId
+        else username.equals(signedInUsername, ignoreCase = true)
+    }
+}
 
 class PostingViewModel internal constructor(
     application: Application,
@@ -107,7 +116,6 @@ class PostingViewModel internal constructor(
     private val wordPressComSession = WordPressComSessionStore(application)
     private val sessions = SiteSessions()
     private val activeSession get() = sessions[state.site?.id]
-    private val activeSelfHostedUsername get() = (activeSession?.posts as? WordPressPosts)?.selfHostedUsername
     internal val postOrganization: PostOrganization?
         get() = if (state.customPostType != null) null else when (val posts = activeSession?.posts) {
             is WordPressPosts -> posts.organization
@@ -227,11 +235,12 @@ class PostingViewModel internal constructor(
         val siteId = state.site?.id
         val type = state.customPostType?.slug
         val token = state.customPostDraftToken
-        val username = activeSelfHostedUsername
+        val posts = activeSession?.posts as? WordPressPosts
+        val username = posts?.selfHostedUsername
         if (state.screen == Screen.Edit && state.current == null &&
             siteId != null && username != null && type != null && token != null
         ) {
-            return CustomPostDraftLocation(siteId, username, token, type, state.customPostFilter)
+            return CustomPostDraftLocation(siteId, username, posts.userId, token, type, state.customPostFilter)
         }
         return pendingCustomPostDraft?.takeIf {
             siteId == null || canResumeCustomPostDraft(it)
@@ -239,7 +248,7 @@ class PostingViewModel internal constructor(
     }
 
     private fun canResumeCustomPostDraft(draft: CustomPostDraftLocation): Boolean =
-        state.site?.id == draft.siteId && activeSelfHostedUsername == draft.username &&
+        draft.belongsTo(activeSession) &&
             (state.screen == Screen.Dashboard ||
             state.screen == Screen.Posts && state.customPostType?.slug == draft.typeSlug &&
             state.customPostFilter == draft.filter)
@@ -405,10 +414,7 @@ class PostingViewModel internal constructor(
             session
         },
         update = {
-            val signedInUsername = (it.posts as? WordPressPosts)?.selfHostedUsername
-            pendingCustomPostDraft = pendingCustomPostDraft?.takeIf { draft ->
-                draft.siteId == it.summary.id && draft.username == signedInUsername
-            }
+            pendingCustomPostDraft = pendingCustomPostDraft?.takeIf { draft -> draft.belongsTo(it) }
             savedSelfHostedId = it.summary.id
             addSite(it)
         },

@@ -271,7 +271,7 @@ class SelfHostedSessionUiTest {
             rejectPassword.set(false)
             scenario.onActivity {
                 ViewModelProvider(it)[PostingViewModel::class]
-                    .connect("https://example.org", "test-user", "new-test-password")
+                    .connect("https://example.org", "TEST-USER", "new-test-password")
             }
             waitFor("New item in Books")
             compose.onNodeWithText("Unsaved manuscript").assertIsDisplayed()
@@ -376,7 +376,8 @@ class SelfHostedSessionUiTest {
                 PostingViewModel(application, WordPressComOAuth("", "", ""), restoreSite = {
                     WordPressPosts.restore(it, transport)
                 }, connectToSite = { _, username, password ->
-                    WordPressPosts.restore(SelfHostedCredentials("https://example.org/wp-json/", username, password, 2), transport)
+                    val userId = if (username.equals("test-user", ignoreCase = true)) 1L else 2L
+                    WordPressPosts.restore(SelfHostedCredentials("https://example.org/wp-json/", username, password, userId), transport)
                 })
             }
         }
