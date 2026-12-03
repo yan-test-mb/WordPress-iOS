@@ -5,6 +5,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -42,16 +43,26 @@ internal fun PostSchedulePicker(
     initial: Instant?,
     zone: ZoneId,
     onDismiss: () -> Unit,
+    futureOnly: Boolean = false,
     onSelect: (Instant) -> Unit,
 ) {
     val context = LocalContext.current
     val seed = rememberSaveable(initial) { (initial ?: Instant.now().plusSeconds(3600)).toEpochMilli() }
-    val start = Instant.ofEpochMilli(seed).atZone(zone)
+    val now = Instant.now()
+    val earliest = now.plusSeconds(60)
+    val start = Instant.ofEpochMilli(seed)
+        .let { if (futureOnly && !it.isAfter(earliest)) earliest.plusSeconds(60) else it }
+        .atZone(zone)
     var selectedDay by rememberSaveable { mutableStateOf<Long?>(null) }
     val day = selectedDay
     if (day == null) {
         val picker = rememberDatePickerState(
             initialSelectedDateMillis = start.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+                    !futureOnly || !Instant.ofEpochMilli(utcTimeMillis).atOffset(ZoneOffset.UTC).toLocalDate()
+                        .isBefore(earliest.atZone(zone).toLocalDate())
+            },
         )
         DatePickerDialog(
             onDismissRequest = onDismiss,
@@ -68,12 +79,19 @@ internal fun PostSchedulePicker(
             initialMinute = start.minute,
             is24Hour = android.text.format.DateFormat.is24HourFormat(context),
         )
+        val selected = scheduleInstant(day, picker.hour, picker.minute, zone)
+        val canSelect = !futureOnly || isValidFutureSchedule(selected, now)
         AlertDialog(
             onDismissRequest = onDismiss,
             title = { Text("Select time") },
-            text = { Column { TimePicker(picker) } },
+            text = {
+                Column {
+                    TimePicker(picker)
+                    if (!canSelect) Text("Choose a future publish time.")
+                }
+            },
             confirmButton = {
-                TextButton(onClick = { onSelect(scheduleInstant(day, picker.hour, picker.minute, zone)) }) {
+                TextButton(onClick = { onSelect(selected) }, enabled = canSelect) {
                     Text("Set date and time")
                 }
             },
@@ -85,3 +103,6 @@ internal fun PostSchedulePicker(
 internal fun scheduleInstant(dateMillis: Long, hour: Int, minute: Int, zone: ZoneId): Instant =
     Instant.ofEpochMilli(dateMillis).atOffset(ZoneOffset.UTC).toLocalDate()
         .atTime(hour, minute).atZone(zone).toInstant()
+
+internal fun isValidFutureSchedule(selected: Instant, now: Instant): Boolean =
+    selected.isAfter(now.plusSeconds(60))

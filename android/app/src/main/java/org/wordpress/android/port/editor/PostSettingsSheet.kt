@@ -238,9 +238,10 @@ internal fun PostSettingsDialog(
             draft.parsedScheduledInstant(),
             zone,
             onDismiss = { pickingDate = false },
+            futureOnly = draft.status == "future",
             onSelect = {
                 val status = if (it.isAfter(Instant.now())) "future"
-                    else if (draft.status == "future") "draft" else draft.status
+                    else draft.status
                 draft = draft.copy(scheduledDateGmt = PostSettingsDraft.formatUtc(it), status = status)
                 pickingDate = false
             },

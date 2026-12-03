@@ -73,7 +73,7 @@ data class PostSettingsDraft(
         if (trimmedDate.isNotEmpty()) {
             val parsed = parsedScheduledInstant()
                 ?: return "Choose a valid publish date and time."
-            if (status == "future" && !parsed.isAfter(Instant.now(clock).plusSeconds(60))) {
+            if (status == "future" && !isValidFutureSchedule(parsed, Instant.now(clock))) {
                 return "Scheduled publish date must be more than 1 minute in the future."
             }
         } else if (status == "future") {
