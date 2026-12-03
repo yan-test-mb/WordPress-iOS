@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -74,25 +75,52 @@ class OfflinePostingUiTest {
     @Test
     fun returningConnectivityUploadsPendingChangesFromMySite() = verifyReturningConnectivity(fromDashboard = true)
 
-    private fun verifyReturningConnectivity(fromDashboard: Boolean) {
+    private fun verifyReturningConnectivity(fromDashboard: Boolean) = withNetworkDisabled { device ->
+        saveOffline()
+        click("Back to posts")
+        node("Offline changes").assertIsDisplayed()
+        if (fromDashboard) {
+            click("My Site")
+            node("Posts").assertIsDisplayed()
+        }
+        posts.offline = false
+        device.executeShellCommand("svc wifi enable")
+        compose.waitUntil(25_000) { posts.server.body == localBody }
+        if (fromDashboard) node("Posts").assertIsDisplayed()
+        node("Offline changes").assertDoesNotExist()
+    }
+
+    @Test
+    fun reconnectMarksConflictWithoutOpeningResolver() = withNetworkDisabled { device ->
+        saveOffline()
+        click("Back to posts")
+        reconnectWithRemoteChanges()
+        device.executeShellCommand("svc wifi enable")
+        assertConflictInList()
+        screenshot("10-reconnected-conflict-row")
+    }
+
+    @Test
+    fun reconnectFromPreviewDoesNotOpenResolver() = withNetworkDisabled { device ->
+        saveOffline()
+        val posting = compose.runOnIdle { ViewModelProvider(compose.activity)[PostingViewModel::class.java] }
+        reconnectWithRemoteChanges()
+        device.executeShellCommand("svc wifi enable")
+        compose.waitUntil(25_000) { posting.state.postConflicts.isNotEmpty() && !posting.state.busy }
+        node("Back to posts").assertIsDisplayed()
+        node("Resolve Conflict").assertDoesNotExist()
+        click("Back to posts")
+        assertConflictInList()
+    }
+
+    private fun withNetworkDisabled(block: (UiDevice) -> Unit) {
         val device = UiDevice.getInstance(instrumentation)
         val connectivity = checkNotNull(instrumentation.targetContext.getSystemService(ConnectivityManager::class.java))
         try {
             device.executeShellCommand("svc data disable")
             device.executeShellCommand("svc wifi disable")
             compose.waitUntil(15_000) { connectivity.activeNetwork == null }
-            saveOffline()
-            click("Back to posts")
-            node("Offline changes").assertIsDisplayed()
-            if (fromDashboard) {
-                click("My Site")
-                node("Posts").assertIsDisplayed()
-            }
-            posts.offline = false
-            device.executeShellCommand("svc wifi enable")
-            compose.waitUntil(25_000) { posts.server.body == localBody }
-            if (fromDashboard) node("Posts").assertIsDisplayed()
-            node("Offline changes").assertDoesNotExist()
+            block(device)
         } finally {
             device.executeShellCommand("svc wifi enable")
             device.executeShellCommand("svc data enable")
@@ -109,11 +137,11 @@ class OfflinePostingUiTest {
         screenshot("03-resolve-conflict")
         click("Current device")
         click("Save")
-        waitFor(localBody)
+        assertResolvedInList(localTitle)
         assertEquals(localBody, posts.server.body)
         screenshot("04-kept-current-device")
-        click("Back to posts")
-        node("Offline changes").assertDoesNotExist()
+        click(localTitle)
+        waitFor(localBody)
     }
 
     @Test
@@ -125,20 +153,18 @@ class OfflinePostingUiTest {
         waitFor("Resolve Conflict")
         click("Another device")
         click("Save")
-        waitFor(remoteBody)
+        assertResolvedInList("Web edit")
         assertEquals(0, posts.uploads)
         screenshot("05-kept-another-device")
-        click("Back to posts")
-        node("Offline changes").assertDoesNotExist()
+        click("Web edit")
+        waitFor(remoteBody)
     }
 
     @Test
     fun cancelLeavesOfflineChangesAndCanResolveLater() {
         openConflictFromRefresh()
         click("Cancel")
-        compose.onNodeWithContentDescription("Post conflict").assertIsDisplayed()
-        node("Offline changes").assertDoesNotExist()
-        node(localTitle).assertIsDisplayed()
+        assertConflictInList()
         assertEquals(remoteBody, posts.server.body)
         screenshot("06-canceled-conflict")
         click(localTitle)
@@ -146,10 +172,21 @@ class OfflinePostingUiTest {
     }
 
     @Test
-    fun conflictIconAndRetryOpenConflictResolver() {
+    fun failedCurrentDeviceUploadKeepsConflictPending() {
         openConflictFromRefresh()
+        posts.offline = true
+        click("Current device")
+        click("Save")
+        waitFor("Couldn't connect to the site. Check the address and connection.")
+        node("Resolve Conflict").assertIsDisplayed()
         click("Cancel")
-        compose.onNodeWithContentDescription("Post conflict").assertIsDisplayed()
+        assertConflictInList()
+        assertEquals(remoteBody, posts.server.body)
+    }
+
+    @Test
+    fun conflictIconAndRetryOpenConflictResolver() {
+        refreshConflict()
         screenshot("07-conflict-row-icon")
         openPostMenu()
         node("The content was modified on another device").assertIsDisplayed()
@@ -164,6 +201,8 @@ class OfflinePostingUiTest {
         waitFor("Resolve Conflict")
         click("Another device")
         click("Save")
+        assertResolvedInList("Web edit")
+        click("Web edit")
         waitFor(latestBody)
         assertEquals(0, posts.uploads)
     }
@@ -218,12 +257,39 @@ class OfflinePostingUiTest {
     }
 
     private fun openConflictFromRefresh() {
+        refreshConflict()
+        click(localTitle)
+        waitFor("Resolve Conflict")
+        node("Save").assertIsNotEnabled()
+    }
+
+    private fun refreshConflict() {
         saveOffline()
         click("Back to posts")
         reconnectWithRemoteChanges()
         click("Refresh")
-        waitFor("Resolve Conflict")
-        node("Save").assertIsNotEnabled()
+        assertConflictInList()
+    }
+
+    private fun assertConflictInList() {
+        compose.waitUntil(25_000) {
+            compose.onAllNodes(hasContentDescription("Post conflict")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription("Post conflict").assertIsDisplayed()
+        node("Offline changes").assertDoesNotExist()
+        node(localTitle).assertIsDisplayed()
+        node("New post").assertIsDisplayed()
+        node("Resolve Conflict").assertDoesNotExist()
+        node("Back to posts").assertDoesNotExist()
+    }
+
+    private fun assertResolvedInList(title: String) {
+        waitFor("New post")
+        node(title).assertIsDisplayed()
+        node("Back to posts").assertDoesNotExist()
+        node("Resolve Conflict").assertDoesNotExist()
+        node("Offline changes").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Post conflict").assertDoesNotExist()
     }
 
     private fun reconnectWithRemoteChanges() {
