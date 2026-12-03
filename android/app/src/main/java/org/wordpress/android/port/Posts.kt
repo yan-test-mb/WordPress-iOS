@@ -30,6 +30,7 @@ data class Post(
     val tagIds: List<Long> = emptyList(),
     val authorId: Long? = null,
     val link: String = "",
+    val featuredMediaId: Long = 0L,
 ) {
     val isScheduled: Boolean get() = status == "future"
 }
@@ -55,6 +56,7 @@ data class PostSaveOptions(
     val categoryIds: List<Long>? = null,
     val tagIds: List<Long>? = null,
     val authorId: Long? = null,
+    val featuredMediaId: Long? = null,
 )
 
 data class PostPage(val posts: List<Post>, val hasMore: Boolean = false, val canCreatePost: Boolean? = null)
@@ -114,6 +116,7 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
                 categoryIds = post.optJSONArray("categories").ids(),
                 tagIds = post.optJSONArray("tags").ids(),
                 authorId = post.optLong("author").takeIf { it > 0 },
+                featuredMediaId = post.optLong("featured_media", 0L).coerceAtLeast(0L),
             )
         }
     }
@@ -162,6 +165,7 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
             categoryIds = options.categoryIds ?: current?.categoryIds.orEmpty(),
             tagIds = options.tagIds ?: current?.tagIds.orEmpty(),
             authorId = options.authorId ?: current?.authorId,
+            featuredMediaId = options.featuredMediaId ?: current?.featuredMediaId ?: 0L,
         )
         val saved = JSONArray()
         (listOf(post) + posts.filterNot { it.id == post.id }).forEach {
@@ -181,7 +185,9 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
                     .put("password", it.password)
                     .put("categories", JSONArray(it.categoryIds))
                     .put("tags", JSONArray(it.tagIds))
-                    .put("author", it.authorId),
+                    .put("author", it.authorId)
+
+                    .put("featured_media", it.featuredMediaId),
             )
         }
         val edit = storage.edit().putString("posts", saved.toString())

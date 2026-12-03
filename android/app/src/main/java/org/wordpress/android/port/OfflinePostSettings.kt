@@ -17,6 +17,7 @@ internal fun Post.offlineSettings() = PostSaveOptions(
     categoryIds = categoryIds.takeIf { it.isNotEmpty() },
     tagIds = tagIds.takeIf { it.isNotEmpty() },
     authorId = authorId,
+    featuredMediaId = featuredMediaId,
 )
 
 internal fun PostSaveOptions.changesFrom(previous: PostSaveOptions): PostSaveOptions {
@@ -36,6 +37,7 @@ internal fun PostSaveOptions.changesFrom(previous: PostSaveOptions): PostSaveOpt
         categoryIds = categoryIds.takeUnless { it == previous.categoryIds },
         tagIds = tagIds.takeUnless { it == previous.tagIds },
         authorId = authorId.takeUnless { it == previous.authorId },
+        featuredMediaId = featuredMediaId.takeUnless { it == (previous.featuredMediaId ?: 0L) },
     )
 }
 
@@ -53,6 +55,7 @@ internal fun PostSaveOptions.overlay(newer: PostSaveOptions) = PostSaveOptions(
     categoryIds = newer.categoryIds ?: categoryIds,
     tagIds = newer.tagIds ?: tagIds,
     authorId = newer.authorId ?: authorId,
+    featuredMediaId = newer.featuredMediaId ?: featuredMediaId,
 )
 
 internal fun PostSaveOptions.encode(): JSONObject = JSONObject()
@@ -69,6 +72,7 @@ internal fun PostSaveOptions.encode(): JSONObject = JSONObject()
     .put("categories", categoryIds?.let(::JSONArray))
     .put("tags", tagIds?.let(::JSONArray))
     .put("author", authorId)
+    .put("featuredMediaId", featuredMediaId)
 
 internal fun JSONObject.decodePostOptions() = PostSaveOptions(
     status = optionalString("status"),
@@ -84,6 +88,7 @@ internal fun JSONObject.decodePostOptions() = PostSaveOptions(
     categoryIds = optJSONArray("categories")?.ids(),
     tagIds = optJSONArray("tags")?.ids(),
     authorId = optLong("author").takeIf { it > 0 },
+    featuredMediaId = if (isNull("featuredMediaId") || !has("featuredMediaId")) null else getLong("featuredMediaId"),
 )
 
 internal fun JSONObject.optionalString(key: String): String? = if (isNull(key)) null else getString(key)

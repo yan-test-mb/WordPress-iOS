@@ -53,6 +53,7 @@ internal data class LocalPostEdit(
         authorId = settings.authorId,
         modifiedGmt = modifiedGmt,
         hasOfflineChanges = true,
+        featuredMediaId = settings.featuredMediaId ?: 0L,
     )
 
     fun conflictsWith(remote: Post): Boolean =

@@ -51,6 +51,7 @@ data class PostSettingsDraft(
     val categoryIds: List<Long> = emptyList(),
     val tagIds: List<Long> = emptyList(),
     val authorId: Long? = null,
+    val featuredMediaId: Long = 0L,
 ) {
     fun parsedScheduledInstant(): Instant? {
         val trimmed = scheduledDateGmt.trim()
@@ -133,6 +134,7 @@ data class PostSettingsDraft(
                 tagIds = post.tagIds,
                 authorId = post.authorId,
                 password = post.password,
+                featuredMediaId = post.featuredMediaId,
             )
         }
     }

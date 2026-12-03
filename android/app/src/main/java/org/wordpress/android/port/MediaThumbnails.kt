@@ -23,10 +23,20 @@ internal object MediaThumbnails {
     fun load(resolver: ContentResolver, item: MediaItem): Bitmap? {
         if (item.kind != MediaKind.Image && item.kind != MediaKind.Video) return null
         val source = item.thumbnail ?: return null
+        return loadSource(resolver, source, item.kind, item.sourceUrl)
+    }
+
+    fun loadImageUrl(resolver: ContentResolver, source: String): Bitmap? {
+        val trimmed = source.trim()
+        if (trimmed.isEmpty()) return null
+        return loadSource(resolver, trimmed, MediaKind.Image, trimmed)
+    }
+
+    private fun loadSource(resolver: ContentResolver, source: String, kind: MediaKind, sourceUrl: String?): Bitmap? {
         return cache.get(source) ?: try {
             val uri = Uri.parse(source)
-            val decoded = if (uri.scheme == "content") loadLocal(resolver, uri, item.kind) else {
-                if (item.kind == MediaKind.Video && source == item.sourceUrl) null else loadRemote(source)
+            val decoded = if (uri.scheme == "content") loadLocal(resolver, uri, kind) else {
+                if (kind == MediaKind.Video && source == sourceUrl) null else loadRemote(source)
             }
             decoded?.also { cache.put(source, it) }
         } catch (_: IOException) {

@@ -143,7 +143,10 @@ class RevokedCredentialsUiTest {
             }
         }
         val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
-        compose.setContent { WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class], notifications) {} }
+        val reader = ViewModelProvider(activity)[ReaderViewModel::class]
+        compose.setContent {
+            WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class], reader, notifications) {}
+        }
         compose.onNodeWithText("Enter your existing site address").performScrollTo().performClick()
         fun attemptSignIn(site: String) {
             enterSiteAddress(site)
@@ -176,6 +179,7 @@ class RevokedCredentialsUiTest {
         compose.onNodeWithText("Edit site address").performScrollTo().performClick()
         compose.onNodeWithText(unreachable).assertDoesNotExist()
         field("Site address").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Clear site address").performScrollTo().assertIsDisplayed().performClick()
     }
 
     @Test
@@ -241,7 +245,10 @@ class RevokedCredentialsUiTest {
             }
         }
         val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
-        compose.setContent { WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class], notifications) {} }
+        val reader = ViewModelProvider(activity)[ReaderViewModel::class]
+        compose.setContent {
+            WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class], reader, notifications) {}
+        }
     }
 
     @Test
@@ -330,13 +337,14 @@ class RevokedCredentialsUiTest {
             val posting = compose.runOnUiThread { ViewModelProvider(activity, factory)[PostingViewModel::class] }
             var authorization: HttpUrl? = null
             val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
+            val reader = ViewModelProvider(activity)[ReaderViewModel::class]
             if (coldStart) {
                 compose.runOnUiThread {
                     posting.finishWordPressCom("$redirectUri?code=test-code&state=pending-state")
                     posting.restoreSavedConnections()
                 }
             }
-            compose.setContent { WordPressApp(posting, notifications) { authorization = posting.startWordPressCom() } }
+            compose.setContent { WordPressApp(posting, reader, notifications) { authorization = posting.startWordPressCom() } }
             fun finishSignIn() = compose.runOnIdle {
                 val state = checkNotNull(authorization?.queryParameter("state"))
                 authorization = null

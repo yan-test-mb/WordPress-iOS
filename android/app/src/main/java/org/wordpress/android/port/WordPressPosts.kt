@@ -284,6 +284,9 @@ class WordPressPosts private constructor(
         if (options.authorId != null && options.authorId != previous?.authorId) {
             params.put("author", options.authorId)
         }
+        if (options.featuredMediaId != null && options.featuredMediaId != (previous?.featuredMediaId ?: 0L)) {
+            params.put("featured_media", options.featuredMediaId)
+        }
 
         if (previous != null && params.length() == 0) return open(previous.id)
         return parsePost(JSONObject(request(
@@ -481,6 +484,7 @@ class WordPressPosts private constructor(
                 tagIds = data.optJSONArray("tags").ids(),
                 authorId = data.optLong("author").takeIf { it > 0 },
                 link = data.optString("link", ""),
+                featuredMediaId = data.optLong("featured_media", 0L).coerceAtLeast(0L),
             )
         }
 
