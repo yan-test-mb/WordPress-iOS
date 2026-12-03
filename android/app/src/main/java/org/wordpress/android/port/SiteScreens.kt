@@ -213,11 +213,16 @@ internal fun AccountSettingsScreen(state: PostingState, posting: PostingViewMode
             enabled = !state.busy,
         )
         OutlinedTextField(
-            email, { email = it }, Modifier.fillMaxWidth(),
+            email, {
+                email = it
+                posting.clearAccountEmailError()
+            }, Modifier.fillMaxWidth(),
             label = { Text("Email address") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             singleLine = true,
             enabled = !state.busy,
+            isError = state.accountEmailError != null,
+            supportingText = state.accountEmailError?.let { error -> { Text(error) } },
         )
         Button(
             { posting.saveAccount(updated) },

@@ -32,6 +32,7 @@ data class PostingState(
     val reconnectWordPressCom: Boolean = false,
     val siteSettings: SiteSettings? = null,
     val account: SiteAccount? = null,
+    val accountEmailError: String? = null,
     val posts: List<Post> = emptyList(),
     val current: Post? = null,
     val demoCreationToken: String? = null,
@@ -357,7 +358,7 @@ class PostingViewModel internal constructor(
 
     fun showAccountSettings() {
         if (state.busy || activeSession?.preferences == null) return
-        state = state.copy(screen = Screen.AccountSettings, account = null, error = null)
+        state = state.copy(screen = Screen.AccountSettings, account = null, accountEmailError = null, error = null)
         loadAccount()
     }
 
@@ -367,11 +368,17 @@ class PostingViewModel internal constructor(
     }
 
     fun saveAccount(updated: SiteAccount) {
+        if (state.busy) return
         val preferences = activeSession?.preferences ?: return
         val previous = state.account ?: return
+        clearAccountEmailError()
         work({ preferences.saveAccount(previous, updated) }) {
             state = state.copy(screen = Screen.Me, account = it)
         }
+    }
+
+    fun clearAccountEmailError() {
+        if (state.accountEmailError != null) state = state.copy(accountEmailError = null)
     }
 
     fun showPosts() {
@@ -608,6 +615,8 @@ class PostingViewModel internal constructor(
                 }
                 if (reconnectOnRejection && credentialsRejected) {
                     showReconnect(wordPressComRequest)
+                } else if (error is AccountEmailException) {
+                    state = state.copy(accountEmailError = error.message)
                 } else {
                     onFailure()
                     state = state.copy(error = when (error) {

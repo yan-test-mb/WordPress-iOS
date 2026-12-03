@@ -719,7 +719,7 @@ class WordPressPostsTest {
     }
 
     @Test
-    fun retriesAnInterruptedSettingsReadOnAReusedTlsConnectionButNotAWrite() {
+    fun retriesInterruptedReadsButWritesStartOnAFreshTlsConnectionAndAreNotRetried() {
         val localhost = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         val serverCertificates = HandshakeCertificates.Builder().heldCertificate(localhost).build()
         val clientCertificates = HandshakeCertificates.Builder().addTrustedCertificate(localhost.certificate).build()
@@ -741,7 +741,7 @@ class WordPressPostsTest {
             }
             assertEquals(4, site.requestCount)
             val requests = List(4) { site.takeRequest() }
-            assertEquals(listOf(0, 1, 0, 1), requests.map { it.sequenceNumber })
+            assertEquals(listOf(0, 1, 0, 0), requests.map { it.sequenceNumber })
             assertEquals(listOf("GET", "GET", "GET", "POST"), requests.map { it.method })
         }
     }

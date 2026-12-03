@@ -43,7 +43,9 @@ class RevokedCredentialsUiTest {
         val subscriber = request.header("Authorization") == Credentials.basic("subscriber", "test-password")
         val rejected = revoked.get() && oldPassword
         val (status, body) = when (request.url.encodedPath) {
-            "/wp-json/wp/v2/users/me" -> 200 to if (subscriber) {
+            "/wp-json/wp/v2/users/me" -> if (request.method == "POST") {
+                400 to """{"code":"rest_invalid_param","message":"Invalid parameter(s): email","data":{"params":{"email":"Invalid email address."}}}"""
+            } else 200 to if (subscriber) {
                 """{"id":1,"username":"subscriber","name":"Subscriber","email":"subscriber@example.org","capabilities":{"read":true}}"""
             } else """{"id":1}"""
             "/wp-json/wp/v2/settings" -> if (subscriber) 403 to "{}" else 200 to """{"title":"Self-hosted site"}"""
@@ -80,6 +82,25 @@ class RevokedCredentialsUiTest {
         compose.onNodeWithText("Account settings").performClick()
         waitFor("Display name")
         compose.onNodeWithText("subscriber@example.org").assertIsDisplayed()
+    }
+
+    @Test
+    fun accountSaveShowsWordPressEmailErrorAndClearsItOnEdit() {
+        setUpSelfHostedApp()
+        connect("test-password", username = "subscriber")
+        waitFor("My Site")
+        compose.onNodeWithText("Me").performClick()
+        compose.onNodeWithText("Account settings").performClick()
+        waitFor("Display name")
+        field("Email address").performTextReplacement("not-an-email")
+        val save = compose.onNodeWithText("Save changes")
+        save.performScrollTo().performClick()
+
+        waitFor("Invalid email address.")
+        compose.onNodeWithText("Invalid email address.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("WordPress couldn't complete the request (HTTP 400).").assertDoesNotExist()
+        field("Email address").performTextReplacement("corrected@example.org")
+        compose.onNodeWithText("Invalid email address.").assertDoesNotExist()
     }
 
     @Test

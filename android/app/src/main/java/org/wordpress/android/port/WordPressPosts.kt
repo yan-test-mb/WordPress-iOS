@@ -5,12 +5,14 @@ import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import javax.net.ssl.SSLException
+import okhttp3.ConnectionPool
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -34,6 +36,10 @@ class WordPressPosts private constructor(
 ) : Posts, SitePreferences {
     private var scheduledCursor: ScheduledCursor? = null
     private val readClient = client.newBuilder().retryOnConnectionFailure(true).build()
+    private val writeClient = if (wordpressComId != null) client else client.newBuilder()
+        .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+        .retryOnConnectionFailure(false)
+        .build()
 
     val siteLabel: String get() = site.host
     val siteAddress: String get() = site.toString()
@@ -141,7 +147,7 @@ class WordPressPosts private constructor(
                 allowMissingPage = status == "future" && page > 1,
             )
         } catch (error: WordPressRequestException) {
-            if (error.legacyStatusError && currentUserRejectsCredentials()) {
+            if (status != "publish" && error.legacyStatusError && currentUserRejectsCredentials()) {
                 throw WordPressRequestException(error.status, credentialsRejected = true)
             }
             throw error
@@ -154,6 +160,7 @@ class WordPressPosts private constructor(
     }
 
     private data class ListedPosts(val posts: List<Post>, val totalPages: Int)
+
     private fun currentUserRejectsCredentials(): Boolean = try {
         request("users/me", "context" to "edit")
         false
@@ -247,11 +254,14 @@ class WordPressPosts private constructor(
             .header("Authorization", authorization)
             .apply { body?.let { post(it.toString().toRequestBody(JSON)) } }
             .build()
-        val requestClient = if (body == null) readClient else client
+        val requestClient = if (body == null) readClient else writeClient
         requestClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 val wordpressCom = wordpressComId != null
                 val error = response.wordPressErrorBody(signingIn)
+                if (!wordpressCom && route == "users/me" && body?.has("email") == true && response.code == 400) {
+                    accountEmailError(error)?.let { throw AccountEmailException(it) }
+                }
                 if (allowMissingPage && response.code == 400 && error?.optString("code") == "rest_post_invalid_page_number") {
                     return Reply("[]", 0)
                 }
@@ -440,6 +450,22 @@ class WordPressPosts private constructor(
 }
 
 internal class SiteSignInException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+internal class AccountEmailException(message: String) : IOException(message)
+
+private fun accountEmailError(error: JSONObject?): String? {
+    val data = error?.optJSONObject("data")
+    return when (error?.optString("code")) {
+        "rest_invalid_param" -> {
+            val detail = data?.optJSONObject("details")?.optJSONObject("email")
+            val params = data?.optJSONObject("params")
+            if (detail == null && params?.has("email") != true) return null
+            detail?.optString("message").orEmpty().ifBlank { params?.optString("email", "").orEmpty() }
+        }
+        "rest_user_invalid_email", "rest_user_email_exists" -> error.optString("message")
+        else -> return null
+    }.ifBlank { "Enter a valid email address." }
+}
 
 class WordPressRequestException(
     val status: Int,
