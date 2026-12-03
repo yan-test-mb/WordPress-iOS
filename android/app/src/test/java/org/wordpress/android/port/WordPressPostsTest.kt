@@ -3,6 +3,8 @@ package org.wordpress.android.port
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.time.Instant
+import java.time.LocalDateTime
 import javax.net.ssl.SSLHandshakeException
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
@@ -24,6 +26,128 @@ import org.junit.Test
 
 class WordPressPostsTest {
     @Test
+    fun retainsUtcAndSiteLocalScheduledDatesForListAndPreview() {
+        val future = JSONObject(draft)
+            .put("status", "future")
+            .put("date", "2099-12-11T01:30:00")
+            .put("date_gmt", "2099-12-10T20:00:00")
+        val transport = transport { request ->
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/wp-json/wp/v2/posts" -> reply(request, 200, "[$future]")
+                "/wp-json/wp/v2/posts/7" -> reply(request, 200, future.toString())
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+
+        for (post in listOf(posts.list(1).posts.single(), posts.open(7))) {
+            assertTrue(post.isScheduled)
+            assertEquals(Instant.parse("2099-12-10T20:00:00Z"), post.dateGmt)
+            assertEquals(LocalDateTime.parse("2099-12-11T01:30:00"), post.siteDate)
+        }
+    }
+
+    @Test
+    fun loadsSoonestScheduledPostsOnFirstPageWithoutLosingOtherPosts() {
+        fun rows(ids: IntProgression, status: String) = ids.joinToString(",") { id ->
+            JSONObject(draft).put("id", id).put("status", status)
+                .put("date_gmt", Instant.parse("2099-12-10T20:00:00Z").plusSeconds(id.toLong()).toString()).toString()
+        }
+        val requests = mutableListOf<String>()
+        val transport = transport { request ->
+            if (request.url.encodedPath.endsWith("/users/me")) {
+                reply(request, 200, """{"id":1}""")
+            } else {
+                val status = request.url.queryParameter("status")
+                val page = request.url.queryParameter("page")
+                val order = request.url.queryParameter("order")
+                requests += "$status:$order:$page"
+                assertEquals("date", request.url.queryParameter("orderby"))
+                assertEquals("20", request.url.queryParameter("per_page"))
+                when ("$status:$order:$page") {
+                    "any:desc:1" -> reply(request, 200, "[${rows(21 downTo 2, "future")}]", pages = "3")
+                    "future:asc:1" -> reply(request, 200, "[${rows(1..20, "future")}]", pages = "2")
+                    "any:desc:2" -> reply(request, 200, "[${rows(1..1, "future")},${rows(-1 downTo -19, "draft")}]", pages = "3")
+                    "future:asc:2" -> reply(request, 200, "[${rows(21..21, "future")}]", pages = "2")
+                    "any:desc:3" -> reply(request, 200, "[${rows(-20..-20, "publish")}]", pages = "3")
+                    else -> error("Unexpected request: ${request.url}")
+                }
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+
+        val firstPage = posts.list(1)
+        val secondPage = posts.list(2)
+        val thirdPage = posts.list(3)
+        assertEquals((1L..20L).toList(), firstPage.posts.map(Post::id))
+        assertEquals(listOf(21L) + (-1L downTo -19L), secondPage.posts.map(Post::id))
+        assertEquals(listOf(-20L), thirdPage.posts.map(Post::id))
+        assertTrue(firstPage.hasMore)
+        assertTrue(secondPage.hasMore)
+        assertFalse(thirdPage.hasMore)
+        assertEquals(listOf("any:desc:1", "future:asc:1", "any:desc:2", "future:asc:2", "any:desc:3"), requests)
+    }
+
+    @Test
+    fun loadsOtherPostsAfterPublishingRemovesTheLastScheduledPage() {
+        val future = JSONObject(draft).put("status", "future")
+        val published = JSONObject(draft).put("status", "publish")
+        var didPublish = false
+        val transport = transport { request ->
+            when {
+                request.url.encodedPath.endsWith("/users/me") -> reply(request, 200, """{"id":1}""")
+                request.method == "POST" && request.url.encodedPath.endsWith("/posts/7") -> {
+                    didPublish = true
+                    reply(request, 200, published.toString())
+                }
+                request.url.queryParameter("page") == "1" -> reply(request, 200, "[$future]", pages = "2")
+                request.url.queryParameter("status") == "any" -> reply(request, 200, "[$published]", pages = "2")
+                request.url.queryParameter("status") == "future" && didPublish ->
+                    reply(request, 400, """{"code":"rest_post_invalid_page_number"}""")
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val first = posts.list(1)
+        assertTrue(first.hasMore)
+        assertEquals("publish", posts.save(first.posts.single(), "Draft & preview", "Content", "publish").status)
+
+        val next = posts.list(2)
+        assertEquals("publish", next.posts.single().status)
+        assertFalse(next.hasMore)
+    }
+
+    @Test
+    fun skipsUnreadableScheduledPagesAndResetsScheduledPagingOnRefresh() {
+        val first = JSONObject(draft).put("id", 7).put("status", "future").put("date_gmt", "2099-12-10T20:00:00")
+        val second = JSONObject(draft).put("id", 8).put("status", "future").put("date_gmt", "2099-12-11T20:00:00")
+        val scheduledRequests = mutableListOf<String>()
+        val transport = transport { request ->
+            if (request.url.encodedPath.endsWith("/users/me")) {
+                reply(request, 200, """{"id":1}""")
+            } else {
+                val status = request.url.queryParameter("status")
+                val page = requireNotNull(request.url.queryParameter("page"))
+                if (status == "future") scheduledRequests += page
+                when ("$status:$page") {
+                    "any:1" -> reply(request, 200, "[$second,$first]", pages = "3")
+                    "any:2", "any:3", "future:1" -> reply(request, 200, "[]", pages = "3")
+                    "future:2" -> reply(request, 200, "[$first]", pages = "3")
+                    "future:3" -> reply(request, 200, "[$second]", pages = "3")
+                    else -> error("Unexpected request: ${request.url}")
+                }
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "author", "token", transport)
+        assertEquals(listOf(7L), posts.list(1).posts.map(Post::id))
+        assertEquals(listOf(8L), posts.list(2).posts.map(Post::id))
+        assertTrue(posts.list(3).posts.isEmpty())
+        assertEquals(listOf(7L), posts.list(1).posts.map(Post::id))
+        assertEquals(listOf("1", "2", "3", "1", "2"), scheduledRequests)
+    }
+
+    @Test
     fun verifiesSessionAndLoadsPageAndRawPost() {
         val requests = mutableListOf<Request>()
         val listedDraft = JSONObject(draft).apply {
@@ -34,7 +158,10 @@ class WordPressPostsTest {
             requests += request
             when (request.url.encodedPath) {
                 "/blog/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
-                "/blog/wp-json/wp/v2/posts" -> reply(request, 200, "[$listedDraft]", pages = "3")
+                "/blog/wp-json/wp/v2/posts" -> {
+                    if (request.url.queryParameter("status") == "future") reply(request, 200, "[]", pages = "0")
+                    else reply(request, 200, "[$listedDraft]", pages = "3")
+                }
                 "/blog/wp-json/wp/v2/posts/7" -> reply(request, 200, draft)
                 else -> error("Unexpected route: ${request.url}")
             }
@@ -69,15 +196,18 @@ class WordPressPostsTest {
         }
         val posts = WordPressPosts.connect("https://example.org", "writer", "token", transport)
 
-        posts.list(1)
-        posts.list(2, "  café & co ")
-        posts.list(1, "   ")
+        fun postRequestsDuring(block: () -> Unit): List<Request> {
+            val start = requests.size
+            block()
+            return requests.drop(start).filter { it.url.encodedPath.endsWith("/posts") }
+        }
 
-        assertEquals(null, requests[1].url.queryParameter("search"))
-        assertEquals("café & co", requests[2].url.queryParameter("search"))
-        assertEquals("2", requests[2].url.queryParameter("page"))
-        assertEquals("any", requests[2].url.queryParameter("status"))
-        assertEquals(null, requests[3].url.queryParameter("search"))
+        assertTrue(postRequestsDuring { posts.list(1) }.all { it.url.queryParameter("search") == null })
+        val searched = postRequestsDuring { posts.list(2, "  café & co ") }.single()
+        assertEquals("café & co", searched.url.queryParameter("search"))
+        assertEquals("2", searched.url.queryParameter("page"))
+        assertEquals("any", searched.url.queryParameter("status"))
+        assertTrue(postRequestsDuring { posts.list(1, "   ") }.all { it.url.queryParameter("search") == null })
     }
 
     @Test
@@ -340,7 +470,7 @@ class WordPressPostsTest {
         val posts = WordPressPosts.connect("https://example.org/blog/", "writer", "token", transport)
 
         assertFalse(posts.list(1).hasMore)
-        assertEquals(listOf(null, "/wp/v2/users/me", "/wp/v2/posts"), routes)
+        assertEquals(listOf(null, "/wp/v2/users/me", "/wp/v2/posts", "/wp/v2/posts"), routes)
     }
 
     @Test
@@ -415,10 +545,12 @@ class WordPressPostsTest {
         assertTrue(requests.isEmpty())
 
         posts.list(1)
-        val request = requests.single()
-        assertEquals("/blog/", request.url.encodedPath)
-        assertEquals("/wp/v2/posts", request.url.queryParameter("rest_route"))
-        assertEquals(Credentials.basic("writer", "abcdefgh"), request.header("Authorization"))
+        assertEquals(listOf("any", "future"), requests.map { it.url.queryParameter("status") })
+        for (request in requests) {
+            assertEquals("/blog/", request.url.encodedPath)
+            assertEquals("/wp/v2/posts", request.url.queryParameter("rest_route"))
+            assertEquals(Credentials.basic("writer", "abcdefgh"), request.header("Authorization"))
+        }
     }
 
     @Test

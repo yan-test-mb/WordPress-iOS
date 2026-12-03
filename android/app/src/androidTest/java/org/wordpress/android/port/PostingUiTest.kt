@@ -4,19 +4,27 @@ import android.app.Activity
 import android.app.Application
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.icu.text.DateFormat
+import android.icu.util.TimeZone
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -46,7 +54,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.time.Instant
+import java.util.Date
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -78,6 +89,39 @@ class PostingUiTest {
         openDemo()
         click("Exit demo")
         node("Connect your site").assertIsDisplayed()
+    }
+
+    @Test
+    fun scheduledPostsShowSoonestFirstWithDatesInListAndPreview() {
+        val later = "2099-12-13T18:00:00Z"
+        val sooner = "2099-12-10T18:00:00Z"
+        val posts = """
+            [
+                {"id":1,"title":"Scheduled in 10 days","body":"<p>Later post.</p>","status":"future","date_gmt":"$later"},
+                {"id":2,"title":"Regular draft","body":"","status":"draft"},
+                {"id":3,"title":"Scheduled in 7 days","body":"<p>Sooner post.</p>","status":"future","date_gmt":"$sooner"}
+            ]
+        """.trimIndent()
+        check(instrumentation.targetContext.getSharedPreferences("demo", 0).edit().putString("posts", posts).commit())
+        openDemo()
+
+        val soonerRow = node("Scheduled in 7 days").assertIsDisplayed()
+        val draftRow = node("Regular draft").assertIsDisplayed()
+        val laterRow = node("Scheduled in 10 days").assertIsDisplayed()
+        assertTrue(soonerRow.fetchSemanticsNode().boundsInRoot.top < draftRow.fetchSemanticsNode().boundsInRoot.top)
+        assertTrue(draftRow.fetchSemanticsNode().boundsInRoot.top < laterRow.fetchSemanticsNode().boundsInRoot.top)
+        val formatter = DateFormat.getDateTimeInstance(
+            DateFormat.MEDIUM, DateFormat.SHORT, instrumentation.targetContext.resources.configuration.locales[0],
+        ).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        val soonerLabel = "Scheduled · ${formatter.format(Date.from(Instant.parse(sooner)))}"
+        val laterLabel = "Scheduled · ${formatter.format(Date.from(Instant.parse(later)))}"
+        assertEquals(soonerRow.fetchSemanticsNode().id, node(soonerLabel).assertIsDisplayed().fetchSemanticsNode().id)
+        assertEquals(laterRow.fetchSemanticsNode().id, node(laterLabel).assertIsDisplayed().fetchSemanticsNode().id)
+
+        soonerRow.performClick()
+        waitFor("Back to posts")
+        node(soonerLabel).assertIsDisplayed()
+        node(laterLabel).assertDoesNotExist()
     }
 
     @Test
@@ -287,6 +331,71 @@ class PostingUiTest {
     }
 
     @Test
+    fun mediaToolbarKeepsAddMediaOnOneLineAtLargeFontOnANarrowScreen() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            click("Media library")
+            assertSingleLine("Add media")
+        }
+    }
+
+    @Test
+    fun mediaGridIsReachableAfterUploadingALongFilenameAtLargeFont() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            click("Media library")
+            val title = "東京_مرحبا_${"long_filename_".repeat(12)}photo"
+            val activity = compose.activity
+            val library = compose.runOnUiThread { ViewModelProvider(activity)[PostingViewModel::class.java].mediaLibrary }
+            compose.waitUntil(5_000) { !library.state.busy }
+            compose.runOnIdle {
+                library.upload {
+                    MediaUpload("$title.jpg", "image/jpeg", { ByteArrayInputStream(byteArrayOf(1)) })
+                }
+            }
+            waitFor("Uploaded $title")
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(title))
+            node(title).assertIsDisplayed().performClick()
+            node("Back to library").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun mediaPlaceholderTypeStaysReadableAfterRotationAtLargeFont() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            click("Media library")
+            try {
+                device.setOrientationLeft()
+                compose.waitUntil(10_000) {
+                    compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                }
+                compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Site guide"))
+                val label = compose.onAllNodesWithText("Documents", useUnmergedTree = true)
+                    .filterToOne(hasAnyAncestor(hasClickAction() and hasAnyDescendant(hasText("Site guide"))))
+                assertSingleLine("Documents", label)
+            } finally {
+                device.setOrientationNatural()
+                device.unfreezeRotation()
+            }
+        }
+    }
+
+    @Test
+    fun restoringDemoWithNoRetainedViewModelKeepsTheMediaLibrary() {
+        openDemo()
+        click("Media library")
+        waitFor("Site photos")
+
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { it.viewModelStore.clear() }
+        scenario.recreate()
+
+        waitFor("Site photos")
+        node("Add media").assertIsDisplayed()
+    }
+
+    @Test
     fun blockEditorToolbarKeepsMoreAndHistoryControlsReadableAtLargeFont() {
         withNarrowLargeFontDisplay {
             openDemo()
@@ -302,6 +411,10 @@ class PostingUiTest {
 
     private fun assertSingleLine(label: String, substring: Boolean = false) {
         val action = compose.onNodeWithText(label, substring = substring, useUnmergedTree = true)
+        assertSingleLine(label, action)
+    }
+
+    private fun assertSingleLine(label: String, action: SemanticsNodeInteraction) {
         val layout = mutableListOf<TextLayoutResult>()
         action.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
             it(layout)
