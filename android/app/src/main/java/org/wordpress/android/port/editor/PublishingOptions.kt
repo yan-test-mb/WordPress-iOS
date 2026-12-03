@@ -82,9 +82,6 @@ data class PostSettingsDraft(
         if (status == "private" && password.isNotBlank()) {
             return "Private posts cannot also have a password."
         }
-        if (sticky && password.isNotBlank()) {
-            return "Sticky posts cannot be password protected."
-        }
         return null
     }
 
