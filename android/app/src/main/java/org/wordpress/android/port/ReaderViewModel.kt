@@ -44,7 +44,7 @@ internal class ReaderViewModel(application: Application) : AndroidViewModel(appl
     private val api = ReaderApi()
     private val preferences = application.getSharedPreferences("reader_saved_posts", 0)
     private var saved = runCatching {
-        JSONArray(preferences.getString("posts", "[]")).objects().mapNotNull(ReaderPost::fromJson)
+        JSONArray(preferences.getString("posts", "[]")).readerObjects().mapNotNull(ReaderPost::fromJson)
     }.getOrDefault(emptyList())
     private var token: String? = null
     private var initialized = false

@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.text.HtmlCompat
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -60,8 +61,19 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 @Composable
-internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToken: String? = null) {
-    LaunchedEffect(reader, accessToken) { reader.start(accessToken) }
+internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToken: (() -> String)? = null) {
+    LaunchedEffect(reader, accessToken) {
+        val token = accessToken?.let { readToken ->
+            withContext(Dispatchers.IO) {
+                try {
+                    readToken()
+                } catch (_: IOException) {
+                    null
+                }
+            }
+        }
+        reader.start(token)
+    }
     val state = reader.state
     val back = { if (state.article == null) close() else if (!state.updating) reader.back() }
     BackHandler(onBack = back)

@@ -183,13 +183,13 @@ internal class ReaderApi(
         }.build()
         val response = call(url, token)
         if (feed == ReaderFeed.Discover) {
-            val cards = response.getJSONArray("cards").objects()
+            val cards = response.getJSONArray("cards").readerObjects()
             val posts = cards.filter { it.string("type") == "post" }
                 .mapNotNull { it.optJSONObject("data")?.let(ReaderPost::fromJson) }
             return ReaderPage(posts, response.string("next_page_handle").takeIf { it.isNotBlank() && it != cursor })
         }
         val raw = if (feed == ReaderFeed.Saved && response.isNull("posts")) emptyList()
-            else response.getJSONArray("posts").objects()
+            else response.getJSONArray("posts").readerObjects()
         val next = if (feed == ReaderFeed.Saved) {
             response.string("next_page_handle").takeIf { it.isNotBlank() && it != cursor }
         } else if (raw.size < PAGE_SIZE) null else if (feed is ReaderFeed.Tag) {
@@ -234,7 +234,7 @@ internal class ReaderApi(
 
     fun savedKeys(token: String): Set<ReaderSaveKey> =
         call(root.newBuilder().addPathSegments("wpcom/v2/read/saved/keys").build(), token)
-            .getJSONArray("keys").objects().mapNotNull(ReaderSaveKey::fromJson).toSet()
+            .getJSONArray("keys").readerObjects().mapNotNull(ReaderSaveKey::fromJson).toSet()
 
     fun setSaved(key: ReaderSaveKey, saved: Boolean, token: String): ReaderSaveKey {
         val action = if (saved) "new" else "delete"
@@ -275,9 +275,9 @@ internal class ReaderApi(
 internal class ReaderSignInRequired : IOException("Sign in to WordPress.com to use this feature.")
 internal class ReaderTagNotFound : IOException("Tag not found. Try a different tag.")
 
-internal fun JSONObject.string(key: String): String = if (isNull(key)) "" else optString(key)
+private fun JSONObject.string(key: String): String = if (isNull(key)) "" else optString(key)
 
-internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull(::optJSONObject)
+internal fun JSONArray.readerObjects(): List<JSONObject> = (0 until length()).mapNotNull(::optJSONObject)
 
 private fun JSONObject.flag(key: String): Boolean = when (val value = opt(key)) {
     is Number -> value.toInt() != 0
