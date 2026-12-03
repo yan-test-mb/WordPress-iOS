@@ -52,7 +52,7 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
     fun createdPostId(token: String): Long? = storage.getLong("created:$token", 0L).takeIf { it != 0L }
 
     fun create(token: String, title: String, body: String, status: String): Post =
-        createdPostId(token)?.let(::open) ?: save(null, title, body, status, creationToken = token)
+        save(createdPostId(token)?.let(::open), title, body, status, creationToken = token)
 
     private fun save(previous: Post?, title: String, body: String, status: String?, creationToken: String?): Post {
         val posts = all()
