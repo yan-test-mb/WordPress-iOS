@@ -81,5 +81,13 @@ class MediaBulkUiTest {
         assertEquals("text/plain", partial.type)
         assertEquals(unavailable.sourceUrl, partial.getStringExtra(Intent.EXTRA_TEXT))
         assertEquals(1, checkNotNull(partial.clipData).itemCount)
+
+        val secondUnavailable = unavailable.copy(id = 5, sourceUrl = "https://example.org/also-missing.mp4")
+        val multiple = MediaShare.prepare(context, files + listOf(unavailable, secondUnavailable))
+        assertEquals(Intent.ACTION_SEND_MULTIPLE, multiple.action)
+        assertEquals(
+            listOf(unavailable.sourceUrl, secondUnavailable.sourceUrl),
+            multiple.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT),
+        )
     }
 }

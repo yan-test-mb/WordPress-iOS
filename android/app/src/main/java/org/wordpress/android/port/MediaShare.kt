@@ -74,7 +74,7 @@ internal object MediaShare {
             ensureActive()
             if (files.isEmpty() && links.isEmpty()) throw IOException("Media unavailable")
             if (files.isEmpty()) output.deleteRecursively()
-            createIntent(files.map { it.second }, files.map { it.first }, links.joinToString("\n"))
+            createIntent(files.map { it.second }, files.map { it.first }, links)
         } catch (error: Exception) {
             output.deleteRecursively()
             throw error
@@ -87,17 +87,31 @@ internal object MediaShare {
         return normalized.singleOrNull() ?: group?.let { "$it/*" } ?: "*/*"
     }
 
-    private fun createIntent(types: List<String>, streams: List<Uri>, links: String): Intent {
+    internal fun writeFallbackLinks(
+        links: List<String>,
+        multiple: Boolean,
+        sendText: (String) -> Unit,
+        sendTexts: (ArrayList<CharSequence>) -> Unit,
+    ) {
+        if (links.isEmpty()) return
+        if (multiple) sendTexts(ArrayList<CharSequence>(links)) else sendText(links.joinToString("\n"))
+    }
+
+    private fun createIntent(types: List<String>, streams: List<Uri>, links: List<String>): Intent {
         if (streams.isEmpty()) return Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, links)
+            putExtra(Intent.EXTRA_TEXT, links.joinToString("\n"))
         }
         val single = streams.size == 1
         return Intent(if (single) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
             type = shareMimeType(types)
             if (single) putExtra(Intent.EXTRA_STREAM, streams.single())
             else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(streams))
-            if (links.isNotEmpty()) putExtra(Intent.EXTRA_TEXT, links)
+            writeFallbackLinks(
+                links, multiple = !single,
+                sendText = { putExtra(Intent.EXTRA_TEXT, it) },
+                sendTexts = { putCharSequenceArrayListExtra(Intent.EXTRA_TEXT, it) },
+            )
             clipData = ClipData.newRawUri("Media", streams.first()).apply {
                 streams.drop(1).forEach { addItem(ClipData.Item(it)) }
             }
