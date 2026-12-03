@@ -64,7 +64,7 @@ data class PostPage(val posts: List<Post>, val hasMore: Boolean = false, val can
 interface Posts {
     val offlineEditsKey: String? get() = null
 
-    fun list(page: Int): PostPage
+    fun list(page: Int, search: String = ""): PostPage
     fun open(id: Long): Post
     fun save(previous: Post?, title: String, body: String, status: String?): Post
     fun save(previous: Post?, title: String, body: String, options: PostSaveOptions): Post =
@@ -121,7 +121,7 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
         }
     }
 
-    override fun list(page: Int): PostPage = PostPage(all())
+    override fun list(page: Int, search: String): PostPage = PostPage(all().filter { it.matchesSearch(search) })
 
     override fun open(id: Long): Post = all().first { it.id == id }
 
@@ -216,4 +216,11 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
             return PostChoice(choices.size + 1L, name)
         }
     }
+}
+
+private val HTML_TAG = Regex("<[^>]*>")
+
+internal fun Post.matchesSearch(search: String): Boolean {
+    val term = search.trim()
+    return term.isEmpty() || listOf(title, body, excerpt).any { it.replace(HTML_TAG, " ").contains(term, ignoreCase = true) }
 }

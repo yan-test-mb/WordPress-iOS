@@ -333,7 +333,7 @@ class OfflinePostingUiTest {
         @Volatile var uploads = 0
         @Volatile var server = Post(7, "Original title", "Original body", modifiedGmt = Instant.parse("2025-06-01T09:00:00Z"))
 
-        override fun list(page: Int) = PostPage(listOf(online { server }))
+        override fun list(page: Int, search: String) = PostPage(listOf(online { server }))
         override fun open(id: Long) = online { server.also { check(it.id == id) } }
         override fun save(previous: Post?, title: String, body: String, status: String?) = online {
             uploads++

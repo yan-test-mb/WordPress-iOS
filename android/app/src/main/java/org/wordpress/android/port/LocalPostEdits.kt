@@ -156,6 +156,16 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
         )
     }
 
+    fun search(posts: Posts, page: Int, term: String): PostPage {
+        val listed = posts.list(page, term)
+        val pending = posts.offlineEditsKey?.let(edits::list).orEmpty().map(LocalPostEdit::asPost)
+        if (pending.isEmpty()) return listed
+        val local = pending.associateBy(Post::id)
+        val found = listed.posts.map { local[it.id] ?: it }.filter { it.id !in local || it.matchesSearch(term) }
+        val added = if (page == 1) pending.filter { post -> post.matchesSearch(term) && found.none { it.id == post.id } } else emptyList()
+        return listed.copy(posts = added + found)
+    }
+
     fun open(posts: Posts, id: Long): PostSyncResult {
         val edit = pending(posts, id)
         return if (edit == null) PostSyncResult(posts.open(id)) else sync(posts, edit)
