@@ -1,0 +1,192 @@
+package org.wordpress.android.port
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun NotificationsScreen(viewModel: NotificationsViewModel, back: () -> Unit) {
+    val state = viewModel.state
+    Column(Modifier.fillMaxSize()) {
+        TextButton(back, Modifier.padding(horizontal = 12.dp)) {
+            Text(stringResource(if (state.selected == null) R.string.notifications_back_posts else R.string.notifications_back_inbox))
+        }
+        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        state.error?.let { error ->
+            Text(
+                stringResource(error), Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        val selected = state.selected
+        if (selected != null) {
+            NotificationDetail(selected, state, viewModel)
+        } else {
+            NotificationInbox(state, viewModel)
+        }
+    }
+}
+
+@Composable
+private fun NotificationInbox(state: NotificationsState, viewModel: NotificationsViewModel) {
+    Text(
+        stringResource(R.string.notifications_title),
+        Modifier.padding(horizontal = 24.dp).semantics { heading() },
+        style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+    )
+    if (!state.available) {
+        Text(stringResource(R.string.notifications_sign_in), Modifier.padding(24.dp))
+        return
+    }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        NotificationFilter.entries.forEach { filter ->
+            FilterChip(
+                selected = state.filter == filter,
+                onClick = { viewModel.filter(filter) },
+                label = { Text(stringResource(filter.label)) },
+            )
+        }
+    }
+    Row(Modifier.padding(horizontal = 12.dp)) {
+        TextButton(viewModel::refresh, enabled = !state.busy) { Text(stringResource(R.string.notifications_refresh)) }
+        TextButton(viewModel::markAllRead, enabled = !state.busy && state.notes.any(InboxNotification::unread)) {
+            Text(stringResource(R.string.notifications_mark_all_read))
+        }
+    }
+    val notes = state.visibleNotes
+    if (!state.busy && state.error == null && notes.isEmpty()) {
+        Text(stringResource(R.string.notifications_empty), Modifier.padding(24.dp))
+    }
+    LazyColumn {
+        items(notes, key = InboxNotification::id) { note ->
+            HorizontalDivider(Modifier.padding(horizontal = 24.dp))
+            Column(
+                Modifier.fillMaxWidth().clickable(enabled = !state.busy) { viewModel.open(note) }
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (note.unread) {
+                    Text(
+                        stringResource(R.string.notifications_filter_unread), color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                Text(
+                    note.displaySubject(), style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (note.unread) FontWeight.Bold else FontWeight.Normal,
+                )
+                note.preview?.let {
+                    Text(
+                        it, style = MaterialTheme.typography.bodyMedium, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationDetail(note: InboxNotification, state: NotificationsState, viewModel: NotificationsViewModel) {
+    var draft by rememberSaveable(note.id) { mutableStateOf("") }
+    LaunchedEffect(state.replySent) {
+        if (state.replySent) draft = ""
+    }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            note.title ?: stringResource(note.detailTitle),
+            Modifier.semantics { heading() },
+            style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+        )
+        Text(note.displaySubject(), style = MaterialTheme.typography.titleMedium)
+        note.body.ifEmpty { listOfNotNull(note.preview) }.filterNot { it == note.subject }.forEach { text ->
+            Text(text, style = MaterialTheme.typography.bodyLarge)
+        }
+        TextButton(onClick = { viewModel.setRead(note.unread) }, enabled = !state.busy) {
+            Text(stringResource(if (note.unread) R.string.notifications_mark_read else R.string.notifications_mark_unread))
+        }
+        note.comment?.let { comment ->
+            HorizontalDivider()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                comment.liked?.let { liked ->
+                    TextButton(viewModel::toggleLike, enabled = !state.busy) {
+                        Text(stringResource(if (liked) R.string.notifications_unlike else R.string.notifications_like))
+                    }
+                }
+                comment.approved?.let { approved ->
+                    TextButton(viewModel::toggleApproval, enabled = !state.busy) {
+                        Text(stringResource(if (approved) R.string.notifications_unapprove else R.string.notifications_approve))
+                    }
+                }
+            }
+            if (comment.canReply) {
+                OutlinedTextField(
+                    draft, { draft = it }, Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.notifications_reply_label)) },
+                    enabled = !state.busy, minLines = 2,
+                )
+                Button(onClick = { viewModel.reply(draft) }, enabled = !state.busy && draft.isNotBlank()) {
+                    Text(stringResource(R.string.notifications_reply))
+                }
+                if (state.replySent) Text(stringResource(R.string.notifications_reply_sent))
+            }
+        }
+    }
+}
+
+@Composable
+private fun InboxNotification.displaySubject(): String = subject.ifBlank { stringResource(R.string.notifications_generic_detail) }
+
+private val InboxNotification.detailTitle: Int
+    get() = when (type) {
+        "comment" -> R.string.notifications_comment_detail
+        "like", "comment_like" -> R.string.notifications_filter_likes
+        "follow" -> R.string.notifications_filter_follows
+        else -> R.string.notifications_generic_detail
+    }
+
+private val NotificationFilter.label: Int
+    get() = when (this) {
+        NotificationFilter.All -> R.string.notifications_filter_all
+        NotificationFilter.Unread -> R.string.notifications_filter_unread
+        NotificationFilter.Comments -> R.string.notifications_filter_comments
+        NotificationFilter.Follows -> R.string.notifications_filter_follows
+        NotificationFilter.Likes -> R.string.notifications_filter_likes
+    }

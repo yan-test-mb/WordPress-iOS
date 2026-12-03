@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,11 +62,12 @@ import androidx.core.text.HtmlCompat
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
+    private val notifications by viewModels<NotificationsViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { WordPressApp(posting) }
+        setContent { WordPressApp(posting, notifications, wpComAccessToken = null) }
     }
 }
 
@@ -80,8 +83,16 @@ private val WordPressColors = lightColorScheme(
 )
 
 @Composable
-private fun WordPressApp(posting: PostingViewModel) {
+private fun WordPressApp(posting: PostingViewModel, notifications: NotificationsViewModel, wpComAccessToken: String?) {
     val state = posting.state
+    var showNotifications by rememberSaveable { mutableStateOf(false) }
+    val inNotifications = showNotifications && state.screen == Screen.Posts
+    LaunchedEffect(inNotifications, state.isDemo, wpComAccessToken) {
+        if (inNotifications) notifications.enter(state.isDemo, wpComAccessToken) else notifications.close()
+    }
+    fun backFromNotifications() {
+        if (notifications.state.selected != null) notifications.back() else showNotifications = false
+    }
     MaterialTheme(colorScheme = WordPressColors) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(
@@ -90,6 +101,10 @@ private fun WordPressApp(posting: PostingViewModel) {
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
                     AppHeader(state)
+                    if (inNotifications) {
+                        NotificationsScreen(notifications, ::backFromNotifications)
+                        return@Column
+                    }
                     if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     state.error?.let {
                         Text(
@@ -101,7 +116,7 @@ private fun WordPressApp(posting: PostingViewModel) {
                     }
                     when (state.screen) {
                         Screen.Connect -> ConnectScreen(state.busy, posting::connect, posting::openDemo)
-                        Screen.Posts -> PostsScreen(state, posting)
+                        Screen.Posts -> PostsScreen(state, posting) { showNotifications = true }
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                         Screen.Edit -> key(state.current?.id) {
                             EditScreen(state.current, state.busy, posting::back, posting::save)
@@ -112,7 +127,7 @@ private fun WordPressApp(posting: PostingViewModel) {
         }
     }
     BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.busy && state.screen != Screen.Edit) {
-        posting.back()
+        if (inNotifications) backFromNotifications() else posting.back()
     }
 }
 
@@ -188,7 +203,7 @@ private fun ConnectScreen(busy: Boolean, connect: (String, String, String) -> Un
 }
 
 @Composable
-private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
+private fun PostsScreen(state: PostingState, posting: PostingViewModel, openNotifications: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         item {
             Spacer(Modifier.height(24.dp))
@@ -201,6 +216,9 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
                 TextButton(posting::disconnect, enabled = !state.busy) {
                     Text(if (state.isDemo) "Exit demo" else "Disconnect")
                 }
+            }
+            TextButton(openNotifications, enabled = !state.busy) {
+                Text(stringResource(R.string.notifications_title))
             }
             if (state.posts.isEmpty()) {
                 Text("No posts yet. Create a post to get started.", Modifier.padding(vertical = 18.dp))
