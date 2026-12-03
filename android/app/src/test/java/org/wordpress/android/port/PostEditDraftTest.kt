@@ -8,6 +8,48 @@ import org.wordpress.android.port.editor.PostSettingsDraft
 
 class PostEditDraftTest {
     @Test
+    fun keepsServerVisibilityWhenRestoringPrivateWouldConflictWithItsNewPassword() {
+        val baseline = PostEditDraft("Queued title", "Queued body")
+        val draft = baseline.copy(
+            title = "Unsaved title",
+            confirmPublish = true,
+            settings = baseline.settings.copy(status = "private", excerpt = "Unsaved excerpt"),
+        )
+        val latest = baseline.copy(settings = baseline.settings.copy(password = "server-password"))
+        val saver = postEditDraftSaver(7L, baseline)
+        val saved = checkNotNull(with(saver) { SaverScope { true }.save(draft) })
+
+        val restored = checkNotNull(postEditDraftSaver(7L, latest).restore(saved))
+        assertEquals(
+            latest.copy(
+                title = draft.title,
+                settings = latest.settings.copy(excerpt = "Unsaved excerpt"),
+                visibilityResetOnRestore = true,
+            ),
+            restored,
+        )
+        assertNull(restored.settings.validate())
+    }
+
+    @Test
+    fun restoresOnlyEditedFieldsOverTheLatestPost() {
+        val baseline = PostEditDraft("Queued title", "Queued body", settings = PostSettingsDraft(categoryIds = listOf(1)))
+        val draft = baseline.copy(body = "Unsaved body", settings = baseline.settings.copy(excerpt = "Unsaved excerpt"))
+        val latest = baseline.copy(
+            title = "Server title",
+            body = "Server body",
+            settings = baseline.settings.copy(categoryIds = listOf(2)),
+        )
+        val saver = postEditDraftSaver(7L, baseline)
+        val saved = checkNotNull(with(saver) { SaverScope { true }.save(draft) })
+
+        assertEquals(
+            draft.copy(title = latest.title, settings = draft.settings.copy(categoryIds = listOf(2))),
+            postEditDraftSaver(7L, latest).restore(saved),
+        )
+    }
+
+    @Test
     fun restoresOnlyForTheSamePost() {
         val draft = PostEditDraft(
             title = "Changed title",

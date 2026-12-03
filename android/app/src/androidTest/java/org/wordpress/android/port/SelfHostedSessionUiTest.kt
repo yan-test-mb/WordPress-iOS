@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -867,6 +868,225 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun reopeningAnExistingDraftWithQueuedEditsKeepsNewerUnsavedChanges() {
+        val online = AtomicBoolean(true)
+        val post = """{"id":42,"status":"draft","title":{"raw":"Garden notes","rendered":"Garden notes"},
+            "content":{"raw":"","rendered":""}}"""
+        val transport = customPostTransport(postRequest = { _, path ->
+            if (!online.get()) throw IOException("Offline")
+            if (path.endsWith("/posts/42")) post else "[$post]"
+        })
+        withRestoredSession(transport) { scenario ->
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val edits = LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
+            val title = compose.onNode(hasText("Title") and hasSetTextAction())
+            try {
+                waitFor("My Site")
+                compose.onNodeWithText("Posts").performClick()
+                waitFor("Garden notes")
+                compose.onNodeWithText("Garden notes").performClick()
+                waitFor("Edit post")
+                compose.onNodeWithText("Edit post").performClick()
+                title.performTextReplacement("Queued garden revision")
+                online.set(false)
+                compose.onNodeWithText("Save draft").performScrollTo().performClick()
+                waitFor("Offline changes")
+                compose.onNodeWithText("Back to posts").performClick()
+                compose.onNodeWithText("Queued garden revision").performClick()
+                waitFor("Edit post")
+                compose.onNodeWithText("Edit post").performClick()
+                title.performTextReplacement("Newer unsaved garden revision")
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+
+                waitFor("Newer unsaved garden revision")
+                title.assert(SemanticsMatcher.expectValue(
+                    SemanticsProperties.EditableText, AnnotatedString("Newer unsaved garden revision"),
+                ))
+            } finally {
+                edits.remove("https://example.org/wp-json/:user:1", 42)
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun restoringAQueuedDraftKeepsTheBodyMergedDuringStartupSync() {
+        val online = AtomicBoolean(true)
+        val uploaded = AtomicInteger()
+        fun post(title: String, body: String, second: String) =
+            """{"id":42,"status":"draft","title":{"raw":"$title","rendered":"$title"},
+                "content":{"raw":"<p>$body</p>","rendered":"<p>$body</p>"},
+                "modified_gmt":"2026-01-01T00:00:$second"}"""
+        val remote = AtomicReference(post("Garden notes", "Original body", "00"))
+        val transport = customPostTransport(postRequest = { method, path ->
+            if (!online.get()) throw IOException("Offline")
+            when {
+                method == "POST" -> {
+                    uploaded.incrementAndGet()
+                    post("Queued garden revision", "Body edited on the server", "02").also(remote::set)
+                }
+                path.endsWith("/posts/42") -> remote.get()
+                else -> "[${remote.get()}]"
+            }
+        })
+        withRestoredSession(transport) { scenario ->
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val edits = LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
+            val title = compose.onNode(hasText("Title") and hasSetTextAction())
+            try {
+                waitFor("My Site")
+                compose.onNodeWithText("Posts").performClick()
+                waitFor("Garden notes")
+                compose.onNodeWithText("Garden notes").performClick()
+                waitFor("Edit post")
+                compose.onNodeWithText("Edit post").performClick()
+                title.performTextReplacement("Queued garden revision")
+                online.set(false)
+                compose.onNodeWithText("Save draft").performScrollTo().performClick()
+                waitFor("Offline changes")
+                compose.onNodeWithText("Edit post").performClick()
+                title.performTextReplacement("Newer unsaved garden revision")
+
+                remote.set(post("Garden notes", "Body edited on the server", "01"))
+                online.set(true)
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+
+                waitFor("Newer unsaved garden revision")
+                assertEquals(1, uploaded.get())
+                title.assert(SemanticsMatcher.expectValue(
+                    SemanticsProperties.EditableText, AnnotatedString("Newer unsaved garden revision"),
+                ))
+                compose.onNode(hasText("Content") and hasSetTextAction()).assert(SemanticsMatcher.expectValue(
+                    SemanticsProperties.EditableText, AnnotatedString("Body edited on the server"),
+                ))
+            } finally {
+                edits.remove("https://example.org/wp-json/:user:1", 42)
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun restoringAQueuedDraftClosesTheImagePickerWhenSyncChangesTheBody() {
+        val online = AtomicBoolean(true)
+        val uploaded = AtomicInteger()
+        fun image(name: String) = "<!-- wp:image -->\n<figure class=\"wp-block-image\">" +
+            "<img src=\"https://example.org/$name.png\" alt=\"$name\"/></figure>\n<!-- /wp:image -->"
+        fun post(title: String, body: String, second: String) = JSONObject()
+            .put("id", 42).put("status", "draft").put("title", JSONObject().put("raw", title).put("rendered", title))
+            .put("content", JSONObject().put("raw", body).put("rendered", body))
+            .put("modified_gmt", "2026-01-01T00:00:$second")
+            .toString()
+        val originalBody = image("Original")
+        val mergedBody = image("Inserted") + "\n\n" + originalBody
+        val remote = AtomicReference(post("Garden notes", originalBody, "00"))
+        val transport = customPostTransport(postRequest = { method, path ->
+            if (!online.get()) throw IOException("Offline")
+            when {
+                method == "POST" -> {
+                    uploaded.incrementAndGet()
+                    post("Queued garden revision", mergedBody, "02").also(remote::set)
+                }
+                path.endsWith("/posts/42") -> remote.get()
+                else -> "[${remote.get()}]"
+            }
+        })
+        withRestoredSession(transport) { scenario ->
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val edits = LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
+            val title = compose.onNode(hasText("Title") and hasSetTextAction())
+            try {
+                waitFor("My Site")
+                compose.onNodeWithText("Posts").performClick()
+                waitFor("Garden notes")
+                compose.onNodeWithText("Garden notes").performClick()
+                waitFor("Edit post")
+                compose.onNodeWithText("Edit post").performClick()
+                title.performTextReplacement("Queued garden revision")
+                online.set(false)
+                compose.onNodeWithText("Save draft").performScrollTo().performClick()
+                waitFor("Offline changes")
+                compose.onNodeWithText("Edit post").performClick()
+                compose.onNodeWithText("Site Media").performScrollTo().performClick()
+                waitFor("Choose image from Site Media")
+
+                remote.set(post("Garden notes", mergedBody, "01"))
+                online.set(true)
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+
+                waitFor("Queued garden revision")
+                assertEquals(1, uploaded.get())
+                compose.onNodeWithText("Choose image from Site Media").assertDoesNotExist()
+                compose.onNode(hasText("https://example.org/Inserted.png") and hasSetTextAction()).performScrollTo()
+                    .assertIsDisplayed()
+            } finally {
+                edits.remove("https://example.org/wp-json/:user:1", 42)
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun reopeningSettingsAfterAVisibilityResetCannotReapplyTheOldChoice() {
+        val online = AtomicBoolean(true)
+        fun post(title: String, password: String, second: String) =
+            """{"id":42,"status":"draft","title":{"raw":"$title","rendered":"$title"},
+                "content":{"raw":"","rendered":""},
+                "password":"$password","modified_gmt":"2026-01-01T00:00:$second"}"""
+        val remote = AtomicReference(post("Garden notes", "", "00"))
+        val transport = customPostTransport(postRequest = { method, path ->
+            if (!online.get()) throw IOException("Offline")
+            when {
+                method == "POST" -> post("Queued garden revision", "server-password", "02").also(remote::set)
+                path.endsWith("/posts/42") -> remote.get()
+                else -> "[${remote.get()}]"
+            }
+        })
+        withRestoredSession(transport) { scenario ->
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val edits = LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
+            val title = compose.onNode(hasText("Title") and hasSetTextAction())
+            try {
+                waitFor("My Site")
+                compose.onNodeWithText("Posts").performClick()
+                waitFor("Garden notes")
+                compose.onNodeWithText("Garden notes").performClick()
+                waitFor("Edit post")
+                compose.onNodeWithText("Edit post").performClick()
+                title.performTextReplacement("Queued garden revision")
+                online.set(false)
+                compose.onNodeWithText("Save draft").performScrollTo().performClick()
+                waitFor("Offline changes")
+                compose.onNodeWithText("Edit post").performClick()
+                compose.onNodeWithText("Draft · Public").performClick()
+                compose.onNodeWithText("Private").performScrollTo().performClick()
+                compose.onNodeWithText("Done").performClick()
+                val privateVisibility = compose.onNodeWithText("Private · Private")
+                privateVisibility.performScrollTo().performClick()
+                waitFor("Post settings")
+
+                remote.set(post("Garden notes", "server-password", "01"))
+                online.set(true)
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+
+                val protectedDraft = compose.onNodeWithText("Draft · Password protected")
+                waitFor("Draft · Password protected")
+                compose.onNodeWithText("Post settings").assertDoesNotExist()
+                protectedDraft.performClick()
+                compose.onNodeWithText("Done").performClick()
+                protectedDraft.assertIsDisplayed()
+            } finally {
+                edits.remove("https://example.org/wp-json/:user:1", 42)
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun offlineFirstSaveAfterSnapshotDoesNotCreateAnotherPost() {
         val snapshot = AtomicReference<Bundle>()
         val firstSaveStarted = CountDownLatch(1)
@@ -1158,6 +1378,7 @@ class SelfHostedSessionUiTest {
                 "/wp-json/wp/v2/media" -> "[]"
                 "/wp-json/wp/v2/books", "/wp-json/wp/v2/books/42" -> bookRequest(request.method, request.url.encodedPath)
                 "/wp-json/wp/v2/settings" -> """{"title":"Bookstore","timezone":"UTC"}"""
+                "/wp-json/wp/v2/users/me" -> """{"capabilities":{}}"""
                 "/wp-json/wp/v2/types" -> if (hasBooks()) """
                     {"book":{"name":"Books","rest_base":"books","viewable":true,
                     "supports":{"title":true,"editor":true}}}

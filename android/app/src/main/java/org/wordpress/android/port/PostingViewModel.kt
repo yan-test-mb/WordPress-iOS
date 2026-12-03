@@ -86,7 +86,7 @@ internal data class SelfHostedPostDraftLocation(
     val siteId: String,
     val username: String,
     val userId: Long?,
-    val token: String,
+    val token: String?,
     val typeSlug: String?,
     val filter: CustomPostFilter,
     val queuedEditorId: Long? = null,
@@ -270,11 +270,12 @@ class PostingViewModel internal constructor(
         val token = state.selfHostedPostDraftToken
         val posts = activeSession?.posts as? WordPressPosts
         val username = posts?.selfHostedUsername
-        if (state.screen == Screen.Edit && (state.current == null || state.queuedDraftEditorId != null) &&
-            siteId != null && username != null && token != null
+        val editorId = state.queuedDraftEditorId
+        if (state.screen == Screen.Edit && (state.current == null && token != null || editorId != null) &&
+            siteId != null && username != null
         ) {
             return SelfHostedPostDraftLocation(
-                siteId, username, posts.userId, token, type, state.customPostFilter, state.queuedDraftEditorId,
+                siteId, username, posts.userId, token, type, state.customPostFilter, editorId,
             )
         }
         return pendingSelfHostedPostDraft?.takeIf {
@@ -308,12 +309,18 @@ class PostingViewModel internal constructor(
         }
         activeWork?.join()
         if (!canResumeSelfHostedPostDraft(draft) || state.busy || state.error != null) return
-        val createdId = customPostCreations.getLong(draft.token, 0L)
+        val token = draft.token
+        val existingId = draft.queuedEditorId.takeIf { token == null }
+        val serverId = existingId ?: token?.let { customPostCreations.getLong(it, 0L) } ?: 0L
         val posts = currentPosts() ?: return
-        val queuedPost = if (createdId == 0L) offline.queuedCreation(posts, draft.token) else null
-        if (createdId != 0L || queuedPost != null) {
+        val queuedPost = when {
+            existingId != null -> offline.queuedPost(posts, existingId)
+            serverId == 0L && token != null -> offline.queuedCreation(posts, token)
+            else -> null
+        }
+        if (serverId != 0L || queuedPost != null) {
             work(
-                load = { queuedPost ?: posts.open(createdId) },
+                load = { queuedPost ?: posts.open(serverId) },
                 reconnectOnRejection = true,
                 update = { post ->
                     pendingSelfHostedPostDraft = null
@@ -332,8 +339,8 @@ class PostingViewModel internal constructor(
             )
             return
         }
-        create(draft.token)
-        if (state.screen == Screen.Edit && state.selfHostedPostDraftToken == draft.token) {
+        create(token ?: return)
+        if (state.screen == Screen.Edit && state.selfHostedPostDraftToken == token) {
             pendingSelfHostedPostDraft = null
         }
     }
@@ -1141,12 +1148,16 @@ class PostingViewModel internal constructor(
     fun edit() {
         val post = state.current ?: return
         if (!state.busy && post.isEditable) {
-            val token = if (post.hasOfflineChanges && post.status == "draft") {
+            val isQueuedDraft = post.hasOfflineChanges && post.status == "draft"
+            val token = if (isQueuedDraft) {
                 currentPosts()?.let { offline.queuedCreationToken(it, post.id) }
             } else null
+            val editorId = post.id.takeIf {
+                token != null || (isQueuedDraft && it > 0 && (activeSession?.posts as? WordPressPosts)?.selfHostedUsername != null)
+            }
             state = state.copy(
                 screen = Screen.Edit, error = null, customPostSaveNotice = null,
-                selfHostedPostDraftToken = token, queuedDraftEditorId = post.id.takeIf { token != null },
+                selfHostedPostDraftToken = token, queuedDraftEditorId = editorId,
             )
         }
     }

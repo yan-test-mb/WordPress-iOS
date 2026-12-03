@@ -38,9 +38,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.autoSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -90,6 +93,7 @@ internal fun BlockEditorScreen(
     initialTitle: String = post?.title.orEmpty(),
     initialBody: String = post?.body.orEmpty(),
     draftPostId: Long? = post?.id,
+    rebaseRestoredDraft: Boolean = false,
 ) {
     val scheduleZone = siteTimeZone ?: post?.siteDateOffset ?: ZoneId.systemDefault()
     val customTypeName = customType?.name
@@ -97,17 +101,15 @@ internal fun BlockEditorScreen(
     val initialSettings = remember(post) { PostSettingsDraft.fromPost(post) }
     val choices = remember(organization) { PostChoiceCatalog(organization) }
 
-    var draft by rememberSaveable(stateSaver = postEditDraftSaver(draftPostId)) {
-        mutableStateOf(
-            PostEditDraft(
-                title = initialTitle,
-                body = initialBody,
-                settings = initialSettings,
-            ),
-        )
+    val baseline = PostEditDraft(title = initialTitle, body = initialBody, settings = initialSettings)
+    val saver = postEditDraftSaver(draftPostId, baseline.takeIf { rebaseRestoredDraft })
+    var draft by rememberSaveable(stateSaver = saver) {
+        mutableStateOf(baseline)
     }
 
-    var imageSitePickerImageIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var imageSitePickerImageIndex by rememberSaveable(stateSaver = editorStateSaver<Int?>(draft.bodyRebasedOnRestore, null)) {
+        mutableStateOf<Int?>(null)
+    }
     var blocks by remember {
         val parsed = GutenbergCodec.parse(draft.body)
         mutableStateOf(parsed.ifEmpty { listOf(GutenbergCodec.createEmpty(BlockType.PARAGRAPH)) })
@@ -120,15 +122,25 @@ internal fun BlockEditorScreen(
 
     var showMoreMenu by remember { mutableStateOf(false) }
     var showInserter by remember { mutableStateOf(false) }
-    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable(stateSaver = editorStateSaver(draft.visibilityResetOnRestore, false)) {
+        mutableStateOf(false)
+    }
+    val settingsGeneration = rememberSaveable(saver = Saver<Int, Int>(
+        save = { it },
+        restore = { if (draft.visibilityResetOnRestore) it + 1 else it },
+    )) { 0 }
     var showPreview by rememberSaveable { mutableStateOf(false) }
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
-    var deviceUploadBlockId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deviceUploadBlockId by rememberSaveable(stateSaver = editorStateSaver<String?>(draft.bodyRebasedOnRestore, null)) {
+        mutableStateOf<String?>(null)
+    }
     var uploadingBlockId by remember { mutableStateOf<String?>(null) }
     var uploadingUri by remember { mutableStateOf<Uri?>(null) }
     var uploadJob by remember { mutableStateOf<Job?>(null) }
-    var savedFailedUploads by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var savedFailedUploads by rememberSaveable(stateSaver = editorStateSaver(draft.bodyRebasedOnRestore, emptyList<String>())) {
+        mutableStateOf<List<String>>(emptyList())
+    }
     var failedUploads by remember {
         val images = blocks.filterIsInstance<EditorBlock.Image>()
         mutableStateOf(
@@ -144,8 +156,9 @@ internal fun BlockEditorScreen(
         }
     }
     val uploadingBlockImage = uploadingBlockId != null
-    var publishOverrideStatus by rememberSaveable { mutableStateOf<String?>(null) }
-    var publishOverrideDate by rememberSaveable { mutableStateOf<String?>(null) }
+    val publishOverrideSaver = editorStateSaver<String?>(draft.visibilityResetOnRestore, null)
+    var publishOverrideStatus by rememberSaveable(stateSaver = publishOverrideSaver) { mutableStateOf<String?>(null) }
+    var publishOverrideDate by rememberSaveable(stateSaver = publishOverrideSaver) { mutableStateOf<String?>(null) }
 
     var lastSavedPost by remember { mutableStateOf(post) }
     LaunchedEffect(post) {
@@ -586,25 +599,27 @@ internal fun BlockEditorScreen(
     }
 
     if (showSettings) {
-        PostSettingsDialog(
-            zone = scheduleZone,
-            initial = publishOverrideDate?.let {
-                draft.settings.copy(status = "future", scheduledDateGmt = it)
-            } ?: draft.settings,
-            choices = choices,
-            savedSettings = initialSettings,
-            customType = customType,
-            mediaRepository = mediaRepository,
-            onApply = { updated ->
-                draft = draft.copy(settings = updated)
-                publishOverrideDate = null
-                showSettings = false
-            },
-            onDismiss = {
-                publishOverrideDate = null
-                showSettings = false
-            },
-        )
+        key(settingsGeneration) {
+            PostSettingsDialog(
+                zone = scheduleZone,
+                initial = publishOverrideDate?.let {
+                    draft.settings.copy(status = "future", scheduledDateGmt = it)
+                } ?: draft.settings,
+                choices = choices,
+                savedSettings = initialSettings,
+                customType = customType,
+                mediaRepository = mediaRepository,
+                onApply = { updated ->
+                    draft = draft.copy(settings = updated)
+                    publishOverrideDate = null
+                    showSettings = false
+                },
+                onDismiss = {
+                    publishOverrideDate = null
+                    showSettings = false
+                },
+            )
+        }
     }
 
     if (showPreview) {
@@ -768,6 +783,9 @@ internal fun BlockEditorScreen(
 }
 
 private data class FailedImageUpload(val uri: Uri, val message: String)
+
+private fun <T> editorStateSaver(discardOnRestore: Boolean, initial: T): Saver<T, Any> =
+    if (discardOnRestore) Saver(save = { it }, restore = { initial }) else autoSaver()
 
 private fun reparsedImageIndex(blocks: List<EditorBlock>, blockId: String): Int? {
     var targetStart = -1

@@ -165,9 +165,11 @@ class MainActivity : ComponentActivity() {
             ?.takeIf { it.size in 5..7 }
             ?.let { fields ->
                 val (site, username, token, type, filter) = fields
+                val editorId = fields.getOrNull(6)?.toLongOrNull()
+                if (token.isEmpty() && (editorId == null || editorId <= 0)) return@let null
                 SelfHostedPostDraftLocation(
-                    site, username, fields.getOrNull(5)?.toLongOrNull(), token, type.ifEmpty { null },
-                    CustomPostFilter.valueOf(filter), fields.getOrNull(6)?.toLongOrNull(),
+                    site, username, fields.getOrNull(5)?.toLongOrNull(), token.ifEmpty { null }, type.ifEmpty { null },
+                    CustomPostFilter.valueOf(filter), editorId,
                 )
             }
         val mediaSearch = savedInstanceState?.getString(SELF_HOSTED_MEDIA_SITE)?.let {
@@ -248,7 +250,7 @@ class MainActivity : ComponentActivity() {
             outState.putStringArrayList(
                 CUSTOM_POST_DRAFT,
                 arrayListOf(
-                    draft.siteId, draft.username, draft.token, draft.typeSlug.orEmpty(), draft.filter.name,
+                    draft.siteId, draft.username, draft.token.orEmpty(), draft.typeSlug.orEmpty(), draft.filter.name,
                     draft.userId?.toString().orEmpty(), draft.queuedEditorId?.toString().orEmpty(),
                 ),
             )
@@ -489,7 +491,10 @@ internal fun WordPressApp(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    key(state.selfHostedPostDraftToken.takeIf { state.screen == Screen.Edit } ?: state.connectionId) {
+                    val draftKey = if (state.screen == Screen.Edit) {
+                        state.selfHostedPostDraftToken ?: state.queuedDraftEditorId?.let { state.site?.id to it }
+                    } else null
+                    key(draftKey ?: state.connectionId) {
                         when (state.screen) {
                             Screen.Connect -> ConnectScreen(
                                 checkNotNull(connectionForm), state, posting.wordPressComConfigured, openWordPressComSignIn,
@@ -520,6 +525,7 @@ internal fun WordPressApp(
                                 BlockEditorScreen(
                                     post = state.current,
                                     draftPostId = state.queuedDraftEditorId ?: state.current?.id,
+                                    rebaseRestoredDraft = state.queuedDraftEditorId != null,
                                     siteTimeZone = state.site?.timeZone,
                                     busy = state.busy,
                                     back = posting::back,
