@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import java.io.IOException
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.format.DateTimeParseException
 import okhttp3.Credentials
 import okhttp3.HttpUrl
@@ -151,11 +152,18 @@ class WordPressPosts private constructor(
                 displayTitle = title.getString("rendered"),
                 isEditable = isEditable,
                 dateGmt = if (data.isNull("date_gmt")) null else parseDateGmt(data.getString("date_gmt")),
+                siteDate = if (data.isNull("date")) null else parseSiteDate(data.getString("date")),
             )
         }
 
         private fun parseDateGmt(value: String): Instant? = try {
             Instant.parse(value.removeSuffix("Z") + "Z")
+        } catch (_: DateTimeParseException) {
+            null
+        }
+
+        private fun parseSiteDate(value: String): LocalDateTime? = try {
+            LocalDateTime.parse(value)
         } catch (_: DateTimeParseException) {
             null
         }

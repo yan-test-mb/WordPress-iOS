@@ -2,6 +2,8 @@ package org.wordpress.android.port
 
 import android.content.SharedPreferences
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -14,7 +16,17 @@ data class Post(
     val displayTitle: String = title,
     val isEditable: Boolean = true,
     val dateGmt: Instant? = null,
-)
+    val siteDate: LocalDateTime? = null,
+) {
+    val isScheduled: Boolean get() = status == "future"
+}
+
+internal fun List<Post>.withScheduledPostsInOrder(): List<Post> {
+    val scheduled = filter(Post::isScheduled)
+        .sortedWith(compareBy(nullsLast<Instant>()) { it.dateGmt ?: it.siteDate?.toInstant(ZoneOffset.UTC) })
+        .iterator()
+    return map { if (it.isScheduled) scheduled.next() else it }
+}
 
 data class PostPage(val posts: List<Post>, val hasMore: Boolean = false)
 
@@ -38,7 +50,10 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
         val posts = JSONArray(saved)
         return List(posts.length()) { index ->
             val post = posts.getJSONObject(index)
-            Post(post.getLong("id"), post.getString("title"), post.getString("body"), post.getString("status"))
+            Post(
+                post.getLong("id"), post.getString("title"), post.getString("body"), post.getString("status"),
+                dateGmt = if (post.isNull("date_gmt")) null else Instant.parse(post.getString("date_gmt")),
+            )
         }
     }
 
@@ -62,10 +77,12 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
             title = if (current != null && title == previous?.title) current.title else title,
             body = if (current != null && body == previous?.body) current.body else body,
             status = status ?: current?.status ?: "draft",
+            dateGmt = current?.dateGmt,
         )
         val saved = JSONArray()
         (listOf(post) + posts.filterNot { it.id == post.id }).forEach {
-            saved.put(JSONObject().put("id", it.id).put("title", it.title).put("body", it.body).put("status", it.status))
+            saved.put(JSONObject().put("id", it.id).put("title", it.title).put("body", it.body).put("status", it.status)
+                .put("date_gmt", it.dateGmt?.toString()))
         }
         val edit = storage.edit().putString("posts", saved.toString())
         creationToken?.let { edit.putLong("created:$it", post.id) }

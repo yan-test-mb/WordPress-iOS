@@ -1,5 +1,7 @@
 package org.wordpress.android.port
 
+import java.time.Instant
+import java.time.LocalDateTime
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -19,6 +21,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WordPressPostsTest {
+    @Test
+    fun retainsUtcAndSiteLocalScheduledDatesForListAndPreview() {
+        val future = JSONObject(draft)
+            .put("status", "future")
+            .put("date", "2099-12-11T01:30:00")
+            .put("date_gmt", "2099-12-10T20:00:00")
+        val transport = transport { request ->
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/wp-json/wp/v2/posts" -> reply(request, 200, "[$future]")
+                "/wp-json/wp/v2/posts/7" -> reply(request, 200, future.toString())
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+
+        for (post in listOf(posts.list(1).posts.single(), posts.open(7))) {
+            assertTrue(post.isScheduled)
+            assertEquals(Instant.parse("2099-12-10T20:00:00Z"), post.dateGmt)
+            assertEquals(LocalDateTime.parse("2099-12-11T01:30:00"), post.siteDate)
+        }
+    }
+
     @Test
     fun verifiesSessionAndLoadsPageAndRawPost() {
         val requests = mutableListOf<Request>()
