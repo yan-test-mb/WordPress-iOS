@@ -149,8 +149,12 @@ internal class MediaLibraryViewModel(
             return true
         }
         if (!canLeaveGrid) return true
-        if (state.selected == null) return false
-        state = state.copy(selected = null, error = null)
+        val item = state.selected ?: return false
+        state = state.copy(
+            selected = null,
+            items = if (item.matchesSearch(state.query)) state.items else state.items.filterNot { it.id == item.id },
+            error = null,
+        )
         return true
     }
 
@@ -270,8 +274,7 @@ internal class MediaLibraryViewModel(
             },
             onSuccess = { item ->
                 val kind = state.filter.takeIf { state.query.isEmpty() }
-                val visible = (kind == null || kind == item.kind) &&
-                    item.fileName.contains(state.query, ignoreCase = true)
+                val visible = (kind == null || kind == item.kind) && item.matchesSearch(state.query)
                 val queryKind = kind.queryKind()
                 state = state.copy(
                     items = if (visible) (listOf(item) + state.items).distinctBy(MediaItem::id) else state.items,
