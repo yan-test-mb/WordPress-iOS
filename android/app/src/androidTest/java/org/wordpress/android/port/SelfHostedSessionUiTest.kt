@@ -5,9 +5,11 @@ import android.app.Application
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
@@ -780,6 +782,43 @@ class SelfHostedSessionUiTest {
             assertEquals("Edited tagline", submitted.getString("description"))
             assertEquals(setOf("description"), submitted.keys().asSequence().toSet())
             compose.onAllNodesWithText("Renamed elsewhere")[0].assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun offlineCategoryCreationErrorIsAnnouncedWithoutMovingFocus() {
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val response = when (val path = request.url.encodedPath) {
+                "/wp-json/wp/v2/categories" -> {
+                    if (request.method == "POST") throw IOException("Offline")
+                    "[]"
+                }
+                "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/settings" -> """{"title":"Category site","timezone":"UTC"}"""
+                "/wp-json/wp/v2/types" -> "{}"
+                "/wp-json/wp/v2/users/me" -> """{"id":1,"capabilities":{}}"""
+                else -> error("Unexpected route: $path")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build()
+        withRestoredSession(transport) {
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            compose.onNodeWithText("Draft · Public").performClick()
+            compose.onNodeWithText("Categories: None").performScrollTo().performClick()
+            waitFor("Search categories")
+            compose.onNode(hasText("Search categories") and hasSetTextAction())
+                .performTextReplacement("Offline category")
+            compose.onNodeWithText("Add category").performClick()
+            waitFor("Couldn't add category.")
+
+            compose.onNodeWithText("Couldn't add category.")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         }
     }
 
