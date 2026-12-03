@@ -210,6 +210,10 @@ internal fun WordPressApp(
     var showReader by rememberSaveable { mutableStateOf(false) }
     var reblogPostKey by rememberSaveable { mutableStateOf<String?>(null) }
     var reblogDraft by rememberSaveable(stateSaver = readerReblogDraftSaver) { mutableStateOf<ReaderReblogDraft?>(null) }
+    val savedReblogId = posting.savedReaderReblogId
+    LaunchedEffect(savedReblogId) {
+        if (savedReblogId != null && reblogDraft?.id == savedReblogId) reblogDraft = null
+    }
     SideEffect { onConnectVisibilityChanged(state.screen == Screen.Connect && !showReader) }
     val connectionForm = if (state.screen == Screen.Connect) {
         key(state.connectionId) { rememberSaveable(saver = connectionFormSaver) { ConnectionForm() } }
@@ -256,7 +260,7 @@ internal fun WordPressApp(
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
                     if (showReader) {
-                        val draft = reblogDraft
+                        val draft = reblogDraft?.takeUnless { it.id == savedReblogId }
                         if (draft != null) {
                             LaunchedEffect(draft.siteId, state.busy, state.error, state.signedInToWordPressCom) {
                                 if (state.signedInToWordPressCom && !state.busy && state.error == null) {
@@ -278,7 +282,7 @@ internal fun WordPressApp(
                                     reblogDraft = null
                                 },
                                 save = { title, body, options ->
-                                    posting.saveReaderReblog(draft.siteId, title, body, options) { reblogDraft = null }
+                                    posting.saveReaderReblog(draft, title, body, options)
                                 },
                                 mediaRepository = remember(draft.siteId, state.sites, state.signedInToWordPressCom) {
                                     posting.readerReblogMediaRepository(draft.siteId)

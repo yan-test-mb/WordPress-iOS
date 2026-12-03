@@ -20,13 +20,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import java.util.UUID
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.wordpress.android.port.editor.EditorBlock
 import org.wordpress.android.port.editor.GutenbergCodec
 
-internal data class ReaderReblogDraft(val siteId: String, val title: String, val body: String) {
+internal data class ReaderReblogDraft(val siteId: String, val title: String, val body: String, val id: String = UUID.randomUUID().toString()) {
     companion object {
         fun from(post: ReaderPost, siteId: String): ReaderReblogDraft {
             val title = Jsoup.parse(post.titleHtml).text()
@@ -47,8 +48,8 @@ internal data class ReaderReblogDraft(val siteId: String, val title: String, val
 }
 
 internal val readerReblogDraftSaver = listSaver<ReaderReblogDraft?, String>(
-    save = { it?.let { draft -> listOf(draft.siteId, draft.title, draft.body) }.orEmpty() },
-    restore = { ReaderReblogDraft(it[0], it[1], it[2]) },
+    save = { it?.let { draft -> listOf(draft.siteId, draft.title, draft.body, draft.id) }.orEmpty() },
+    restore = { ReaderReblogDraft(it[0], it[1], it[2], it[3]) },
 )
 
 @Composable

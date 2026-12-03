@@ -149,13 +149,17 @@ class PostingViewModel internal constructor(
     internal fun readerReblogMediaRepository(siteId: String): MediaRepository? =
         (sessions[siteId]?.posts as? WordPressPosts)?.mediaRepository()
 
-    internal fun saveReaderReblog(siteId: String, title: String, body: String, options: PostSaveOptions, onSaved: () -> Unit) {
-        val posts = sessions[siteId]?.posts
-        if (!state.signedInToWordPressCom || readerReblogSites.none { it.id == siteId } || posts == null) {
+    internal var savedReaderReblogId by mutableStateOf<String?>(null)
+        private set
+
+    internal fun saveReaderReblog(draft: ReaderReblogDraft, title: String, body: String, options: PostSaveOptions) {
+        if (state.busy || savedReaderReblogId == draft.id) return
+        val posts = sessions[draft.siteId]?.posts
+        if (!state.signedInToWordPressCom || readerReblogSites.none { it.id == draft.siteId } || posts == null) {
             state = state.copy(error = "The selected site is unavailable. Your changes haven’t been saved.")
             return
         }
-        work(load = { offline.save(posts, null, title, body, options) }) { onSaved() }
+        work(load = { offline.save(posts, null, title, body, options) }) { savedReaderReblogId = draft.id }
     }
 
     internal fun restoreSavedConnections(

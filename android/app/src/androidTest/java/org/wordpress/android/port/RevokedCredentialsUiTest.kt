@@ -24,7 +24,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import java.io.IOException
 import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import okhttp3.Credentials
 import okhttp3.HttpUrl
@@ -286,6 +289,8 @@ class RevokedCredentialsUiTest {
         val session = WordPressComSessionStore(activity)
         val saved = AtomicReference<JSONObject?>()
         val requestedSiteMedia = AtomicBoolean()
+        val saveCount = AtomicInteger()
+        val allowSaveResponse = CountDownLatch(1)
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val body = when (request.url.encodedPath) {
@@ -305,9 +310,11 @@ class RevokedCredentialsUiTest {
                 }
                 "/wp/v2/sites/8/posts" -> {
                     check(request.method == "POST")
+                    saveCount.incrementAndGet()
                     val buffer = Buffer()
                     checkNotNull(request.body).writeTo(buffer)
                     saved.set(JSONObject(buffer.readUtf8()))
+                    check(allowSaveResponse.await(15, TimeUnit.SECONDS))
                     """{"id":19,"status":"draft","title":{"raw":"A reader article","rendered":"A reader article"},
                         "content":{"raw":"Quote me.","rendered":"Quote me."}}"""
                 }
@@ -354,8 +361,13 @@ class RevokedCredentialsUiTest {
             compose.waitUntil("the selected site's media is requested", 5_000) { requestedSiteMedia.get() }
             compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
             compose.onNodeWithText("Save draft").performScrollTo().performClick()
+            compose.waitUntil("the draft save is in progress", 5_000) { saved.get() != null }
+            restoration.emulateSavedInstanceStateRestore()
+            compose.onNodeWithText("Save draft").assertIsNotEnabled()
+            allowSaveResponse.countDown()
             waitFor("Reblog")
             compose.onNodeWithText("New post").assertDoesNotExist()
+            check(saveCount.get() == 1)
             val post = checkNotNull(saved.get())
             check(post.getString("title") == "Edited reblog")
             check(post.getString("status") == "draft")
@@ -363,6 +375,7 @@ class RevokedCredentialsUiTest {
             check("https://example.org/article" in post.getString("content"))
             check("Full source text" !in post.getString("content"))
         } finally {
+            allowSaveResponse.countDown()
             session.clearToken()
         }
     }
