@@ -188,6 +188,24 @@ class LocalPostEditsTest {
     }
 
     @Test
+    fun queuedPublishDoesNotRestoreTheScheduleOfARemotelyPublishedPost() {
+        val scheduledDate = Instant.parse("2999-01-01T12:00:00Z")
+        val original = posts.open(7).copy(status = "future", dateGmt = scheduledDate)
+        posts.server[7] = original
+        posts.failure = IOException()
+        sync.save(
+            posts, original, original.title, "Local edit",
+            PostSaveOptions(status = "publish", dateGmt = scheduledDate),
+        )
+        posts.failure = null
+        posts.server[7] = original.copy(status = "publish", dateGmt = newer, modifiedGmt = newer)
+
+        OfflinePostSync(LocalPostEdits(storage)).open(posts, 7)
+
+        assertEquals(PostSaveOptions(status = "publish", dateGmt = newer), posts.uploadedOptions)
+    }
+
+    @Test
     fun readsOfflineEditsWrittenBeforeTheBlockEditor() {
         val editor = storage.edit()
         editor.putString(posts.offlineEditsKey, """

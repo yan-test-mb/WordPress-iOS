@@ -58,12 +58,21 @@ internal data class LocalPostEdit(
                 competingChange(baseBody, body, remote.body)
             )
 
-    fun upload(posts: Posts, remote: Post?): Post = posts.save(
-        remote,
-        if (remote != null && title == baseTitle) remote.title else title,
-        if (remote != null && body == baseBody) remote.body else body,
-        options,
-    )
+    fun upload(posts: Posts, remote: Post?): Post {
+        val uploadOptions = if (remote != null && baseSettings != null &&
+            options.dateGmt != null && options.dateGmt == baseSettings.dateGmt
+        ) {
+            options.copy(dateGmt = remote.dateGmt)
+        } else {
+            options
+        }
+        return posts.save(
+            remote,
+            if (remote != null && title == baseTitle) remote.title else title,
+            if (remote != null && body == baseBody) remote.body else body,
+            uploadOptions,
+        )
+    }
 
     fun encode() = JSONObject()
         .put("id", id)
