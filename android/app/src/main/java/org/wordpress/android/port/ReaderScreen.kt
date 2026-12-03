@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,6 +76,12 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
+
+private val readerCommentPostSaver = Saver<ReaderPost?, String>(
+    save = { it?.toJson()?.toString() },
+    restore = { ReaderPost.fromJson(JSONObject(it)) },
+)
 
 @Composable
 internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToken: (() -> String)? = null) {
@@ -91,7 +98,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
         reader.start(token)
     }
     val state = reader.state
-    var commentsPost by remember { mutableStateOf<ReaderPost?>(null) }
+    var commentsPost by rememberSaveable(stateSaver = readerCommentPostSaver) { mutableStateOf<ReaderPost?>(null) }
     val back = { if (state.article == null) close() else if (!state.updating) reader.back() }
     BackHandler(onBack = back)
     val feedScroll = key(state.feed) { rememberLazyListState() }

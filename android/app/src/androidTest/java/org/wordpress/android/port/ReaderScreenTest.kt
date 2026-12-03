@@ -7,9 +7,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -114,6 +116,28 @@ class ReaderScreenTest {
     }
 
     @Test
+    fun commentDialogAndDraftSurviveSavedStateRestoration() {
+        val restoration = StateRestorationTester(compose)
+        launchReader("test", restoration = restoration) { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" ->
+                    """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"An article",
+                        "discussion":{"comments_open":true}}}]}"""
+                "/rest/v1.1/sites/2/posts/1/replies" -> """{"found":0,"comments":[]}"""
+                "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
+                "/rest/v1.3/read/menu" -> "{}"
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Comments (0)")
+        compose.onNodeWithText("Comments (0)").performClick()
+        compose.onNodeWithText("Write a comment").performTextInput("Unsent reply")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Comments").assertIsDisplayed()
+        compose.onNodeWithText("Unsent reply").assertIsDisplayed()
+    }
+
+    @Test
     fun disconnectedFeedShowsOfflineStatus() {
         launchReader(networkAvailable = { false }) { throw IOException("No network") }
         waitFor("No internet connection. Some content may be unavailable while offline.")
@@ -141,6 +165,7 @@ class ReaderScreenTest {
     private fun launchReader(
         token: String? = null,
         networkAvailable: () -> Boolean = { true },
+        restoration: StateRestorationTester? = null,
         response: (String) -> String,
     ) {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -149,7 +174,11 @@ class ReaderScreenTest {
                 .body(response(request.url.encodedPath).toResponseBody()).build()
         }.build()
         reader = ReaderViewModel(compose.activity.application, ReaderApi(client), networkAvailable)
-        compose.setContent { ReaderScreen(reader, close = {}, accessToken = token?.let { { it } }) }
+        if (restoration == null) {
+            compose.setContent { ReaderScreen(reader, close = {}, accessToken = token?.let { { it } }) }
+        } else {
+            restoration.setContent { ReaderScreen(reader, close = {}, accessToken = token?.let { { it } }) }
+        }
     }
 
     private fun waitFor(text: String) = compose.waitUntil(5_000) {
