@@ -113,6 +113,40 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun checksCurrentUserWhenWordPress56OmitsStatusErrorDetails() {
+        for ((userStatus, userResponse, rejected) in listOf(
+            Triple(401, """{"code":"rest_not_logged_in"}""", true),
+            Triple(200, """{"id":1}""", false),
+            Triple(403, """{"code":"rest_forbidden"}""", false),
+            Triple(503, "", false),
+        )) {
+            val routes = mutableListOf<String>()
+            val transport = transport { request ->
+                val route = request.url.encodedPath
+                routes += route
+                when (route) {
+                    "/wp-json/wp/v2/users/me" -> if (routes.size == 1) {
+                        reply(request, 200, """{"id":1}""")
+                    } else {
+                        reply(request, userStatus, userResponse)
+                    }
+                    "/wp-json/wp/v2/posts" -> reply(
+                        request,
+                        400,
+                        """{"code":"rest_invalid_param","data":{"status":400,"params":{"status":"Status is forbidden."}}}""",
+                    )
+                    else -> error("Unexpected route: $route")
+                }
+            }
+            val posts = WordPressPosts.connect("https://example.org", "writer", "token", transport)
+            val error = assertThrows(WordPressRequestException::class.java) { posts.list(1) }
+            assertEquals(400, error.status)
+            assertEquals(rejected, error.credentialsRejected)
+            assertEquals(listOf("/wp-json/wp/v2/users/me", "/wp-json/wp/v2/posts", "/wp-json/wp/v2/users/me"), routes)
+        }
+    }
+
+    @Test
     fun createsDraftPreservesStatusOnEditAndPublishesOnlyWhenRequested() {
         val writes = mutableListOf<Pair<String, JSONObject>>()
         val transport = transport { request ->

@@ -22,12 +22,28 @@ class WordPressPosts private constructor(
     val siteLabel: String get() = root.host
 
     override fun list(page: Int): PostPage {
-        val response = request("posts", "context" to "view", "status" to "any", "per_page" to "20", "page" to page.toString())
+        val response = try {
+            request("posts", "context" to "view", "status" to "any", "per_page" to "20", "page" to page.toString())
+        } catch (error: WordPressRequestException) {
+            if (error.legacyStatusError && currentUserRejectsCredentials()) {
+                throw WordPressRequestException(error.status, credentialsRejected = true)
+            }
+            throw error
+        }
         val data = JSONArray(response.body)
         return PostPage(
             List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
             page < response.totalPages,
         )
+    }
+
+    private fun currentUserRejectsCredentials(): Boolean = try {
+        request("users/me", "context" to "edit")
+        false
+    } catch (error: WordPressRequestException) {
+        error.credentialsRejected
+    } catch (_: IOException) {
+        false
     }
 
     override fun open(id: Long): Post {
@@ -80,7 +96,11 @@ class WordPressPosts private constructor(
                 } else {
                     null
                 }
-                throw WordPressRequestException(response.code, credentialsRejected(response.code, error))
+                throw WordPressRequestException(
+                    response.code,
+                    credentialsRejected(response.code, error),
+                    legacyStatusError(response.code, error),
+                )
             }
             return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
         }
@@ -166,7 +186,11 @@ class WordPressPosts private constructor(
     }
 }
 
-class WordPressRequestException(val status: Int, val credentialsRejected: Boolean) : IOException(
+class WordPressRequestException(
+    val status: Int,
+    val credentialsRejected: Boolean,
+    internal val legacyStatusError: Boolean = false,
+) : IOException(
     when {
         credentialsRejected -> "WordPress rejected the credentials. Check the username and application password."
         status in 300..399 -> "The site redirected the request. Enter its final HTTPS address."
@@ -187,4 +211,10 @@ private fun credentialsRejected(status: Int, error: JSONObject?): Boolean {
         }
         else -> false
     }
+}
+
+private fun legacyStatusError(status: Int, error: JSONObject?): Boolean {
+    if (status != 400 || error?.optString("code") != "rest_invalid_param") return false
+    val data = error.optJSONObject("data") ?: return false
+    return !data.has("details") && data.optJSONObject("params")?.has("status") == true
 }
