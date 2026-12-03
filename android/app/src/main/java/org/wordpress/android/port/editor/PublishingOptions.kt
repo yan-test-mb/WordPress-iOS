@@ -77,8 +77,8 @@ data class PostSettingsDraft(
         if (trimmedDate.isNotEmpty()) {
             val parsed = parsedScheduledInstant()
                 ?: return "Enter a valid UTC date like 2026-12-31T09:00:00."
-            if (status == "future" && !parsed.isAfter(Instant.now(clock))) {
-                return "Scheduled publish date must be in the future (UTC)."
+            if (status == "future" && !parsed.isAfter(Instant.now(clock).plusSeconds(60))) {
+                return "Scheduled publish date must be more than 1 minute in the future (UTC)."
             }
         } else if (status == "future") {
             return "Set a future UTC publish date to schedule this post."

@@ -22,6 +22,15 @@ class PublishingOptionsTest {
         val pastDate = PostSettingsDraft(status = "future", scheduledDateGmt = "2026-12-03T09:00:00")
         assertNotNull(pastDate.validate(fixedClock))
 
+        val withinOneMinute = PostSettingsDraft(status = "future", scheduledDateGmt = "2026-12-03T10:00:59")
+        assertNotNull(withinOneMinute.validate(fixedClock))
+
+        val exactlyOneMinute = PostSettingsDraft(status = "future", scheduledDateGmt = "2026-12-03T10:01:00")
+        assertNotNull(exactlyOneMinute.validate(fixedClock))
+
+        val justOverOneMinute = PostSettingsDraft(status = "future", scheduledDateGmt = "2026-12-03T10:01:01")
+        assertNull(justOverOneMinute.validate(fixedClock))
+
         val malformedDate = PostSettingsDraft(status = "future", scheduledDateGmt = "not-a-date")
         assertNotNull(malformedDate.validate(fixedClock))
 
