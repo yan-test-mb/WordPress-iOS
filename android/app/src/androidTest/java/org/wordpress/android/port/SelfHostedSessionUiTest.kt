@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -99,6 +100,181 @@ class SelfHostedSessionUiTest {
             store.clear()
         }
     }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun restoringWithoutAViewModelKeepsUnsavedMediaDetails() {
+        val media = """{"id":42,"source_url":"https://example.org/diagram.png","mime_type":"image/png","title":{"raw":"Diagram"}}"""
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val response = when (request.url.encodedPath) {
+                "/wp-json/" -> """{"gmt_offset":"0","timezone_string":""}"""
+                "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/types" -> "{}"
+                "/wp-json/wp/v2/settings" -> """{"title":"Media site","timezone":"UTC"}"""
+                "/wp-json/wp/v2/media" -> "[$media]"
+                "/wp-json/wp/v2/media/42" -> media
+                else -> error("Unexpected route: ${request.url.encodedPath}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build()
+        withRestoredSession(transport) { scenario ->
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performScrollTo().performClick()
+            waitFor("Media library")
+            compose.onNodeWithText("Media library").performClick()
+            waitFor("Diagram")
+            compose.onNodeWithText("Diagram").performClick()
+            val title = compose.onNode(hasSetTextAction() and hasText("Title"))
+            val caption = compose.onNode(hasSetTextAction() and hasText("Caption"))
+            title.performScrollTo().performTextReplacement("Unsaved diagram")
+            caption.performScrollTo().performTextReplacement("A caption that has not been saved")
+
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor("Back to library")
+            title.performScrollTo().assertTextContains("Unsaved diagram")
+            caption.performScrollTo().assertTextContains("A caption that has not been saved")
+            compose.onNodeWithText("Back to library").performClick()
+            waitFor("Discard changes?")
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun aSecondProcessDeathWhileMediaIsRestoringKeepsTheDraft() {
+        val holdRestore = AtomicBoolean()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val snapshot = AtomicReference<Bundle>()
+        val transport = mediaTransport(postsStatus = {
+            if (holdRestore.compareAndSet(true, false)) {
+                started.countDown()
+                check(release.await(20, TimeUnit.SECONDS))
+            }
+            200
+        })
+        withRestoredSession(transport, snapshot) { scenario ->
+            editMediaTitle()
+            holdRestore.set(true)
+            try {
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+                assertTrue(started.await(10, TimeUnit.SECONDS))
+                scenario.onActivity {
+                    snapshot.set(Bundle().also { saved ->
+                        InstrumentationRegistry.getInstrumentation().callActivityOnSaveInstanceState(it, saved)
+                    })
+                    it.viewModelStore.clear()
+                }
+            } finally {
+                release.countDown()
+            }
+            scenario.recreate()
+            waitFor("Unsaved diagram")
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun restoredDetailsOpenTheSelectedImageFromALaterPage() {
+        withRestoredSession(mediaTransport(paged = true)) { scenario ->
+            editMediaTitle()
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Back to library")
+            compose.waitUntil(10_000) {
+                compose.onNodeWithText("Open viewer").fetchSemanticsNode().config
+                    .let { androidx.compose.ui.semantics.SemanticsProperties.Disabled !in it }
+            }
+            compose.onNodeWithText("Open viewer").performScrollTo().performClick()
+            waitFor("Close viewer")
+            compose.onNodeWithText("Diagram").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun reconnectingAsTheSameAccountRecoversTheUnsavedMediaDraft() {
+        val rejectPassword = AtomicBoolean()
+        withRestoredSession(mediaTransport(postsStatus = { if (rejectPassword.get()) 401 else 200 })) { scenario ->
+            editMediaTitle()
+            rejectPassword.set(true)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Reconnect your site")
+            compose.onNodeWithText("Reconnect").performClick()
+            waitFor("Connect your site")
+            rejectPassword.set(false)
+            scenario.onActivity {
+                ViewModelProvider(it)[PostingViewModel::class]
+                    .connect("https://example.org", "TEST-USER", "new-test-password")
+            }
+            waitFor("Unsaved diagram")
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun restartingInDemoMediaKeepsTheOtherSitesPendingDraft() {
+        val rejectPassword = AtomicBoolean()
+        withRestoredSession(mediaTransport(postsStatus = { if (rejectPassword.get()) 401 else 200 })) { scenario ->
+            editMediaTitle()
+            rejectPassword.set(true)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Reconnect your site")
+            compose.onNodeWithText("Reconnect").performClick()
+            compose.onNodeWithText("Try demo").performScrollTo().performClick()
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performScrollTo().performClick()
+            waitFor("Media library")
+            compose.onNodeWithText("Media library").performClick()
+            waitFor("Add media")
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Add media")
+            compose.onNodeWithText("Unsaved diagram").assertDoesNotExist()
+            rejectPassword.set(false)
+            scenario.onActivity {
+                ViewModelProvider(it)[PostingViewModel::class]
+                    .connect("https://example.org", "test-user", "new-test-password")
+            }
+            waitFor("Unsaved diagram")
+        }
+    }
+
+    private fun editMediaTitle() {
+        waitFor("My Site")
+        compose.onNodeWithText("Posts").performScrollTo().performClick()
+        waitFor("Media library")
+        compose.onNodeWithText("Media library").performClick()
+        waitFor("Diagram")
+        compose.onNodeWithText("Diagram").performClick()
+        compose.onNode(hasSetTextAction() and hasText("Title")).performScrollTo().performTextReplacement("Unsaved diagram")
+    }
+
+    private fun mediaTransport(paged: Boolean = false, postsStatus: () -> Int = { 200 }) =
+        OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            val diagram = """{"id":42,"source_url":"https://example.org/diagram.png","mime_type":"image/png","title":{"raw":"Diagram"}}"""
+            val first = """{"id":1,"source_url":"https://example.org/first.png","mime_type":"image/png","title":{"raw":"First photo"}}"""
+            val response = when (path) {
+                "/wp-json/" -> """{"gmt_offset":"0","timezone_string":""}"""
+                "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/types" -> "{}"
+                "/wp-json/wp/v2/settings" -> """{"title":"Media site","timezone":"UTC"}"""
+                "/wp-json/wp/v2/media" -> if (paged && request.url.queryParameter("offset") == "0") "[$first]" else "[$diagram]"
+                "/wp-json/wp/v2/media/42" -> diagram
+                else -> error("Unexpected route: $path")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(if (path == "/wp-json/wp/v2/posts") postsStatus() else 200).message("Test fixture")
+                .header("X-WP-Total", if (paged) "2" else "1").body(response.toResponseBody()).build()
+        }.build()
 
     @Test
     @SdkSuppress(minSdkVersion = 29)

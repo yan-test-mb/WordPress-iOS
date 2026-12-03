@@ -122,6 +122,7 @@ private const val SITE_SETTINGS_ID = "siteSettingsId"
 private const val SITE_SETTINGS_TITLE = "siteSettingsTitle"
 private const val SITE_SETTINGS_TAGLINE = "siteSettingsTagline"
 private const val CUSTOM_POST_DRAFT = "customPostDraft"
+private const val MEDIA_DETAIL_DRAFT = "mediaDetailDraft"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
@@ -131,6 +132,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT))
+        val mediaDetail = savedInstanceState?.getBundle(MEDIA_DETAIL_DRAFT)?.let(MediaDetailLocation::fromBundle)
         savedInstanceState?.getString(DEMO_SCREEN)?.let { name ->
             Screen.entries.firstOrNull { it.name == name }?.let { screen ->
                 val postId = savedInstanceState.getLong(DEMO_POST_ID).takeIf { savedInstanceState.containsKey(DEMO_POST_ID) }
@@ -156,7 +158,7 @@ class MainActivity : ComponentActivity() {
                     site, username, fields.getOrNull(5)?.toLongOrNull(), token, type, CustomPostFilter.valueOf(filter),
                 )
             }
-        posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft)
+        posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft, mediaDetail)
         setContent {
             val dark = when (posting.appearance) {
                 AppAppearance.System -> isSystemInDarkTheme()
@@ -220,6 +222,7 @@ class MainActivity : ComponentActivity() {
                 arrayListOf(draft.siteId, draft.username, draft.token, draft.typeSlug, draft.filter.name, draft.userId?.toString().orEmpty()),
             )
         }
+        posting.mediaDetailLocation()?.let { outState.putBundle(MEDIA_DETAIL_DRAFT, it.toBundle()) }
     }
 }
 
