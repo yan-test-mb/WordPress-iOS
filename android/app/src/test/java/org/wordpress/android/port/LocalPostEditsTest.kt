@@ -175,6 +175,26 @@ class LocalPostEditsTest {
     }
 
     @Test
+    fun retryRechecksTheRemoteBeforeDiscardingTheLocalEdit() {
+        val original = posts.open(7)
+        posts.failure = IOException()
+        sync.save(posts, original, original.title, "Local body", draft)
+        posts.failure = null
+        val firstRemote = original.copy(body = "First remote edit", modifiedGmt = newer)
+        posts.server[7] = firstRemote
+        assertEquals(firstRemote, sync.open(posts, 7).conflict?.remote)
+
+        val latestRemote = firstRemote.copy(body = "Latest remote edit", modifiedGmt = newer.plusSeconds(1))
+        posts.server[7] = latestRemote
+        val refreshed = checkNotNull(sync.open(posts, 7).conflict)
+        val chosen = sync.resolve(posts, refreshed, keepLocal = false)
+
+        assertEquals(PostSyncResult(latestRemote), chosen)
+        assertEquals(0, posts.uploads)
+        assertTrue(edits.list(posts.offlineEditsKey).isEmpty())
+    }
+
+    @Test
     fun publishingOptionsSurviveReloadAndSubsequentOfflineEdits() {
         val original = posts.open(7).copy(sticky = true, dateGmt = newer)
         posts.server[7] = original

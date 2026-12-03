@@ -434,12 +434,6 @@ class PostingViewModel internal constructor(
     }
 
     fun retryPost(id: Long) {
-        if (state.busy) return
-        val knownConflict = state.postConflicts[id]
-        if (knownConflict != null) {
-            state = state.copy(conflict = knownConflict, error = null)
-            return
-        }
         val posts = repository ?: return
         work(
             load = { offline.open(posts, id) },
