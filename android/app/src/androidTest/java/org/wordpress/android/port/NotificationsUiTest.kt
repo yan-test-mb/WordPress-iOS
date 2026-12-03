@@ -1,21 +1,37 @@
 package org.wordpress.android.port
 
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeRight
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.util.concurrent.atomic.AtomicReference
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -67,7 +83,9 @@ class NotificationsUiTest {
         val composer = compose.onNode(replyField)
         composer.performScrollTo().assertIsEnabled().performTextReplacement("First reply")
         composer.assertTextContains("First reply")
-        compose.onNodeWithText("Reply").performScrollTo().assertIsEnabled().performClick()
+        // Use the Compose action so the soft keyboard does not intercept the tap.
+        compose.onNodeWithText("Reply").performScrollTo().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
 
         compose.waitUntil("reply was sent and the composer reset", 5_000) {
             compose.onAllNodes(hasText("Reply sent.")).fetchSemanticsNodes().size == 1 &&
@@ -80,7 +98,160 @@ class NotificationsUiTest {
         compose.onNode(hasSetTextAction() and hasText("Second reply")).assertExists()
     }
 
+    @Test
+    fun inboxGroupsByDateAndPullsToRefresh() {
+        openDemoInbox()
+        compose.onNodeWithText("Today").assertIsDisplayed()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Yesterday"))
+        compose.onNodeWithText("Yesterday").assertIsDisplayed()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Refresh"))
+        compose.onNode(hasScrollToNodeAction()).performTouchInput { swipeDown() }
+        val refresh = hasText("Refresh")
+        compose.waitUntil("pull starts refresh", 3_000) {
+            compose.onAllNodes(refresh and isNotEnabled()).fetchSemanticsNodes().size == 1
+        }
+        compose.waitUntil("pull completes refresh", 5_000) {
+            compose.onAllNodes(refresh and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithText("Today").assertIsDisplayed()
+    }
+
+    @Test
+    fun buttonAndPullRefreshClearRecentlyReadRowsFromUnread() {
+        openDemoInbox()
+        compose.onNode(hasText("Unread") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performClick()
+        val list = compose.onNode(hasScrollToNodeAction())
+        val refresh = compose.onNodeWithText("Refresh")
+        val first = "Amechie Ajimobi and 5 others liked your post My Top 10 Pastry Recipes"
+        val second = "Kate Williams posted on Kate's Kitchen: French Toast Four Different Ways"
+        for ((subject, pull) in listOf(first to false, second to true)) {
+            list.performScrollToNode(hasText(subject))
+            compose.onNodeWithText(subject).performClick()
+            compose.onNodeWithText("Back to notifications").performClick()
+            compose.onNodeWithText(subject).assertIsDisplayed()
+            list.performScrollToNode(hasText("Refresh"))
+            if (pull) list.performTouchInput { swipeDown() } else refresh.performClick()
+            compose.waitUntil("read row disappears after refresh", 5_000) {
+                compose.onAllNodes(hasText(subject)).fetchSemanticsNodes().isEmpty() &&
+                    compose.onAllNodes(hasText("Refresh") and isEnabled()).fetchSemanticsNodes().size == 1
+            }
+        }
+    }
+
+    @Test
+    fun leadingSwipeTogglesReadBothWaysWithoutOpeningDetails() {
+        openDemoInbox()
+        val subject = "Amechie Ajimobi and 5 others liked your post My Top 10 Pastry Recipes"
+        val row = compose.onNodeWithText(subject)
+        fun swipeAction(label: String) = SemanticsMatcher("has swipe action $label") {
+            it.config.getOrElse(SemanticsActions.CustomActions) { emptyList() }.any { action -> action.label == label }
+        }
+        for ((before, after) in listOf("Mark Read" to "Mark Unread", "Mark Unread" to "Mark Read")) {
+            compose.onNode(hasText(subject) and swipeAction(before)).assertIsDisplayed()
+            row.performTouchInput { swipeRight() }
+            compose.waitUntil("swipe changes to $after", 5_000) {
+                compose.onAllNodes(hasText(subject) and swipeAction(after)).fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithText("Notifications").assertIsDisplayed()
+        }
+        row.performClick()
+        compose.onNodeWithText("6 Likes").assertIsDisplayed()
+    }
+
+    @Test
+    fun commentCanBeMovedToTrash() {
+        moderateComment("Move to Trash") {
+            compose.onNodeWithText("In Trash").performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun commentCanBeMarkedAsSpam() {
+        moderateComment("Spam") {
+            compose.onNodeWithText("Spam").performScrollTo().assertIsSelected()
+        }
+    }
+
+    @Test
+    fun commentStatusStaysPendingAcrossRefreshesUntilApprovedEvenIfTheNoteIsStale() {
+        val approvedNote = """
+            {"notes":[{"id":1,"type":"comment","unread":false,
+              "body":[{"type":"comment","meta":{"ids":{"site":1,"comment":2}},
+              "actions":{"approve-comment":true,"spam-comment":false}}]}]}
+        """.trimIndent()
+        val serverStatus = AtomicReference("approved")
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = when (request.url.encodedPath) {
+                "/rest/v1.1/notifications/" -> approvedNote
+                "/rest/v1.1/sites/1/comments/2" -> {
+                    if (request.method == "POST") {
+                        val body = Buffer()
+                        checkNotNull(request.body).writeTo(body)
+                        serverStatus.set(JSONObject(body.readUtf8()).getString("status"))
+                    }
+                    """{"status":"${serverStatus.get()}"}"""
+                }
+                else -> error("Unexpected request path: ${request.url.encodedPath}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody()).build()
+        }.build()
+        val inbox = NotificationsViewModel { WordPressNotifications(it, client = client) }
+        compose.runOnIdle { inbox.enter(isDemo = false, accessToken = { "test-token" }) }
+        compose.waitUntil(5_000) { !inbox.state.busy && inbox.state.notes.size == 1 }
+        compose.runOnIdle {
+            inbox.open(inbox.state.notes.single())
+            inbox.moderate(CommentModeration.Spam)
+        }
+        compose.waitUntil(5_000) { !inbox.state.busy && inbox.state.selected?.comment?.moderation == CommentModeration.Spam }
+        compose.runOnIdle { inbox.back() }
+        compose.waitUntil(5_000) {
+            !inbox.state.busy && inbox.state.notes.single().comment?.moderation == CommentModeration.Spam
+        }
+        serverStatus.set("unapproved")
+        repeat(2) {
+            compose.runOnIdle { inbox.refresh() }
+            compose.waitUntil(5_000) {
+                !inbox.state.busy && inbox.state.notes.single().comment?.let { it.approved == false && it.moderation == null } == true
+            }
+        }
+        compose.runOnIdle {
+            inbox.open(inbox.state.notes.single())
+            inbox.setApproval(true)
+        }
+        compose.waitUntil(5_000) { !inbox.state.busy && serverStatus.get() == "approved" }
+        compose.runOnIdle { inbox.close() }
+    }
+
+    private fun moderateComment(action: String, assertModerated: () -> Unit) {
+        val subject = "Reyansh Pawar commented on My Top 10 Pastry Recipes"
+        openDemoNotification(subject)
+        compose.onNodeWithText("STATUS").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(action).performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil("moderation completes", 5_000) {
+            compose.onAllNodes(hasText("Approved") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        assertModerated()
+        compose.onNodeWithText("Move to Trash").assertDoesNotExist()
+        compose.onNodeWithText("Back to notifications").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(subject))
+        compose.onNodeWithText(subject).performClick()
+        assertModerated()
+        compose.onNodeWithText("Approved").performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil("comment is restored", 5_000) {
+            compose.onAllNodes(hasText("Move to Trash")).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithText("Approved").performScrollTo().assertIsSelected()
+    }
+
     private fun openDemoNotification(subject: String) {
+        openDemoInbox()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(subject))
+        compose.onNodeWithText(subject).assertIsDisplayed().performClick()
+    }
+
+    private fun openDemoInbox() {
         compose.onNodeWithText("Try demo").performScrollTo().performClick()
         compose.waitUntil("demo dashboard is ready", 5_000) {
             compose.onAllNodes(hasText("Posts") and isEnabled()).fetchSemanticsNodes().size == 1
@@ -94,7 +265,5 @@ class NotificationsUiTest {
             compose.onAllNodes(hasText("Refresh") and isEnabled()).fetchSemanticsNodes().size == 1 &&
                 compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
         }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(subject))
-        compose.onNodeWithText(subject).assertIsDisplayed().performClick()
     }
 }

@@ -250,6 +250,9 @@ class WordPressPosts private constructor(
         if (options.password != null && options.password != (previous?.password ?: "")) {
             params.put("password", options.password)
         }
+        if (options.featuredMediaId != null && options.featuredMediaId != (previous?.featuredMediaId ?: 0L)) {
+            params.put("featured_media", options.featuredMediaId)
+        }
 
         if (previous != null && params.length() == 0) return open(previous.id)
         return parsePost(JSONObject(request(
@@ -380,7 +383,7 @@ class WordPressPosts private constructor(
         private fun noRedirects(client: OkHttpClient): OkHttpClient =
             client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
-        private fun requireSiteUrl(site: String): HttpUrl {
+        internal fun requireSiteUrl(site: String): HttpUrl {
             val input = site.trim()
             val url = (if ("://" in input) input else "https://$input").toHttpUrlOrNull()
             require(url != null && url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.fragment == null) {
@@ -443,6 +446,7 @@ class WordPressPosts private constructor(
                 pingStatus = data.optString("ping_status", "open").ifBlank { "open" },
                 password = if (isEditable) data.optString("password", "") else "",
                 siteDate = if (data.isNull("date")) null else parseSiteDate(data.getString("date")),
+                featuredMediaId = data.optLong("featured_media", 0L).coerceAtLeast(0L),
             )
         }
 
