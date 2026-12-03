@@ -26,6 +26,7 @@ data class Post(
     val modifiedGmt: Instant? = null,
     val hasOfflineChanges: Boolean = false,
     val siteDate: LocalDateTime? = null,
+    val featuredMediaId: Long = 0L,
 ) {
     val isScheduled: Boolean get() = status == "future"
 }
@@ -49,6 +50,7 @@ data class PostSaveOptions(
     val pingStatus: String? = null,
     val password: String? = null,
     val explicitlySticksWithPassword: Boolean = false,
+    val featuredMediaId: Long? = null,
 )
 
 data class PostPage(val posts: List<Post>, val hasMore: Boolean = false, val canCreatePost: Boolean? = null)
@@ -105,6 +107,7 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
                 commentStatus = post.optString("comment_status", "open"),
                 pingStatus = post.optString("ping_status", "open"),
                 password = post.optString("password", ""),
+                featuredMediaId = post.optLong("featured_media", 0L).coerceAtLeast(0L),
             )
         }
     }
@@ -150,6 +153,7 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
             commentStatus = options.commentStatus ?: current?.commentStatus ?: "open",
             pingStatus = options.pingStatus ?: current?.pingStatus ?: "open",
             password = options.password ?: current?.password ?: "",
+            featuredMediaId = options.featuredMediaId ?: current?.featuredMediaId ?: 0L,
         )
         val saved = JSONArray()
         (listOf(post) + posts.filterNot { it.id == post.id }).forEach {
@@ -166,7 +170,8 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
                     .put("format", it.format)
                     .put("comment_status", it.commentStatus)
                     .put("ping_status", it.pingStatus)
-                    .put("password", it.password),
+                    .put("password", it.password)
+                    .put("featured_media", it.featuredMediaId),
             )
         }
         val edit = storage.edit().putString("posts", saved.toString())

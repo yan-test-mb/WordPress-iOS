@@ -467,6 +467,57 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun parsesSetsAndClearsFeaturedMediaWithMinimalDiff() {
+        val writes = mutableListOf<JSONObject>()
+        var currentFeatured = 15L
+        val transport = transport { request ->
+            if (request.method == "POST") {
+                val buffer = Buffer()
+                checkNotNull(request.body).writeTo(buffer)
+                val body = JSONObject(buffer.readUtf8())
+                writes += body
+                if (body.has("featured_media")) {
+                    currentFeatured = body.getLong("featured_media")
+                }
+            }
+            val response = if (request.url.encodedPath.endsWith("/users/me")) {
+                """{"id":1}"""
+            } else {
+                """
+                {
+                  "id": 9,
+                  "status": "draft",
+                  "title": {"raw": "My Post", "rendered": "My Post"},
+                  "content": {"raw": "<!-- wp:paragraph --><p>Body</p><!-- /wp:paragraph -->", "rendered": "<p>Body</p>"},
+                  "featured_media": $currentFeatured
+                }
+                """.trimIndent()
+            }
+            reply(request, 200, response)
+        }
+        val posts = WordPressPosts.connect("https://example.org", "writer", "token", transport)
+        val opened = posts.open(9)
+        assertEquals(15L, opened.featuredMediaId)
+
+        // Saving with the same featured_media omits the field
+        posts.save(opened, "Renamed", opened.body, PostSaveOptions(featuredMediaId = 15L))
+        assertEquals(1, writes.size)
+        assertFalse(writes[0].has("featured_media"))
+
+        // Replacing featured_media sends the new media ID
+        val updated = posts.save(opened, opened.title, opened.body, PostSaveOptions(featuredMediaId = 42L))
+        assertEquals(2, writes.size)
+        assertEquals(42L, writes[1].getLong("featured_media"))
+        assertEquals(42L, updated.featuredMediaId)
+
+        // Removing featured_media sends 0 explicitly
+        val cleared = posts.save(updated, updated.title, updated.body, PostSaveOptions(featuredMediaId = 0L))
+        assertEquals(3, writes.size)
+        assertEquals(0L, writes[2].getLong("featured_media"))
+        assertEquals(0L, cleared.featuredMediaId)
+    }
+
+    @Test
     fun fallsBackToQueryStyleRestRootForSubdirectorySite() {
         val routes = mutableListOf<String?>()
         val transport = transport { request ->

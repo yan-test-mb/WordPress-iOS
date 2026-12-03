@@ -477,13 +477,15 @@ class PostingViewModel internal constructor(
         loadPosts()
     }
 
+    internal fun currentMediaRepository(): MediaRepository? = when (val posts = activeSession?.posts) {
+        is WordPressPosts -> posts.mediaRepository()
+        is DemoPosts -> demoMedia
+        else -> null
+    }
+
     fun openMedia() {
         if (state.screen != Screen.Posts || state.busy) return
-        val media = when (val posts = activeSession?.posts) {
-            is WordPressPosts -> posts.mediaRepository()
-            is DemoPosts -> demoMedia
-            else -> return
-        }
+        val media = currentMediaRepository() ?: return
         showMedia(media)
     }
 

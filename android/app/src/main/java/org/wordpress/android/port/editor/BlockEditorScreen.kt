@@ -1,6 +1,9 @@
 package org.wordpress.android.port.editor
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +28,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -35,10 +39,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -48,10 +54,17 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.wordpress.android.port.MediaItem
+import org.wordpress.android.port.MediaRepository
 import org.wordpress.android.port.Post
 import org.wordpress.android.port.PostEditDraft
 import org.wordpress.android.port.PostSaveOptions
 import org.wordpress.android.port.R
+import org.wordpress.android.port.mediaUpload
 import org.wordpress.android.port.postEditDraftSaver
 
 @Composable
@@ -60,6 +73,7 @@ internal fun BlockEditorScreen(
     busy: Boolean,
     back: () -> Unit,
     save: (String, String, PostSaveOptions) -> Unit,
+    mediaRepository: MediaRepository? = null,
 ) {
     val initialTitle = post?.title.orEmpty()
     val initialBody = post?.body.orEmpty()
@@ -88,7 +102,14 @@ internal fun BlockEditorScreen(
     var showPreview by remember { mutableStateOf(false) }
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
+    var imageSitePickerBlockId by remember { mutableStateOf<String?>(null) }
+    var deviceUploadBlockId by rememberSaveable(post?.id) { mutableStateOf<String?>(null) }
+    var uploadingBlockImage by remember { mutableStateOf(false) }
+    var mediaUploadError by remember { mutableStateOf<String?>(null) }
     var publishOverrideStatus by rememberSaveable(post?.id) { mutableStateOf<String?>(null) }
+
+    val resolver = LocalContext.current.contentResolver
+    val scope = rememberCoroutineScope()
 
     val syncBlocks = { nextBlocks: List<EditorBlock>, recordUndo: Boolean ->
         if (recordUndo) {
@@ -99,6 +120,45 @@ internal fun BlockEditorScreen(
         blocks = nextBlocks
         val serialized = serializeEditorBlocks(nextBlocks)
         draft = draft.copy(body = serialized)
+    }
+
+    val applyPickedImageToBlock: (String, MediaItem) -> Unit = { targetId, item ->
+        val idx = blocks.indexOfFirst { it.id == targetId }
+        if (idx >= 0) {
+            val current = blocks[idx] as? EditorBlock.Image
+            if (current != null) {
+                val updated = current.copy(
+                    mediaId = item.id,
+                    url = item.sourceUrl ?: item.thumbnail.orEmpty(),
+                    alt = item.metadata.altText,
+                    caption = item.metadata.caption,
+                    originalRaw = null,
+                )
+                val next = blocks.toMutableList().apply { set(idx, updated) }
+                syncBlocks(next, true)
+            }
+        }
+    }
+
+    val deviceImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val targetId = deviceUploadBlockId
+        deviceUploadBlockId = null
+        val repo = mediaRepository
+        if (uri == null || targetId == null || repo == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            uploadingBlockImage = true
+            mediaUploadError = null
+            try {
+                val uploaded = withContext(Dispatchers.IO) { repo.upload(resolver.mediaUpload(uri)) }
+                applyPickedImageToBlock(targetId, uploaded)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                mediaUploadError = mediaErrorMessage(failure)
+            } finally {
+                uploadingBlockImage = false
+            }
+        }
     }
 
     val currentBody = draft.body
@@ -133,6 +193,7 @@ internal fun BlockEditorScreen(
             password = if (effectiveStatus == "private") "" else settings.password,
             explicitlySticksWithPassword = settings.sticky && settings.password.isNotBlank() &&
                 initialSettings.sticky && initialSettings.password.isBlank() && effectiveStatus != "private",
+            featuredMediaId = settings.featuredMediaId,
         )
     }
 
@@ -310,6 +371,12 @@ internal fun BlockEditorScreen(
                 enabled = !busy,
             )
         } else {
+            if (uploadingBlockImage) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            mediaUploadError?.let { message ->
+                Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
             blocks.forEachIndexed { index, block ->
                 val isSelected = selectedBlockId == block.id
                 BlockCard(
@@ -317,11 +384,21 @@ internal fun BlockEditorScreen(
                     index = index,
                     totalCount = blocks.size,
                     selected = isSelected,
-                    busy = busy,
+                    busy = busy || uploadingBlockImage,
+                    canPickMedia = mediaRepository != null,
                     onSelect = { selectedBlockId = block.id },
                     onUpdate = { updated ->
                         val next = blocks.toMutableList().apply { set(index, updated) }
                         syncBlocks(next, false)
+                    },
+                    onPickSiteImage = {
+                        mediaUploadError = null
+                        imageSitePickerBlockId = block.id
+                    },
+                    onPickDeviceImage = {
+                        mediaUploadError = null
+                        deviceUploadBlockId = block.id
+                        deviceImagePicker.launch(arrayOf("image/*"))
                     },
                     onMoveUp = {
                         if (index > 0) {
@@ -427,6 +504,7 @@ internal fun BlockEditorScreen(
         PostSettingsDialog(
             initial = draft.settings,
             savedSettings = initialSettings,
+            mediaRepository = mediaRepository,
             onApply = { updated ->
                 draft = draft.copy(settings = updated)
                 showSettings = false
@@ -436,8 +514,8 @@ internal fun BlockEditorScreen(
     }
 
     if (showPreview) {
-        val rendered = remember(currentBody) {
-            HtmlCompat.fromHtml(currentBody, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+        val previewBlocks = remember(currentBody, draft.codeMode, blocks) {
+            if (draft.codeMode) GutenbergCodec.parse(currentBody) else blocks
         }
         AlertDialog(
             onDismissRequest = { showPreview = false },
@@ -450,11 +528,60 @@ internal fun BlockEditorScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     HorizontalDivider()
-                    Text(rendered.ifBlank { "This post has no content." }, style = MaterialTheme.typography.bodyMedium)
+                    if (previewBlocks.isEmpty() || currentBody.isBlank()) {
+                        Text("This post has no content.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        previewBlocks.forEach { block ->
+                            when (block) {
+                                is EditorBlock.Image -> {
+                                    EditorImagePreview(url = block.url, alt = block.alt)
+                                    val captionOrAlt = block.caption.ifBlank { block.alt }
+                                    if (captionOrAlt.isNotBlank()) {
+                                        Text(
+                                            captionOrAlt,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    } else if (block.url.isNotBlank()) {
+                                        Text(
+                                            block.url,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                is EditorBlock.Separator -> HorizontalDivider(thickness = 2.dp)
+                                else -> {
+                                    val blockHtml = GutenbergCodec.serialize(listOf(block))
+                                    val rendered = HtmlCompat.fromHtml(blockHtml, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+                                    if (rendered.isNotBlank()) {
+                                        Text(rendered, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { showPreview = false }) { Text("Close") } },
         )
+    }
+
+    imageSitePickerBlockId?.let { targetId ->
+        val repo = mediaRepository
+        if (repo != null) {
+            SiteMediaPickerDialog(
+                mediaRepository = repo,
+                title = "Choose image from Site Media",
+                onSelect = { item ->
+                    applyPickedImageToBlock(targetId, item)
+                    imageSitePickerBlockId = null
+                },
+                onDismiss = { imageSitePickerBlockId = null },
+            )
+        } else {
+            imageSitePickerBlockId = null
+        }
     }
 
     transformBlockId?.let { targetId ->
@@ -552,6 +679,10 @@ internal fun BlockEditorScreen(
         val confirmSettings = draft.settings.copy(status = statusToConfirm)
         PrepublishingDialog(
             settings = confirmSettings,
+            mediaRepository = mediaRepository,
+            onFeaturedMediaChange = { mediaId ->
+                draft = draft.copy(settings = draft.settings.copy(featuredMediaId = mediaId))
+            },
             onEditSettings = {
                 draft = draft.copy(confirmPublish = false, settings = confirmSettings)
                 publishOverrideStatus = null
@@ -577,8 +708,11 @@ private fun BlockCard(
     totalCount: Int,
     selected: Boolean,
     busy: Boolean,
+    canPickMedia: Boolean,
     onSelect: () -> Unit,
     onUpdate: (EditorBlock) -> Unit,
+    onPickSiteImage: () -> Unit,
+    onPickDeviceImage: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onDuplicate: () -> Unit,
@@ -643,7 +777,7 @@ private fun BlockCard(
                 is EditorBlock.Paragraph -> {
                     OutlinedTextField(
                         value = block.text,
-                        onValueChange = { onUpdate(block.copy(text = it, originalRaw = null)) },
+                        onValueChange = { if (it != block.text) onUpdate(block.copy(text = it, originalRaw = null)) },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(if (index == 0) "Content" else "Paragraph") },
                         placeholder = { Text("Start writing…") },
@@ -660,7 +794,7 @@ private fun BlockCard(
                             (1..6).forEach { level ->
                                 FilterChip(
                                     selected = block.level == level,
-                                    onClick = { onUpdate(block.copy(level = level, originalRaw = null)) },
+                                    onClick = { if (level != block.level) onUpdate(block.copy(level = level, originalRaw = null)) },
                                     label = { Text("H$level") },
                                 )
                             }
@@ -668,7 +802,7 @@ private fun BlockCard(
                     }
                     OutlinedTextField(
                         value = block.text,
-                        onValueChange = { onUpdate(block.copy(text = it, originalRaw = null)) },
+                        onValueChange = { if (it != block.text) onUpdate(block.copy(text = it, originalRaw = null)) },
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text("Heading") },
                         textStyle = when (block.level) {
@@ -684,20 +818,23 @@ private fun BlockCard(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
                                 selected = !block.ordered,
-                                onClick = { onUpdate(block.copy(ordered = false, originalRaw = null)) },
+                                onClick = { if (block.ordered) onUpdate(block.copy(ordered = false, originalRaw = null)) },
                                 label = { Text("Bulleted") },
                             )
                             FilterChip(
                                 selected = block.ordered,
-                                onClick = { onUpdate(block.copy(ordered = true, originalRaw = null)) },
+                                onClick = { if (!block.ordered) onUpdate(block.copy(ordered = true, originalRaw = null)) },
                                 label = { Text("Numbered") },
                             )
                         }
                     }
+                    val joinedItems = block.items.joinToString("\n")
                     OutlinedTextField(
-                        value = block.items.joinToString("\n"),
+                        value = joinedItems,
                         onValueChange = { value ->
-                            onUpdate(block.copy(items = value.split("\n"), originalRaw = null))
+                            if (value != joinedItems) {
+                                onUpdate(block.copy(items = value.split("\n"), originalRaw = null))
+                            }
                         },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(if (block.ordered) "Numbered items (one per line)" else "List items (one per line)") },
@@ -717,7 +854,7 @@ private fun BlockCard(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = block.text,
-                                onValueChange = { onUpdate(block.copy(text = it, originalRaw = null)) },
+                                onValueChange = { if (it != block.text) onUpdate(block.copy(text = it, originalRaw = null)) },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("Quote") },
                                 minLines = 2,
@@ -725,7 +862,7 @@ private fun BlockCard(
                             )
                             OutlinedTextField(
                                 value = block.citation,
-                                onValueChange = { onUpdate(block.copy(citation = it, originalRaw = null)) },
+                                onValueChange = { if (it != block.citation) onUpdate(block.copy(citation = it, originalRaw = null)) },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("Citation (optional)") },
                                 singleLine = true,
@@ -737,7 +874,7 @@ private fun BlockCard(
                 is EditorBlock.Code -> {
                     OutlinedTextField(
                         value = block.code,
-                        onValueChange = { onUpdate(block.copy(code = it, originalRaw = null)) },
+                        onValueChange = { if (it != block.code) onUpdate(block.copy(code = it, originalRaw = null)) },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Code") },
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
@@ -753,9 +890,25 @@ private fun BlockCard(
                     )
                 }
                 is EditorBlock.Image -> {
+                    if (canPickMedia) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            OutlinedButton(onClick = onPickSiteImage, enabled = !busy) {
+                                Text("Site Media")
+                            }
+                            OutlinedButton(onClick = onPickDeviceImage, enabled = !busy) {
+                                Text("From device")
+                            }
+                        }
+                    }
+                    if (block.url.isNotBlank()) {
+                        EditorImagePreview(url = block.url, alt = block.alt)
+                    }
                     OutlinedTextField(
                         value = block.url,
-                        onValueChange = { onUpdate(block.copy(url = it, originalRaw = null)) },
+                        onValueChange = { if (it != block.url) onUpdate(block.copy(url = it, originalRaw = null)) },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Image URL") },
                         placeholder = { Text("https://example.com/photo.jpg") },
@@ -764,7 +917,7 @@ private fun BlockCard(
                     )
                     OutlinedTextField(
                         value = block.alt,
-                        onValueChange = { onUpdate(block.copy(alt = it, originalRaw = null)) },
+                        onValueChange = { if (it != block.alt) onUpdate(block.copy(alt = it, originalRaw = null)) },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Alt text") },
                         singleLine = true,
@@ -772,7 +925,7 @@ private fun BlockCard(
                     )
                     OutlinedTextField(
                         value = block.caption,
-                        onValueChange = { onUpdate(block.copy(caption = it, originalRaw = null)) },
+                        onValueChange = { if (it != block.caption) onUpdate(block.copy(caption = it, originalRaw = null)) },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Caption (optional)") },
                         singleLine = true,
