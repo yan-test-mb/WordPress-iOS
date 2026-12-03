@@ -1,6 +1,7 @@
 package org.wordpress.android.port
 
 import java.time.Instant
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal fun Post.offlineSettings() = PostSaveOptions(
@@ -13,6 +14,9 @@ internal fun Post.offlineSettings() = PostSaveOptions(
     commentStatus = commentStatus,
     pingStatus = pingStatus,
     password = password,
+    categoryIds = categoryIds,
+    tagIds = tagIds,
+    authorId = authorId,
     featuredMediaId = featuredMediaId,
 )
 
@@ -30,6 +34,9 @@ internal fun PostSaveOptions.changesFrom(previous: PostSaveOptions): PostSaveOpt
         commentStatus = commentStatus.takeUnless { it == previous.commentStatus },
         pingStatus = pingStatus.takeUnless { it == previous.pingStatus },
         password = password.takeUnless { it == previous.password },
+        categoryIds = categoryIds.takeUnless { it == previous.categoryIds },
+        tagIds = tagIds.takeUnless { it == previous.tagIds },
+        authorId = authorId.takeUnless { it == previous.authorId },
         featuredMediaId = featuredMediaId.takeUnless { it == (previous.featuredMediaId ?: 0L) },
     )
 }
@@ -45,6 +52,9 @@ internal fun PostSaveOptions.overlay(newer: PostSaveOptions) = PostSaveOptions(
     commentStatus = newer.commentStatus ?: commentStatus,
     pingStatus = newer.pingStatus ?: pingStatus,
     password = newer.password ?: password,
+    categoryIds = newer.categoryIds ?: categoryIds,
+    tagIds = newer.tagIds ?: tagIds,
+    authorId = newer.authorId ?: authorId,
     explicitlySticksWithPassword = (newer.sticky ?: sticky) == true &&
         !(newer.password ?: password).isNullOrBlank() &&
         (newer.explicitlySticksWithPassword || explicitlySticksWithPassword),
@@ -62,6 +72,9 @@ internal fun PostSaveOptions.encode(): JSONObject = JSONObject()
     .put("commentStatus", commentStatus)
     .put("pingStatus", pingStatus)
     .put("password", password)
+    .put("categories", categoryIds?.let(::JSONArray))
+    .put("tags", tagIds?.let(::JSONArray))
+    .put("author", authorId)
     .put("explicitlySticksWithPassword", explicitlySticksWithPassword)
     .put("featuredMediaId", featuredMediaId)
 
@@ -76,6 +89,9 @@ internal fun JSONObject.decodePostOptions() = PostSaveOptions(
     commentStatus = optionalString("commentStatus"),
     pingStatus = optionalString("pingStatus"),
     password = optionalString("password"),
+    categoryIds = optJSONArray("categories")?.ids(),
+    tagIds = optJSONArray("tags")?.ids(),
+    authorId = optLong("author").takeIf { it > 0 },
     explicitlySticksWithPassword = optBoolean("explicitlySticksWithPassword"),
     featuredMediaId = if (isNull("featuredMediaId") || !has("featuredMediaId")) null else getLong("featuredMediaId"),
 )

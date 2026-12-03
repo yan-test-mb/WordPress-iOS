@@ -205,6 +205,24 @@ class LocalPostEditsTest {
     }
 
     @Test
+    fun conflictingOrganizationEditsOpenTheConflictResolver() {
+        val original = posts.open(7).copy(categoryIds = listOf(1), tagIds = listOf(2), authorId = 3)
+        posts.server[7] = original
+        posts.failure = IOException()
+        val options = PostSaveOptions(categoryIds = emptyList(), tagIds = listOf(4, 5), authorId = 6)
+        sync.save(posts, original, original.title, original.body, options)
+        posts.failure = null
+        val local = original.copy(categoryIds = emptyList(), tagIds = listOf(5, 4), authorId = 6, modifiedGmt = newer)
+        val competing = listOf(local.copy(categoryIds = listOf(7)), local.copy(tagIds = listOf(8)), local.copy(authorId = 9))
+        for (remote in competing) {
+            posts.server[7] = remote
+            assertEquals(remote, sync.open(posts, 7).conflict?.remote)
+        }
+        posts.server[7] = local
+        assertNull(sync.open(posts, 7).conflict)
+    }
+
+    @Test
     fun httpSaveFailureIsNotReportedAsAnOfflineSave() {
         posts.failure = WordPressRequestException(403)
         assertThrows(WordPressRequestException::class.java) {
@@ -328,7 +346,7 @@ class LocalPostEditsTest {
         val restarted = OfflinePostSync(LocalPostEdits(storage))
         val preview = restarted.open(posts, 7).post
         assertEquals(
-            options.copy(dateGmt = null, clearDateGmt = false),
+            options.copy(dateGmt = null, clearDateGmt = false, categoryIds = emptyList(), tagIds = emptyList()),
             preview.offlineSettings(),
         )
         restarted.save(posts, preview, preview.title, "Second edit", PostSaveOptions(excerpt = ""))
@@ -336,6 +354,20 @@ class LocalPostEditsTest {
         posts.failure = null
         restarted.open(posts, 7)
         assertEquals(options.copy(excerpt = null, sticky = null), posts.uploadedOptions)
+    }
+
+    @Test
+    fun unchangedEmptyTaxonomiesAreNotUploadedAfterOfflineEdit() {
+        val original = posts.open(7)
+        posts.failure = IOException()
+        sync.save(
+            posts, original, original.title, "Local edit",
+            PostSaveOptions(categoryIds = emptyList(), tagIds = emptyList()),
+        )
+        posts.failure = null
+        posts.server[7] = original.copy(categoryIds = listOf(2), tagIds = listOf(3), modifiedGmt = newer)
+        assertFalse(sync.open(posts, 7).post.hasOfflineChanges)
+        assertEquals(PostSaveOptions(), posts.uploadedOptions)
     }
 
     @Test
