@@ -63,6 +63,20 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun discoversViewableCustomTypesFromWordPressBeforeVisibilityWasAdded() {
+        val types = JSONObject("""
+            {
+              "book":{"name":"Books","slug":"book","rest_base":"books","viewable":true,"supports":{"editor":true}},
+              "internal":{"name":"Internal","viewable":false,"supports":{"editor":true}}
+            }
+        """.trimIndent())
+        val book = types.customPostTypes().single()
+        assertEquals("book", book.slug)
+        assertEquals("books", book.restBase)
+        assertEquals("wp/v2", book.restNamespace)
+    }
+
+    @Test
     fun customListsAndWritesUseTheRestBaseAndNamespaceEvenWithPlainPermalinks() {
         val expectedQueries = listOf("any:date:desc", "publish,private:date:desc", "draft,pending:modified:desc", "future:date:asc", "trash:date:desc")
         val queries = mutableListOf<String>()

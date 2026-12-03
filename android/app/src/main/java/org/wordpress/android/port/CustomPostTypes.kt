@@ -35,9 +35,9 @@ internal fun JSONObject.customPostTypes(): List<CustomPostType> =
         val slug = details.optString("slug", key)
         val supports = details.optJSONObject("supports") ?: return@mapNotNull null
         val features = supports.keys().asSequence().filter { supports.opt(it) != false && !supports.isNull(it) }.toSet()
+        val showUi = !details.has("visibility") || details.optJSONObject("visibility")?.optBoolean("show_ui") == true
         if (slug.isBlank() || slug in coreTypes || !details.optBoolean("viewable") ||
-            details.optJSONObject("visibility")?.optBoolean("show_ui") != true ||
-            "editor" !in features
+            !showUi || "editor" !in features
         ) return@mapNotNull null
 
         val restBase = details.optString("rest_base").ifBlank { slug }
