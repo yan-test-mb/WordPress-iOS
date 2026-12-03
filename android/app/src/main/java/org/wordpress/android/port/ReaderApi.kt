@@ -16,6 +16,7 @@ import org.json.JSONObject
 
 internal sealed interface ReaderFeed {
     data object Discover : ReaderFeed
+    data class DiscoverStream(val channel: ReaderDiscoverChannel) : ReaderFeed
     data object Following : ReaderFeed
     data object Liked : ReaderFeed
     data object Saved : ReaderFeed
@@ -27,6 +28,13 @@ internal sealed interface ReaderFeed {
     data object Subscriptions : ReaderFeed
 
     val requiresAccount: Boolean get() = this == Following || this == Liked || this == Saved || this == Subscriptions
+}
+
+internal enum class ReaderDiscoverChannel(val label: String) {
+    FreshlyPressed("Freshly Pressed"),
+    Latest("Latest"),
+    FirstPosts("First Posts"),
+    DailyPrompts("Daily Prompts"),
 }
 
 internal sealed interface ReaderSaveKey {
@@ -189,6 +197,10 @@ internal class ReaderApi(
 
     fun page(feed: ReaderFeed, token: String?, cursor: String? = null): ReaderPage {
         if (feed.requiresAccount && token.isNullOrBlank()) throw ReaderSignInRequired()
+        val channel = (feed as? ReaderFeed.DiscoverStream)?.channel
+        val cardsFeed = feed == ReaderFeed.Discover || channel == ReaderDiscoverChannel.Latest ||
+            channel == ReaderDiscoverChannel.FirstPosts
+        val tagSlug = (feed as? ReaderFeed.Tag)?.slug ?: "dailyprompt".takeIf { channel == ReaderDiscoverChannel.DailyPrompts }
         val (path, tag) = when (feed) {
             ReaderFeed.Discover -> "wpcom/v2/read/streams/discover" to null
             ReaderFeed.Following -> "rest/v1.2/read/following" to null
@@ -198,6 +210,12 @@ internal class ReaderApi(
             is ReaderFeed.Search -> (if (feed.sites) "rest/v1.1/read/feed" else "rest/v1.2/read/search") to null
             is ReaderFeed.Site -> feed.site.path to null
             ReaderFeed.Subscriptions -> "rest/v1.2/read/following/mine" to null
+            is ReaderFeed.DiscoverStream -> when (feed.channel) {
+                ReaderDiscoverChannel.FreshlyPressed -> "rest/v1.2/freshly-pressed" to null
+                ReaderDiscoverChannel.Latest -> "wpcom/v2/read/streams/discover" to null
+                ReaderDiscoverChannel.FirstPosts -> "wpcom/v2/read/streams/first-posts" to null
+                ReaderDiscoverChannel.DailyPrompts -> "rest/v1.2/read/tags" to tagSlug
+            }
             ReaderFeed.TagPicker, ReaderFeed.SearchPicker -> error("No Reader stream selected.")
         }
         val url = root.newBuilder().addPathSegments(path).apply {
@@ -210,15 +228,16 @@ internal class ReaderApi(
                     addQueryParameter("meta", "site,feed")
                 }
             }
-            if (feed == ReaderFeed.Discover) {
+            if (cardsFeed) {
                 addQueryParameter("count", PAGE_SIZE.toString())
+                if (channel != null) addQueryParameter("sort", "date")
                 if (cursor != null) addQueryParameter("page_handle", cursor)
             } else {
                 addQueryParameter("number", PAGE_SIZE.toString())
                 if (feed == ReaderFeed.Subscriptions) {
                     addQueryParameter("meta", "site,feed")
                     addQueryParameter("page", cursor ?: "1")
-                } else if (feed is ReaderFeed.Tag) {
+                } else if (tag != null) {
                     if (cursor != null) addQueryParameter("before", cursor)
                 } else if (feed == ReaderFeed.Saved) {
                     if (cursor != null) addQueryParameter("page_handle", cursor)
@@ -239,7 +258,7 @@ internal class ReaderApi(
             val nextOffset = (cursor?.toIntOrNull() ?: 0) + PAGE_SIZE
             return ReaderPage(emptyList(), nextOffset.toString().takeIf { nextOffset < response.optInt("total") }, sites)
         }
-        if (feed == ReaderFeed.Discover) {
+        if (cardsFeed) {
             val cards = response.getJSONArray("cards").readerObjects()
             val posts = cards.filter { it.string("type") == "post" }
                 .mapNotNull { it.optJSONObject("data")?.let(ReaderPost::fromJson) }
@@ -249,7 +268,7 @@ internal class ReaderApi(
             else response.getJSONArray("posts").readerObjects()
         val next = if (feed == ReaderFeed.Saved) {
             response.string("next_page_handle").takeIf { it.isNotBlank() && it != cursor }
-        } else if (raw.size < PAGE_SIZE) null else if (feed is ReaderFeed.Tag) {
+        } else if (raw.size < PAGE_SIZE) null else if (tag != null) {
             raw.last().string("tagged_on").ifBlank { raw.last().string("date") }
                 .takeIf { it.isNotBlank() && it != cursor }
         } else {

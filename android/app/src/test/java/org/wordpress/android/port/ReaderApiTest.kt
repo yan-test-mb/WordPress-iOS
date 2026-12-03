@@ -252,6 +252,27 @@ class ReaderApiTest {
         assertEquals("/rest/v1.2/read/sites/42/posts", server.takeRequest().requestUrl!!.encodedPath)
     }
 
+    @Test
+    fun discoverChannelsUseMatchingStreamsAndSorting() {
+        respond("""{"posts":[$article]}""")
+        respond("""{"cards":[],"next_page_handle":"next"}""")
+        respond("""{"cards":[]}""")
+        respond("""{"posts":[$article]}""")
+        for (channel in ReaderDiscoverChannel.entries) {
+            api.page(ReaderFeed.DiscoverStream(channel), null, "prior")
+        }
+        assertEquals("/rest/v1.2/freshly-pressed", server.takeRequest().requestUrl!!.encodedPath)
+        for (stream in listOf("discover", "first-posts")) {
+            val request = server.takeRequest().requestUrl!!
+            assertEquals("/wpcom/v2/read/streams/$stream", request.encodedPath)
+            assertEquals("date", request.queryParameter("sort"))
+            assertEquals("prior", request.queryParameter("page_handle"))
+        }
+        val prompts = server.takeRequest().requestUrl!!
+        assertEquals("/rest/v1.2/read/tags/dailyprompt/posts", prompts.encodedPath)
+        assertEquals("prior", prompts.queryParameter("before"))
+    }
+
     private fun respond(body: String) = server.enqueue(MockResponse().setBody(body))
 
     private val article = """{"ID":125073,"site_ID":70135762,"site_name":"Longreads",

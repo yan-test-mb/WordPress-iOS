@@ -195,6 +195,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
 private fun ReaderFeedPicker(feed: ReaderFeed, select: (ReaderFeed) -> Unit) {
     val showTags = feed == ReaderFeed.TagPicker || feed is ReaderFeed.Tag
     val showSearch = feed == ReaderFeed.SearchPicker || feed is ReaderFeed.Search
+    val showDiscover = feed == ReaderFeed.Discover || feed is ReaderFeed.DiscoverStream
     var tag by rememberSaveable { mutableStateOf((feed as? ReaderFeed.Tag)?.slug.orEmpty()) }
     var query by rememberSaveable { mutableStateOf((feed as? ReaderFeed.Search)?.query.orEmpty()) }
     var searchSites by rememberSaveable { mutableStateOf((feed as? ReaderFeed.Search)?.sites == true) }
@@ -206,11 +207,23 @@ private fun ReaderFeedPicker(feed: ReaderFeed, select: (ReaderFeed) -> Unit) {
             "Discover" to ReaderFeed.Discover, "Following" to ReaderFeed.Following,
             "Liked" to ReaderFeed.Liked, "Saved" to ReaderFeed.Saved,
         )) {
-            FilterChip(feed == stream, { select(stream) }, { Text(label) })
+            FilterChip(feed == stream || stream == ReaderFeed.Discover && showDiscover, { select(stream) }, { Text(label) })
         }
         FilterChip(showTags, { select(if (showTags) ReaderFeed.Discover else ReaderFeed.TagPicker) }, { Text("Tags") })
         FilterChip(showSearch, { select(if (showSearch) ReaderFeed.Discover else ReaderFeed.SearchPicker) }, { Text("Search") })
         FilterChip(feed == ReaderFeed.Subscriptions, { select(ReaderFeed.Subscriptions) }, { Text("Subscriptions") })
+    }
+    if (showDiscover) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FilterChip(feed == ReaderFeed.Discover, { select(ReaderFeed.Discover) }, { Text("For You") })
+            for (channel in ReaderDiscoverChannel.entries) {
+                val stream = ReaderFeed.DiscoverStream(channel)
+                FilterChip(feed == stream, { select(stream) }, { Text(channel.label) })
+            }
+        }
     }
     if (feed is ReaderFeed.Site) {
         Text(readerText(feed.site.title), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
