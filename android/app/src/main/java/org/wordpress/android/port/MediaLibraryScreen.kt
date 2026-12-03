@@ -85,10 +85,15 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     var caption by rememberSaveable(selected?.id, saved?.caption) { mutableStateOf(saved?.caption.orEmpty()) }
     var altText by rememberSaveable(selected?.id, saved?.altText) { mutableStateOf(saved?.altText.orEmpty()) }
     var confirmDiscard by rememberSaveable(selected?.id) { mutableStateOf(false) }
+    var confirmDiscardUploads by rememberSaveable { mutableStateOf(false) }
     val draft = MediaMetadata(title, caption, altText)
     val back = {
         if (!state.busy) {
-            if (saved != null && draft != saved) confirmDiscard = true else onBack()
+            when {
+                saved != null && draft != saved -> confirmDiscard = true
+                selected == null && state.uploads.isNotEmpty() -> confirmDiscardUploads = true
+                else -> onBack()
+            }
         }
     }
     BackHandler(onBack = back)
@@ -263,6 +268,22 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                 }
             }
         }
+    }
+    if (confirmDiscardUploads) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscardUploads = false },
+            title = { Text(stringResource(R.string.media_discard_uploads_title)) },
+            text = { Text(stringResource(R.string.media_discard_uploads_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscardUploads = false
+                    onBack()
+                }) { Text(stringResource(R.string.media_discard)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscardUploads = false }) { Text(stringResource(R.string.media_cancel)) }
+            },
+        )
     }
     if (confirmDiscard) {
         AlertDialog(

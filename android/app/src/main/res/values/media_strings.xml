@@ -47,6 +47,8 @@
     <string name="media_cancel">Cancel</string>
     <string name="media_save">Save</string>
     <string name="media_discard_title">Discard changes?</string>
+    <string name="media_discard_uploads_title">Discard pending uploads?</string>
+    <string name="media_discard_uploads_message">You can retry or remove these uploads if you stay in the media library.</string>
     <string name="media_discard_message">Your unsaved edits will be lost.</string>
     <string name="media_discard">Discard</string>
     <string name="media_keep_editing">Keep editing</string>

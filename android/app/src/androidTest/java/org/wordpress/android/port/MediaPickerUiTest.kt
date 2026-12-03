@@ -132,6 +132,9 @@ class MediaPickerUiTest {
             compose.waitUntil(5_000) {
                 library.state.uploads.count { it.status == MediaUploadStatus.Failed } == 2 && !library.state.busy
             }
+            compose.onNodeWithText("Back to posts").performClick()
+            compose.onNodeWithText("Discard pending uploads?").assertIsDisplayed()
+            compose.onNodeWithText("Cancel").performClick()
             compose.onNodeWithText("2 uploads failed").performClick()
             compose.onAllNodesWithText("Remove")[1].performClick()
             offline.set(false)
