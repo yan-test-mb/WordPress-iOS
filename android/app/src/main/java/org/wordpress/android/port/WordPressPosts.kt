@@ -29,10 +29,23 @@ class WordPressPosts private constructor(
     private val client: OkHttpClient,
     private val wordpressComId: Long? = null,
     private val listStatus: String = "any",
+    internal val userId: Long? = null,
 ) : Posts {
     val siteLabel: String get() = root.host
     internal val siteRoot: String get() = root.toString()
     private var scheduledCursor: ScheduledCursor? = null
+
+    internal val needsSelfHostedUserId: Boolean get() = wordpressComId == null && userId == null
+    override val offlineEditsKey: String?
+        get() = userId?.let { id -> "${wordpressComId?.let { "wordpress.com:$it" } ?: root}:user:$id" }
+
+    internal fun withVerifiedUser(): WordPressPosts = withVerifiedUser(signingIn = false)
+
+    private fun withVerifiedUser(signingIn: Boolean): WordPressPosts {
+        if (userId != null) return this
+        val verifiedId = JSONObject(request("users/me", "context" to "edit", signingIn = signingIn).body).getLong("id")
+        return WordPressPosts(root, authorization, client, wordpressComId, listStatus, verifiedId)
+    }
 
     internal fun mediaRepository(): MediaRepository =
         WordPressMedia(client, authorization, wordpressComId != null, ::siteEndpoint)
@@ -207,10 +220,16 @@ class WordPressPosts private constructor(
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
-        internal fun forWordPressCom(site: WordPressComSite, token: String, client: OkHttpClient): WordPressPosts =
+        internal fun forWordPressCom(
+            site: WordPressComSite,
+            token: String,
+            client: OkHttpClient,
+            userId: Long?,
+        ): WordPressPosts =
             WordPressPosts(
                 WordPressComOAuth.api, "Bearer $token", client, site.id,
                 listStatus = if (site.canEditPosts) "any" else "publish",
+                userId = userId,
             )
 
         fun connect(site: String, username: String, password: String, client: OkHttpClient = OkHttpClient()): WordPressPosts {
@@ -222,8 +241,7 @@ class WordPressPosts private constructor(
             for (root in roots) {
                 val posts = WordPressPosts(root, authorization, noRedirects)
                 try {
-                    JSONObject(posts.request("users/me", "context" to "edit", signingIn = true).body).getLong("id")
-                    return posts
+                    return posts.withVerifiedUser(signingIn = true)
                 } catch (error: WordPressRequestException) {
                     when {
                         error.restCode == "rest_disabled" -> throw SiteSignInException(
@@ -259,6 +277,7 @@ class WordPressPosts private constructor(
                 requireSiteUrl(credentials.siteRoot),
                 authorization(credentials.username, credentials.password),
                 noRedirects(client),
+                userId = credentials.userId,
             )
 
         private fun authorization(username: String, password: String): String {
@@ -319,6 +338,7 @@ class WordPressPosts private constructor(
                 displayTitle = title.getString("rendered"),
                 isEditable = isEditable,
                 dateGmt = if (data.isNull("date_gmt")) null else parseDateGmt(data.getString("date_gmt")),
+                modifiedGmt = if (data.isNull("modified_gmt")) null else parseDateGmt(data.getString("modified_gmt")),
                 excerpt = excerpt,
                 slug = data.optString("slug", ""),
                 sticky = data.optBoolean("sticky", false),

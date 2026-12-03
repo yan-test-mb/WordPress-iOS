@@ -144,7 +144,7 @@ class WordPressMediaTest {
                 .build()
         }.build()
         val site = WordPressComSite(123, "Example", "https://example.wordpress.com", true)
-        val media = WordPressPosts.forWordPressCom(site, "test-token", client).mediaRepository()
+        val media = WordPressPosts.forWordPressCom(site, "test-token", client, userId = 1).mediaRepository()
 
         assertEquals(7L, media.list(0, null).items.single().id)
     }
