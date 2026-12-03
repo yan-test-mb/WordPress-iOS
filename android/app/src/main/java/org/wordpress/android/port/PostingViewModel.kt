@@ -676,7 +676,7 @@ class PostingViewModel internal constructor(
 
     fun edit() {
         if (!state.busy && state.current?.isEditable == true) {
-            state = state.copy(screen = Screen.Edit, error = null)
+            state = state.copy(screen = Screen.Edit, error = null, customPostSaveNotice = null)
         }
     }
 
@@ -706,23 +706,34 @@ class PostingViewModel internal constructor(
             },
             update = { (saved, conflict) ->
                 val previousId = previous?.id ?: saved.id
-                val notice = if (state.customPostType != null && conflict == null && !saved.hasOfflineChanges) {
-                    when (saved.status) {
-                        "draft" -> R.string.custom_posts_draft_saved
-                        "publish" -> if (previous?.status != "publish") R.string.custom_posts_published else null
+                val isUpdatingPublished = previous?.status == "publish" && saved.status == "publish"
+                val keepEditorOpen = conflict == null && !saved.hasOfflineChanges && (
+                    isUpdatingPublished || (state.customPostType != null && saved.status == "draft")
+                )
+                val notice = if (conflict == null && !saved.hasOfflineChanges) {
+                    when {
+                        isUpdatingPublished -> R.string.post_updated_notice
+                        state.customPostType != null && saved.status == "draft" -> R.string.custom_posts_draft_saved
+                        state.customPostType != null && saved.status == "publish" -> R.string.custom_posts_published
                         else -> null
                     }
                 } else null
-                if (notice == null) {
-                    showPost(saved, previousId)
-                } else {
-                    val keepEditing = saved.status == "draft"
-                    state = state.copy(
-                        screen = if (keepEditing) Screen.Edit else Screen.Posts,
-                        current = saved.takeIf { keepEditing },
+                when {
+                    keepEditorOpen -> state = state.copy(
+                        screen = Screen.Edit,
+                        current = saved,
                         posts = updatedPosts(saved, previousId),
+                        demoCreationToken = null,
                         customPostSaveNotice = notice,
                     )
+                    notice != null -> state = state.copy(
+                        screen = Screen.Posts,
+                        current = null,
+                        posts = updatedPosts(saved, previousId),
+                        demoCreationToken = null,
+                        customPostSaveNotice = notice,
+                    )
+                    else -> showPost(saved, previousId)
                 }
                 updateConflict(previousId, saved, conflict, openResolver = false)
             },
@@ -790,13 +801,16 @@ class PostingViewModel internal constructor(
     fun back() {
         if (state.busy) return
         state = when (state.screen) {
-            Screen.Edit -> state.copy(
-                screen = if (state.current == null || state.customPostSaveNotice != null) Screen.Posts else Screen.Preview,
-                current = state.current.takeIf { state.customPostSaveNotice == null },
-                customPostSaveNotice = null,
-                demoCreationToken = null,
-                error = null,
-            )
+            Screen.Edit -> {
+                val returnToList = state.current == null || state.customPostSaveNotice == R.string.custom_posts_draft_saved
+                state.copy(
+                    screen = if (returnToList) Screen.Posts else Screen.Preview,
+                    current = state.current.takeUnless { returnToList },
+                    customPostSaveNotice = null,
+                    demoCreationToken = null,
+                    error = null,
+                )
+            }
             Screen.Preview -> state.copy(screen = Screen.Posts, current = null, error = null)
             Screen.Media -> {
                 if (mediaLibrary.back()) state else {

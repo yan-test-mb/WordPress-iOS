@@ -819,6 +819,32 @@ class PostingUiTest {
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
     }
 
+    @Test
+    fun updatingPublishedPostKeepsEditorOpenAndDisablesUpdateUntilEdited() {
+        openDemo()
+        click("Hello, WordPress!")
+        waitFor("Edit post")
+        click("Edit post")
+        waitFor("Update")
+        node("Update").performScrollTo().assertIsNotEnabled()
+
+        field("Title").performScrollTo().performTextReplacement("Hello, WordPress! v2")
+        click("+ Add block", scroll = true)
+        waitFor("Paragraph")
+        compose.onNode(hasText("Paragraph") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+
+        node("Update").performScrollTo().assertIsEnabled().performClick()
+        waitFor("Post updated.")
+        node("Edit post").performScrollTo().assertIsDisplayed()
+        node("Update").performScrollTo().assertIsNotEnabled()
+        node("Undo").performScrollTo().assertIsEnabled()
+
+        click("Cancel", scroll = true)
+        waitFor("Back to posts")
+        node("Hello, WordPress! v2").assertIsDisplayed()
+    }
+
     private fun openDemo() {
         click("Try demo", scroll = true)
         waitFor("My Site")
