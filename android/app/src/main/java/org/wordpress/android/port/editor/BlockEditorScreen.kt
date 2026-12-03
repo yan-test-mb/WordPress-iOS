@@ -78,11 +78,11 @@ internal fun BlockEditorScreen(
     save: (String, String, PostSaveOptions) -> Unit,
     customType: CustomPostType? = null,
     mediaRepository: MediaRepository? = null,
+    initialTitle: String = post?.title.orEmpty(),
+    initialBody: String = post?.body.orEmpty(),
 ) {
     val customTypeName = customType?.name
     val hasTitle = customType.supports("title")
-    val initialTitle = post?.title.orEmpty()
-    val initialBody = post?.body.orEmpty()
     val initialSettings = remember(post) { PostSettingsDraft.fromPost(post) }
 
     var draft by rememberSaveable(stateSaver = postEditDraftSaver(post?.id)) {
@@ -209,6 +209,8 @@ internal fun BlockEditorScreen(
             commentStatus = if (settings.allowComments) "open" else "closed",
             pingStatus = if (settings.allowPings) "open" else "closed",
             password = if (effectiveStatus == "private") "" else settings.password,
+            explicitlySticksWithPassword = settings.sticky && settings.password.isNotBlank() &&
+                initialSettings.sticky && initialSettings.password.isBlank() && effectiveStatus != "private",
             featuredMediaId = settings.featuredMediaId,
         )
     }
@@ -229,8 +231,11 @@ internal fun BlockEditorScreen(
     }
 
     val allowQuickPublish = post == null || post.status == "draft"
-    val canSave = !busy && (draft.title.isNotBlank() || currentBody.isNotBlank() ||
-        customType != null && customType.supports("excerpt") && draft.settings.excerpt.isNotBlank())
+    val isUpdatingPublished = post?.status == "publish" && draft.settings.status == "publish"
+    val canSave = !busy && (!isUpdatingPublished || hasChanges) && (
+        draft.title.isNotBlank() || currentBody.isNotBlank() ||
+            customType != null && customType.supports("excerpt") && draft.settings.excerpt.isNotBlank()
+        )
     val stats = remember(blocks, draft.codeMode, draft.body) {
         val targetBlocks = if (draft.codeMode) GutenbergCodec.parse(draft.body) else blocks
         GutenbergCodec.stats(targetBlocks)
@@ -527,6 +532,7 @@ internal fun BlockEditorScreen(
     if (showSettings) {
         PostSettingsDialog(
             initial = draft.settings,
+            savedSettings = initialSettings,
             customType = customType,
             mediaRepository = mediaRepository,
             onApply = { updated ->

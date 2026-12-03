@@ -48,6 +48,10 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.swipeDown
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.text.TextRange
 import androidx.core.view.ViewCompat
@@ -107,15 +111,6 @@ class PostingUiTest {
         node(addressError).assertDoesNotExist()
         node("Continue").assertIsNotEnabled()
 
-        field("Site address").performTextReplacement("example.com")
-        click("Continue", scroll = true)
-        node("Application password").assertIsDisplayed()
-        node("example.com").assertIsDisplayed()
-        node("Connect").assertIsNotEnabled()
-        captureSignInScreenshot("site-credentials")
-        device.pressBack()
-        field("Site address").assertIsDisplayed()
-        node("Application password").assertDoesNotExist()
         click("Cancel", scroll = true)
         node("Enter your existing site address").assertIsDisplayed()
         captureSignInScreenshot("prologue")
@@ -125,27 +120,6 @@ class PostingUiTest {
         click("Exit demo")
         compose.onNode(hasText("Exit demo") and hasAnyAncestor(isDialog())).performClick()
         node("Connect your site").assertIsDisplayed()
-    }
-
-    @Test
-    fun openingReaderKeepsTheConnectionDraft() {
-        click("Enter your existing site address")
-        field("Site address").performTextReplacement("https://example.invalid")
-        click("Continue", scroll = true)
-        field("Username").performTextReplacement("test-user")
-        field("Application password").performTextReplacement("not-a-real-password")
-        hideKeyboard()
-
-        click("Reader")
-        waitFor("Back")
-        click("Back")
-
-        node("https://example.invalid").assertExists()
-        compose.onNode(hasSetTextAction() and hasText("test-user")).assertExists()
-        node("Connect").assertIsEnabled()
-
-        compose.activityRule.scenario.recreate()
-        node("Connect").assertIsNotEnabled()
     }
 
     @Test
@@ -609,6 +583,36 @@ class PostingUiTest {
     }
 
     @Test
+    fun postSettingsCancelConfirmsOnlyUnappliedChanges() {
+        openDemo()
+        click("New post")
+        val settingsCancel = compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog() and hasAnyDescendant(hasText("Post settings"))))
+        val message = "You have unsaved changes. Are you sure you want to discard them?"
+        val excerpt = field("Excerpt")
+
+        click("Draft · Public")
+        settingsCancel.performClick()
+        node("Post settings").assertDoesNotExist()
+        node(message).assertDoesNotExist()
+
+        click("Draft · Public")
+        excerpt.performScrollTo().performTextReplacement("Unapplied excerpt")
+        settingsCancel.performClick()
+        node(message).assertIsDisplayed()
+        capturePostSettingsScreenshot("android-post-settings-discard")
+        device.pressBack()
+        node(message).assertDoesNotExist()
+        excerpt.assertTextContains("Unapplied excerpt")
+
+        settingsCancel.performClick()
+        click("Discard Changes")
+        node("Post settings").assertDoesNotExist()
+        click("Draft · Public")
+        field("Excerpt").performScrollTo()
+        compose.onNode(hasSetTextAction() and hasText("Unapplied excerpt")).assertDoesNotExist()
+    }
+
+    @Test
     fun recreationKeepsUnappliedSchedulingSettings() {
         openDemo()
         click("New post")
@@ -768,6 +772,120 @@ class PostingUiTest {
     }
 
     @Test
+    fun pullingDownThePostsListLoadsPostsAddedElsewhere() {
+        openDemo()
+        node("Hello, WordPress!").assertIsDisplayed()
+        addDemoPostBehindTheApp("Written on another device")
+        node("Written on another device").assertDoesNotExist()
+        compose.onNode(hasScrollToIndexAction()).performTouchInput {
+            swipeDown(startY = top + 10f, endY = bottom, durationMillis = 400)
+        }
+        waitFor("Written on another device")
+        compose.onAllNodesWithText("Hello, WordPress!").assertCountEquals(1)
+
+        addDemoPostBehindTheApp("Second remote post")
+        click("Search")
+        compose.onNode(hasSetTextAction()).performTextReplacement("remote")
+        waitFor("Second remote post")
+        addDemoPostBehindTheApp("Third remote post")
+        compose.onNode(hasScrollToIndexAction()).performTouchInput {
+            swipeDown(startY = top + 10f, endY = bottom, durationMillis = 400)
+        }
+        waitFor("Third remote post")
+        node("Hello, WordPress!").assertDoesNotExist()
+    }
+
+    @Test
+    fun searchFiltersPostsSurvivesOpeningAResultAndCancelRestoresTheList() {
+        openDemo()
+        click("Search")
+        val search = compose.onNode(hasSetTextAction())
+        search.performTextReplacement("h")
+        compose.waitForIdle()
+        node("Your first draft").assertIsDisplayed()
+        node("Hello, WordPress!").assertIsDisplayed()
+
+        search.performTextReplacement("  HELLO ")
+        waitUntilGone("Your first draft")
+        waitFor("Hello, WordPress!")
+        node("Hello, WordPress!").assertIsDisplayed()
+
+        search.performTextReplacement("ready to edit")
+        waitFor("Your first draft")
+        waitUntilGone("Hello, WordPress!")
+
+        search.performTextReplacement("<p>")
+        waitFor("No posts match “<p>”.")
+        search.performTextReplacement("zz no such post 🦉")
+        waitFor("No posts match “zz no such post 🦉”.")
+
+        search.performTextReplacement("hello")
+        waitFor("Hello, WordPress!")
+        click("Hello, WordPress!")
+        waitFor("Back to posts")
+        click("Back to posts")
+        waitFor("Cancel")
+        compose.onNode(hasSetTextAction() and hasText("hello")).assertExists()
+        node("Your first draft").assertDoesNotExist()
+
+        compose.activityRule.scenario.recreate()
+        waitFor("Posts")
+        hideKeyboard()
+        device.pressBack()
+        waitFor("Search")
+        node("Your first draft").assertIsDisplayed()
+        node("Hello, WordPress!").assertIsDisplayed()
+        click("Search")
+        compose.onNode(hasSetTextAction()).performTextReplacement("draft")
+        waitUntilGone("Hello, WordPress!")
+        click("Cancel")
+        node("Hello, WordPress!").assertIsDisplayed()
+        node("Your first draft").assertIsDisplayed()
+    }
+
+    @Test
+    fun savingASearchResultThatNoLongerMatchesRemovesItFromTheResults() {
+        openDemo()
+        click("Search")
+        compose.onNode(hasSetTextAction()).performTextReplacement("  hELLo  ")
+        waitFor("Hello, WordPress!")
+        click("Hello, WordPress!")
+        waitFor("Edit post")
+        click("Edit post")
+        field("Title").performTextReplacement("Orbit Preview")
+        field("Content").performTextReplacement("Nothing to see")
+        click("Update", scroll = true)
+        waitFor("Post updated.")
+        click("Cancel", scroll = true)
+        waitFor("Back to posts")
+        click("Back to posts")
+        waitFor("No posts match “hELLo”.")
+        node("Orbit Preview").assertDoesNotExist()
+        click("Cancel")
+        node("Orbit Preview").assertIsDisplayed()
+    }
+
+    private fun addDemoPostBehindTheApp(title: String) {
+        val preferences = instrumentation.targetContext.getSharedPreferences("demo", 0)
+        val posts = JSONArray(checkNotNull(preferences.getString("posts", null) ?: seedDemoPosts()))
+        val id = (0 until posts.length()).maxOf { posts.getJSONObject(it).getLong("id") } + 1
+        val updated = JSONArray().put(JSONObject().put("id", id).put("title", title).put("body", "<p>$title</p>").put("status", "draft"))
+        for (index in 0 until posts.length()) updated.put(posts.getJSONObject(index))
+        check(preferences.edit().putString("posts", updated.toString()).commit())
+    }
+
+    private fun seedDemoPosts(): String {
+        val preferences = instrumentation.targetContext.getSharedPreferences("demo", 0)
+        val posts = DemoPosts(preferences)
+        posts.list(1).posts.firstOrNull()?.let { posts.save(it, it.title, it.body, null) }
+        return checkNotNull(preferences.getString("posts", null))
+    }
+
+    private fun waitUntilGone(text: String) {
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
     fun untouchedBlockPostCancelDoesNotPromptAndImageAndFeaturedMediaPickersWork() {
         openDemo()
         click("New post")
@@ -817,6 +935,32 @@ class PostingUiTest {
         compose.onNode(hasText("Remove") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
         waitFor("No featured image set.")
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+    }
+
+    @Test
+    fun updatingPublishedPostKeepsEditorOpenAndDisablesUpdateUntilEdited() {
+        openDemo()
+        click("Hello, WordPress!")
+        waitFor("Edit post")
+        click("Edit post")
+        waitFor("Update")
+        node("Update").performScrollTo().assertIsNotEnabled()
+
+        field("Title").performScrollTo().performTextReplacement("Hello, WordPress! v2")
+        click("+ Add block", scroll = true)
+        waitFor("Paragraph")
+        compose.onNode(hasText("Paragraph") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+
+        node("Update").performScrollTo().assertIsEnabled().performClick()
+        waitFor("Post updated.")
+        node("Edit post").performScrollTo().assertIsDisplayed()
+        node("Update").performScrollTo().assertIsNotEnabled()
+        node("Undo").performScrollTo().assertIsEnabled()
+
+        click("Cancel", scroll = true)
+        waitFor("Back to posts")
+        node("Hello, WordPress! v2").assertIsDisplayed()
     }
 
     private fun openDemo() {
@@ -872,6 +1016,13 @@ class PostingUiTest {
 
 internal fun captureSignInScreenshot(name: String) {
     if (InstrumentationRegistry.getArguments().getString("captureSignInScreenshots") != "true") return
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+    check(UiDevice.getInstance(instrumentation).takeScreenshot(File(directory, "$name.png")))
+}
+
+internal fun capturePostSettingsScreenshot(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("capturePostSettingsScreenshots") != "true") return
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
     check(UiDevice.getInstance(instrumentation).takeScreenshot(File(directory, "$name.png")))

@@ -78,6 +78,24 @@ class NotificationsUiTest {
     }
 
     @Test
+    fun restoringWithAFreshViewModelReopensNotificationDetail() {
+        val subject = "Amechie Ajimobi and 5 others liked your post My Top 10 Pastry Recipes"
+        openDemoNotification(subject)
+        compose.onNodeWithText("Back to notifications").assertIsDisplayed()
+
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { it.viewModelStore.clear() }
+        scenario.recreate()
+
+        compose.waitUntil("notification detail is restored", 5_000) {
+            compose.onAllNodes(hasText("Back to notifications")).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithText(subject).assertIsDisplayed()
+        compose.onNodeWithText("Back to notifications").performClick()
+        compose.onNodeWithText("Back to posts").assertIsDisplayed()
+    }
+
+    @Test
     fun typingAnotherReplyDismissesThePreviousConfirmation() {
         val subject = "Reyansh Pawar commented on My Top 10 Pastry Recipes"
         openDemoNotification(subject)

@@ -28,6 +28,60 @@ import org.junit.Test
 
 class WordPressPostsTest {
     @Test
+    fun showsPostWriteValidationMessageOnlyWhenWordPressProvidesOne() {
+        val message = "A sticky post can not be password protected."
+        var response = """{"code":"rest_invalid_field","message":"$message","data":{"status":400}}"""
+        val transport = transport { request ->
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                else -> reply(request, 400, response)
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val options = PostSaveOptions(sticky = false, password = "post-password")
+        val previous = Post(id = 7, title = "Sticky post", body = "", sticky = true)
+
+        val error = assertThrows(WordPressRequestException::class.java) {
+            posts.save(previous, previous.title, previous.body, options)
+        }
+        assertEquals(400, error.status)
+        assertEquals(message, error.message)
+
+        val readError = assertThrows(WordPressRequestException::class.java) { posts.list(1) }
+        assertEquals("WordPress couldn't complete the request (HTTP 400).", readError.message)
+
+        response = """{"code":"rest_invalid_field","message":null}"""
+        val invalidError = assertThrows(WordPressRequestException::class.java) {
+            posts.save(previous, previous.title, previous.body, options)
+        }
+        assertEquals("WordPress couldn't complete the request (HTTP 400).", invalidError.message)
+    }
+
+    @Test
+    fun customPostWritePreservesWordPressValidationMessage() {
+        val message = "This book cannot be published."
+        val transport = transport { request ->
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/wp-json/library/v1/books/7" -> {
+                    assertEquals("POST", request.method)
+                    reply(request, 400, """{"code":"rest_invalid_field","message":"$message"}""")
+                }
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+        val site = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val books = site.forType(CustomPostType("book", "Books", "books", "library/v1", setOf("editor")), CustomPostFilter.All)
+        val previous = Post(id = 7, title = "A book", body = "")
+
+        val error = assertThrows(WordPressRequestException::class.java) {
+            books.save(previous, previous.title, "Updated body", PostSaveOptions())
+        }
+        assertEquals(400, error.status)
+        assertEquals(message, error.validationMessage)
+    }
+
+    @Test
     fun discoversOnlyViewableCustomTypesWithUiAndEditorSupport() {
         val eligible = JSONObject("""{"viewable":true,"visibility":{"show_ui":true},"supports":{"editor":true}}""")
         fun entry(name: String) = JSONObject(eligible.toString()).put("name", name)
@@ -357,6 +411,30 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun sendsTrimmedSearchTermOnlyWhenSearching() {
+        val requests = mutableListOf<Request>()
+        val transport = transport { request ->
+            requests += request
+            if (request.url.encodedPath.endsWith("/users/me")) reply(request, 200, """{"id":1}""")
+            else reply(request, 200, "[]")
+        }
+        val posts = WordPressPosts.connect("https://example.org", "writer", "token", transport)
+
+        fun postRequestsDuring(block: () -> Unit): List<Request> {
+            val start = requests.size
+            block()
+            return requests.drop(start).filter { it.url.encodedPath.endsWith("/posts") }
+        }
+
+        assertTrue(postRequestsDuring { posts.list(1) }.all { it.url.queryParameter("search") == null })
+        val searched = postRequestsDuring { posts.list(2, "  café & co ") }.single()
+        assertEquals("café & co", searched.url.queryParameter("search"))
+        assertEquals("2", searched.url.queryParameter("page"))
+        assertEquals("any", searched.url.queryParameter("status"))
+        assertTrue(postRequestsDuring { posts.list(1, "   ") }.all { it.url.queryParameter("search") == null })
+    }
+
+    @Test
     fun opensRenderedReadOnlyPostWhenEditContextIsForbidden() {
         for (status in listOf(401, 403)) {
             val contexts = mutableListOf<String?>()
@@ -669,6 +747,96 @@ class WordPressPostsTest {
 
         assertFalse(posts.list(1).hasMore)
         assertEquals(listOf(null, "/wp/v2/users/me", "/wp/v2/posts", "/wp/v2/posts"), routes)
+    }
+
+    @Test
+    fun rejectsAnOversizedRestIndexEvenIfItLooksValid() {
+        val transport = transport { request ->
+            if (request.url.encodedPath == "/wp-json/") {
+                reply(request, 200, """{"namespaces":["wp/v2"]}""" + " ".repeat(4 * 1024 * 1024))
+            } else reply(request, 200, "<html>WordPress site</html>")
+        }
+        assertEquals("The site's WordPress REST response is too large.", assertThrows(SiteSignInException::class.java) {
+            WordPressPosts.discoverSite("https://example.org", transport)
+        }.message)
+    }
+
+    @Test
+    fun discoversRestBeforeSignInAndKeepsTheWorkingRestRoot() {
+        val requests = mutableListOf<Request>()
+        val transport = transport { request ->
+            requests += request
+            when (request.url.encodedPath to request.url.queryParameter("rest_route")) {
+                "/blog/" to null -> reply(request, 200, """<link rel="https://api.w.org/" href="?rest_route=/">""")
+                "/blog/" to "/" -> reply(request, 200, """{"namespaces":["wp/v2"]}""")
+                "/blog/" to "/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }
+        val root = WordPressPosts.discoverSite("https://example.org/blog/", transport)
+        assertEquals("https://example.org/blog/?rest_route=%2F", root)
+        assertEquals(listOf("/blog/", "/blog/"), requests.map { it.url.encodedPath })
+        assertEquals(listOf(null, "/"), requests.map { it.url.queryParameter("rest_route") })
+        assertTrue(requests.all { it.header("Authorization") == null })
+        val posts = WordPressPosts.connect(root, "writer", "token", transport)
+        assertEquals("https://example.org/blog/", posts.siteAddress)
+        assertEquals("https://example.org/blog/?rest_route=%2F:user:1", posts.offlineEditsKey)
+        assertEquals(posts.offlineEditsKey, WordPressPosts.restore(posts.credentials("token")).offlineEditsKey)
+        assertEquals("/wp/v2/users/me", requests.last().url.queryParameter("rest_route"))
+        assertEquals(Credentials.basic("writer", "token"), requests.last().header("Authorization"))
+    }
+
+    @Test
+    fun discoveryFallsBackToTheExplicitRestRootWhenTheAdvertisedRootFails() {
+        val paths = mutableListOf<String>()
+        val transport = transport { request ->
+            paths += request.url.encodedPath
+            when (request.url.encodedPath) {
+                "/blog/" -> reply(request, 200, """<link rel="https://api.w.org/" href="/other/wp-json/">""")
+                "/other/wp-json/" -> reply(request, 404, """{"code":"rest_no_route","message":"No route found."}""")
+                "/blog/wp-json/" -> reply(request, 200, """{"namespaces":["wp/v2"]}""")
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }
+        assertEquals("https://example.org/blog/wp-json/", WordPressPosts.discoverSite("example.org/blog/wp-json", transport))
+        assertEquals(listOf("/blog/", "/other/wp-json/", "/blog/wp-json/"), paths)
+    }
+
+    @Test
+    fun surfacesAProtectedRestIndexAsADiscoveryFailureLikeIos() {
+        val message = "You must be logged in to use the REST API."
+        val transport = transport { request ->
+            assertEquals(null, request.header("Authorization"))
+            if (request.url.encodedPath == "/wp-json/") {
+                reply(request, 401, """{"code":"rest_login_required","message":"$message"}""")
+            } else reply(request, 200, """<link rel="https://api.w.org/" href="/wp-json/">""")
+        }
+        assertEquals(message, assertThrows(SiteSignInException::class.java) {
+            WordPressPosts.discoverSite("https://example.org", transport)
+        }.message)
+    }
+
+    @Test
+    fun distinguishesSiteDiscoveryErrors() {
+        val unavailable = "The site's REST API is disabled. Please update your site settings to enable REST API."
+        val advertised = """<link rel="https://api.w.org/" href="/wp-json/">"""
+        val restOff = """{"code":"rest_disabled","message":"The REST API is disabled on this site."}"""
+        for ((home, rest, expected) in listOf(
+            Triple(advertised, 403 to restOff, "The REST API is disabled on this site."),
+            Triple(advertised, 404 to "Not found", unavailable),
+            Triple("""<meta name="generator" content="WordPress">""", 404 to "Not found", unavailable),
+            Triple("<html>A regular website</html>", 404 to "Not found",
+                "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."),
+        )) {
+            val transport = transport { request ->
+                check(request.url.query == null) { "iOS does not guess a query-form REST root" }
+                if (request.url.encodedPath == "/") reply(request, 200, home)
+                else reply(request, rest.first, rest.second)
+            }
+            assertEquals(expected, assertThrows(SiteSignInException::class.java) {
+                WordPressPosts.discoverSite("https://example.org", transport)
+            }.message)
+        }
     }
 
     @Test

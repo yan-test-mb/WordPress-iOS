@@ -52,7 +52,7 @@ class WordPressMediaTest {
         assertEquals(Credentials.basic("writer", "testtoken"), request.getHeader("Authorization"))
         assertEquals(31, page.nextOffset)
         val item = page.items.single()
-        assertEquals(MediaMetadata("Sun & sea", "A raw <em>caption</em>", "A beach"), item.metadata)
+        assertEquals(MediaMetadata("Sun & sea", "A raw <em>caption</em>", "A beach", "Original description"), item.metadata)
         assertEquals("beach.jpg", item.fileName)
         assertEquals("https://cdn.example.org/beach-300.jpg", item.thumbnail)
         assertEquals(LocalDateTime.of(2026, 1, 2, 3, 4, 5), item.uploadedAt)
@@ -67,11 +67,28 @@ class WordPressMediaTest {
             {"id":8,"mime_type":"application/pdf","source_url":"https://example.org/guide.pdf"},
             {"id":9,"mime_type":"text/plain","source_url":"https://example.org/readme.txt"}
         ]""").addHeader("X-WP-Total", "4"))
+        site.enqueue(ok("[$image]").addHeader("X-WP-Total", "4"))
 
         val page = media.list(0, MediaKind.Document)
         assertEquals(listOf("guide.pdf", "readme.txt"), page.items.map(MediaItem::fileName))
-        assertEquals(3, page.nextOffset)
+        assertNull(page.nextOffset)
         assertNull(site.takeRequest().requestUrl?.queryParameter("media_type"))
+        assertEquals("3", site.takeRequest().requestUrl?.queryParameter("offset"))
+    }
+
+    @Test
+    fun searchesFilenamesAcrossPagesWithoutMatchingTitlesAndReadsVideoDuration() = withSite { site, media ->
+        site.enqueue(ok("[$image]").addHeader("X-WP-Total", "2"))
+        site.enqueue(ok("""[{"id":8,"mime_type":"video/mp4","media_details":{"file":"2026/WP-Clip.mp4","length":8}}]""")
+            .addHeader("X-WP-Total", "2"))
+
+        val page = media.search(0, null, "wp-clip")
+
+        assertEquals(listOf("WP-Clip.mp4"), page.items.map(MediaItem::fileName))
+        assertEquals(8, page.items.single().durationSeconds)
+        assertNull(page.nextOffset)
+        assertEquals("0", site.takeRequest().requestUrl?.queryParameter("offset"))
+        assertEquals("1", site.takeRequest().requestUrl?.queryParameter("offset"))
     }
 
     @Test
@@ -101,8 +118,9 @@ class WordPressMediaTest {
         site.enqueue(ok("[$image]"))
         val before = media.list(0, null).items.single()
         site.takeRequest()
-        val changes = MediaMetadata("Updated", "", "New alt")
-        val updated = image.replace("Sun & sea", "Updated").replace("A raw <em>caption</em>", "").replace("A beach", "New alt")
+        val changes = MediaMetadata("Updated", "", "New alt", "Updated description")
+        val updated = image.replace("Sun & sea", "Updated").replace("A raw <em>caption</em>", "")
+            .replace("A beach", "New alt").replace("Original description", "Updated description")
         site.enqueue(ok(updated))
         site.enqueue(ok(updated).setResponseCode(201))
         site.enqueue(ok("""{"deleted":true}"""))
@@ -115,6 +133,8 @@ class WordPressMediaTest {
         assertEquals("Updated", payload.getString("title"))
         assertEquals("", payload.getString("caption"))
         assertEquals("New alt", payload.getString("alt_text"))
+        assertEquals("Updated description", payload.getString("description"))
+        assertEquals(325_000L, before.sizeBytes)
 
         assertEquals(7L, media.upload(MediaUpload("beach.jpg", "image/jpeg", { "test bytes".byteInputStream() }, 10)).id)
         val upload = site.takeRequest()
@@ -185,7 +205,8 @@ class WordPressMediaTest {
         "id":7,"mime_type":"image/jpeg","source_url":"https://cdn.example.org/beach.jpg",
         "title":{"raw":"Sun & sea","rendered":"Sun &amp; sea"},
         "caption":{"raw":"A raw <em>caption</em>"},"alt_text":"A beach","date":"2026-01-02T03:04:05",
-        "media_details":{"file":"2026/01/beach.jpg","width":1200,"height":800,
+        "description":{"raw":"Original description"},
+        "media_details":{"file":"2026/01/beach.jpg","width":1200,"height":800,"filesize":325000,
             "sizes":{"medium":{"source_url":"https://cdn.example.org/beach-300.jpg"}}}
     }""".trimIndent()
 }

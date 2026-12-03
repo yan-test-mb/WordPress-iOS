@@ -34,7 +34,9 @@ class MediaBulkUiTest {
 
         compose.onNodeWithText("Site photos").performTouchInput { longClick() }
         compose.onNodeWithText("1 Image Selected").assertIsDisplayed()
+        compose.onNodeWithText("Search media").assertDoesNotExist()
         compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Search media").assertIsDisplayed()
         compose.onNodeWithText("Select").performClick()
         compose.onNodeWithText("Select Items").assertIsDisplayed()
         compose.onNodeWithText("Site photos").performClick()
