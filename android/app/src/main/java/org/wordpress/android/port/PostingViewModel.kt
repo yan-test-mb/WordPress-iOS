@@ -262,12 +262,13 @@ class PostingViewModel internal constructor(
             state.screen == Screen.Posts && state.customPostType?.slug == draft.typeSlug &&
             state.customPostFilter == draft.filter)
 
-    private suspend fun restoreSelfHostedPostDraft(types: List<CustomPostType>?) {
+    private suspend fun restoreSelfHostedPostDraft(types: List<CustomPostType>?, pulled: Boolean = false) {
         val draft = pendingSelfHostedPostDraft ?: return
         activeWork?.join()
         if (pendingSelfHostedPostDraft != draft || !canResumeSelfHostedPostDraft(draft) || state.busy) return
-        if (draft.typeSlug == null) {
-            showPosts()
+        if (state.screen == Screen.Posts || draft.typeSlug == null) {
+            navigate(Screen.Posts)
+            loadPosts(pulled = pulled)
         } else {
             val type = types?.firstOrNull { it.slug == draft.typeSlug }
             if (type == null) {
@@ -855,8 +856,13 @@ class PostingViewModel internal constructor(
     fun refresh() {
         if (state.busy || state.screen != Screen.Posts) return
         val search = state.search
-        if (search?.active == true) runSearch(search.term, page = 1, delayMs = 0, pulled = true)
-        else loadPosts(pulled = true)
+        if (search?.active == true) {
+            runSearch(search.term, page = 1, delayMs = 0, pulled = true)
+        } else if (pendingSelfHostedPostDraft?.let(::canResumeSelfHostedPostDraft) == true) {
+            viewModelScope.launch { restoreSelfHostedPostDraft(types = null, pulled = true) }
+        } else {
+            loadPosts(pulled = true)
+        }
     }
 
     fun loadPosts(more: Boolean = false, pulled: Boolean = false) {

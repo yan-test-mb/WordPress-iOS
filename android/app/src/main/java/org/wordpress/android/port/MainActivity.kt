@@ -856,7 +856,7 @@ private fun PostsScreen(
                 when {
                     type != null -> {
                         CustomPostFilters(state.customPostFilter, state.busy, posting::filterCustomPosts)
-                        TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
+                        TextButton(posting::refresh, enabled = !state.busy) { Text("Refresh") }
                         if (posts.isEmpty() && !state.busy && state.error == null) {
                             Text(stringResource(R.string.custom_posts_empty), Modifier.padding(vertical = 18.dp))
                         }
@@ -871,7 +871,7 @@ private fun PostsScreen(
                     }
                     else -> {
                         FlowRow(Modifier.fillMaxWidth()) {
-                            TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
+                            TextButton(posting::refresh, enabled = !state.busy) { Text("Refresh") }
                             TextButton(posting::startSearch) { Text("Search") }
                             TextButton(posting::openMedia, enabled = !state.busy) { Text(stringResource(R.string.media_library)) }
                             TextButton(posting::openStats, enabled = !state.busy) { Text(stringResource(R.string.stats_title)) }

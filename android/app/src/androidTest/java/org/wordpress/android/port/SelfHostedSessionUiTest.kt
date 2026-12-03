@@ -489,6 +489,27 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun refreshingPostsRecoversThePendingDraftAfterAnOfflineLaunch() {
+        val online = AtomicBoolean(true)
+        withRestoredSession(customPostTransport(postRequest = { _, _ ->
+            if (!online.get()) throw IOException("Offline")
+            "[]"
+        })) { scenario ->
+            openNewArticle()
+            online.set(false)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Couldn't connect to the site. Check the address and connection.")
+            online.set(true)
+            compose.onNodeWithText("Refresh").performClick()
+
+            waitFor("Unsaved article")
+            compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun offlineFirstSaveAfterSnapshotDoesNotCreateAnotherPost() {
         val snapshot = AtomicReference<Bundle>()
         val firstSaveStarted = CountDownLatch(1)
