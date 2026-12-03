@@ -97,9 +97,20 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
     override fun open(id: Long): Post = all().first { it.id == id }
 
     override fun save(previous: Post?, title: String, body: String, status: String?): Post =
-        save(previous, title, body, PostSaveOptions(status = status))
+        save(previous, title, body, PostSaveOptions(status = status), creationToken = null)
 
-    override fun save(previous: Post?, title: String, body: String, options: PostSaveOptions): Post {
+    override fun save(previous: Post?, title: String, body: String, options: PostSaveOptions): Post =
+        save(previous, title, body, options, creationToken = null)
+
+    fun createdPostId(token: String): Long? = storage.getLong("created:$token", 0L).takeIf { it != 0L }
+
+    fun create(token: String, title: String, body: String, status: String): Post =
+        create(token, title, body, PostSaveOptions(status = status))
+
+    fun create(token: String, title: String, body: String, options: PostSaveOptions): Post =
+        save(createdPostId(token)?.let(::open), title, body, options, creationToken = token)
+
+    private fun save(previous: Post?, title: String, body: String, options: PostSaveOptions, creationToken: String?): Post {
         val posts = all()
         val current = previous?.let { original -> posts.first { it.id == original.id } }
         val resolvedStatus = options.status ?: current?.status ?: "draft"
@@ -141,7 +152,9 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
                     .put("password", it.password),
             )
         }
-        check(storage.edit().putString("posts", saved.toString()).commit()) { "Could not save the demo post." }
+        val edit = storage.edit().putString("posts", saved.toString())
+        creationToken?.let { edit.putLong("created:$it", post.id) }
+        check(edit.commit()) { "Could not save the demo post." }
         return post
     }
 }

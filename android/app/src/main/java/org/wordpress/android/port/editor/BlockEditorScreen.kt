@@ -82,7 +82,7 @@ internal fun BlockEditorScreen(
     var showPreview by remember { mutableStateOf(false) }
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
-    var publishOverrideStatus by remember { mutableStateOf<String?>(null) }
+    var publishOverrideStatus by rememberSaveable(post?.id) { mutableStateOf<String?>(null) }
 
     val syncBlocks = { nextBlocks: List<EditorBlock>, recordUndo: Boolean ->
         if (recordUndo) {
@@ -631,6 +631,7 @@ private fun BlockCard(
                         value = block.text,
                         onValueChange = { onUpdate(block.copy(text = it, originalRaw = null)) },
                         modifier = Modifier.fillMaxWidth(),
+                        label = { Text(if (index == 0) "Content" else "Paragraph") },
                         placeholder = { Text("Start writing…") },
                         minLines = 2,
                         enabled = !busy,

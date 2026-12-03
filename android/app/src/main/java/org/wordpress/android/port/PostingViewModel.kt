@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,6 +22,7 @@ data class PostingState(
     val isDemo: Boolean = false,
     val posts: List<Post> = emptyList(),
     val current: Post? = null,
+    val demoCreationToken: String? = null,
     val page: Int = 1,
     val hasMore: Boolean = false,
     val busy: Boolean = false,
@@ -46,6 +48,25 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         load = { demo.list(1) },
         update = { enter(demo, "Demo site", it, true) },
     )
+
+    fun restoreDemo(screen: Screen, postId: Long?, creationToken: String?) {
+        if (repository != null || screen == Screen.Connect) return
+        work(
+            load = { demo.list(1) to creationToken?.let(demo::createdPostId) },
+            update = { (page, committedId) ->
+                enter(demo, "Demo site", page, true)
+                val post = page.posts.firstOrNull { it.id == (committedId ?: postId) }
+                if (post != null) {
+                    state = state.copy(screen = if (committedId != null) Screen.Preview else screen, current = post)
+                } else if (screen == Screen.Edit && postId == null) {
+                    state = state.copy(
+                        screen = Screen.Edit,
+                        demoCreationToken = creationToken ?: UUID.randomUUID().toString(),
+                    )
+                }
+            },
+        )
+    }
 
     private fun enter(posts: Posts, label: String, firstPage: PostPage, demo: Boolean) {
         repository = posts
@@ -88,7 +109,14 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun create() {
-        if (!state.busy) state = state.copy(screen = Screen.Edit, current = null, error = null)
+        if (!state.busy && state.screen == Screen.Posts) {
+            state = state.copy(
+                screen = Screen.Edit,
+                current = null,
+                demoCreationToken = if (state.isDemo) UUID.randomUUID().toString() else null,
+                error = null,
+            )
+        }
     }
 
     fun edit() {
@@ -109,16 +137,24 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
 
     fun save(title: String, body: String, options: PostSaveOptions) {
         val posts = repository ?: return
+        if (state.busy) return
         val previous = state.current
+        val creationToken = state.demoCreationToken
         work(
-            load = { posts.save(previous, title, body, options) },
+            load = {
+                if (creationToken == null) {
+                    posts.save(previous, title, body, options)
+                } else {
+                    demo.create(creationToken, title, body, options)
+                }
+            },
             update = { saved ->
                 val updated = if (state.posts.any { it.id == saved.id }) {
                     state.posts.map { if (it.id == saved.id) saved else it }
                 } else {
                     listOf(saved) + state.posts
                 }
-                state = state.copy(screen = Screen.Preview, current = saved, posts = updated)
+                state = state.copy(screen = Screen.Preview, current = saved, posts = updated, demoCreationToken = null)
             },
         )
     }
@@ -126,7 +162,11 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     fun back() {
         if (state.busy) return
         state = when (state.screen) {
-            Screen.Edit -> state.copy(screen = if (state.current == null) Screen.Posts else Screen.Preview, error = null)
+            Screen.Edit -> state.copy(
+                screen = if (state.current == null) Screen.Posts else Screen.Preview,
+                demoCreationToken = null,
+                error = null,
+            )
             Screen.Preview -> state.copy(screen = Screen.Posts, current = null, error = null)
             Screen.Posts -> {
                 disconnect()

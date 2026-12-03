@@ -240,7 +240,7 @@ internal fun PrepublishingDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SummaryRow("Status", PostStatusOption.fromApi(settings.status).label)
                 SummaryRow("Visibility", settings.visibilityLabel())
-                SummaryRow("Publish", settings.timingLabel())
+                SummaryRow("Publish date", settings.timingLabel())
                 if (settings.slug.isNotBlank()) {
                     SummaryRow("Slug", settings.slug)
                 }
