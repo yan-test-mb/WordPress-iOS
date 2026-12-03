@@ -195,6 +195,27 @@ class SelfHostedSessionUiTest {
         }
     }
 
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun reconnectingAsTheSameAccountRecoversTheUnsavedMediaDraft() {
+        val rejectPassword = AtomicBoolean()
+        withRestoredSession(mediaTransport(postsStatus = { if (rejectPassword.get()) 401 else 200 })) { scenario ->
+            editMediaTitle()
+            rejectPassword.set(true)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Reconnect your site")
+            compose.onNodeWithText("Reconnect").performClick()
+            waitFor("Connect your site")
+            rejectPassword.set(false)
+            scenario.onActivity {
+                ViewModelProvider(it)[PostingViewModel::class]
+                    .connect("https://example.org", "TEST-USER", "new-test-password")
+            }
+            waitFor("Unsaved diagram")
+        }
+    }
+
     private fun editMediaTitle() {
         waitFor("My Site")
         compose.onNodeWithText("Posts").performScrollTo().performClick()
