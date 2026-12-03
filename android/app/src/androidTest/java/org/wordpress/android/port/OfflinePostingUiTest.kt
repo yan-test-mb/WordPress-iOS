@@ -1,5 +1,6 @@
 package org.wordpress.android.port
 
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.compose.ui.test.ComposeTimeoutException
@@ -140,6 +141,43 @@ class OfflinePostingUiTest {
             block(::reconnect)
         } finally {
             reconnect()
+        }
+    }
+
+    @Test
+    fun conflictCanBeResolvedOnANarrowScreenWithLargeText() {
+        openConflictFromRefresh()
+        val device = UiDevice.getInstance(instrumentation)
+        val previousConfig = Configuration(compose.activity.resources.configuration)
+        val previousSize = device.executeShellCommand("wm size").lineSequence()
+            .firstOrNull { it.startsWith("Override size: ") }
+            ?.substringAfter(": ") ?: "reset"
+        val previousFontScale = device.executeShellCommand("settings get system font_scale").trim()
+        try {
+            device.executeShellCommand("wm size 320dpx640dp")
+            device.executeShellCommand("settings put system font_scale 2.0")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp <= 320 && config.fontScale == 2f
+            }
+            node("Cancel").assertIsDisplayed()
+            node("Save").assertIsDisplayed().assertIsNotEnabled()
+            node("Another device").performScrollTo().performTouchInput { click() }
+            node("Save").assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
+            assertResolvedInList("Web edit")
+        } finally {
+            device.executeShellCommand("wm size $previousSize")
+            if (previousFontScale == "null") {
+                device.executeShellCommand("settings delete system font_scale")
+            } else {
+                device.executeShellCommand("settings put system font_scale $previousFontScale")
+            }
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp == previousConfig.screenWidthDp &&
+                    config.screenHeightDp == previousConfig.screenHeightDp &&
+                    config.fontScale == previousConfig.fontScale
+            }
         }
     }
 
