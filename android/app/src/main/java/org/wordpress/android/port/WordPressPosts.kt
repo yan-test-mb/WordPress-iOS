@@ -345,35 +345,14 @@ class WordPressPosts private constructor(
                         }
                     linkedRoot to isWordPress
                 }
-                val root = linkedRoot ?: candidateRoots(url).first()
-                return transport.newCall(Request.Builder().url(root).build()).execute().use { response ->
-                    val index = try {
-                        val limit = if (response.isSuccessful) maxRestIndexBytes else 16_384L
-                        val body = response.peekBody(limit + 1)
-                        if (body.contentLength() > limit) {
-                            if (response.isSuccessful) throw SiteSignInException("The site's WordPress REST response is too large.")
-                            null
-                        } else JSONObject(body.string())
-                    } catch (_: JSONException) {
-                        null
-                    }
-                    if (response.isSuccessful &&
-                        (index?.optJSONArray("namespaces") != null || index?.optJSONObject("routes") != null)
-                    ) return@use canonicalDiscoveredRoot(root)
-
-                    val code = index?.optString("code").orEmpty()
-                    if (!response.isSuccessful) {
-                        val message = index?.optString("message").orEmpty()
-                        if (message.isNotBlank()) throw SiteSignInException(message)
-                        if (code == "rest_disabled") throw SiteSignInException(restUnavailable)
-                        if (response.code == 401 || response.code == 403) {
-                            throw SiteSignInException("The site blocked access to the WordPress REST API (HTTP ${response.code}).")
-                        }
-                        if (response.code in 300..399 || response.code == 429 || response.code >= 500) {
-                            throw SiteSignInException(WordPressRequestException(response.code).message.orEmpty())
-                        }
-                    }
-                    throw SiteSignInException(if (isWordPress || code.startsWith("rest_")) restUnavailable else notWordPress)
+                val enteredRoot = candidateRoots(url).first()
+                val explicitRoot = url.queryParameter("rest_route") == "/" || url.encodedPath.trimEnd('/').endsWith("/wp-json")
+                val root = linkedRoot ?: enteredRoot
+                return try {
+                    probeRestIndex(transport, root, isWordPress)
+                } catch (error: IOException) {
+                    if (!explicitRoot || canonicalDiscoveredRoot(root) == canonicalDiscoveredRoot(enteredRoot)) throw error
+                    probeRestIndex(transport, enteredRoot, isWordPress)
                 }
             } catch (error: SiteSignInException) {
                 throw error
@@ -381,6 +360,37 @@ class WordPressPosts private constructor(
                 throw connectionError(error)
             }
         }
+
+        private fun probeRestIndex(transport: OkHttpClient, root: HttpUrl, isWordPress: Boolean): String =
+            transport.newCall(Request.Builder().url(root).build()).execute().use { response ->
+                val index = try {
+                    val limit = if (response.isSuccessful) maxRestIndexBytes else 16_384L
+                    val body = response.peekBody(limit + 1)
+                    if (body.contentLength() > limit) {
+                        if (response.isSuccessful) throw SiteSignInException("The site's WordPress REST response is too large.")
+                        null
+                    } else JSONObject(body.string())
+                } catch (_: JSONException) {
+                    null
+                }
+                if (response.isSuccessful &&
+                    (index?.optJSONArray("namespaces") != null || index?.optJSONObject("routes") != null)
+                ) return@use canonicalDiscoveredRoot(root)
+
+                val code = index?.optString("code").orEmpty()
+                if (!response.isSuccessful) {
+                    val message = index?.optString("message").orEmpty()
+                    if (message.isNotBlank()) throw SiteSignInException(message)
+                    if (code == "rest_disabled") throw SiteSignInException(restUnavailable)
+                    if (response.code == 401 || response.code == 403) {
+                        throw SiteSignInException("The site blocked access to the WordPress REST API (HTTP ${response.code}).")
+                    }
+                    if (response.code in 300..399 || response.code == 429 || response.code >= 500) {
+                        throw SiteSignInException(WordPressRequestException(response.code).message.orEmpty())
+                    }
+                }
+                throw SiteSignInException(if (isWordPress || code.startsWith("rest_")) restUnavailable else notWordPress)
+            }
 
         private val restLink = Regex("""<([^>]+)>\s*;\s*rel\s*=\s*"?https://api\.w\.org/"?""")
         private val wordPressAsset = Regex("/wp-(content|includes)/")

@@ -493,6 +493,22 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun discoveryFallsBackToTheExplicitRestRootWhenTheAdvertisedRootFails() {
+        val paths = mutableListOf<String>()
+        val transport = transport { request ->
+            paths += request.url.encodedPath
+            when (request.url.encodedPath) {
+                "/blog/" -> reply(request, 200, """<link rel="https://api.w.org/" href="/other/wp-json/">""")
+                "/other/wp-json/" -> reply(request, 404, """{"code":"rest_no_route","message":"No route found."}""")
+                "/blog/wp-json/" -> reply(request, 200, """{"namespaces":["wp/v2"]}""")
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }
+        assertEquals("https://example.org/blog/wp-json/", WordPressPosts.discoverSite("example.org/blog/wp-json", transport))
+        assertEquals(listOf("/blog/", "/other/wp-json/", "/blog/wp-json/"), paths)
+    }
+
+    @Test
     fun surfacesAProtectedRestIndexAsADiscoveryFailureLikeIos() {
         val message = "You must be logged in to use the REST API."
         val transport = transport { request ->
