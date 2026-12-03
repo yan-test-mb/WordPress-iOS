@@ -18,6 +18,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -796,6 +798,27 @@ class PostingUiTest {
             val draft = node("Draft").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val published = node("Published").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue("The first status choice should start on the right in Arabic", draft.left > published.left)
+
+            fun layoutFor(label: String): TextLayoutResult {
+                val layouts = mutableListOf<TextLayoutResult>()
+                node(label).assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                    it(layouts)
+                }
+                return layouts.single()
+            }
+            val featured = layoutFor("No featured image set.")
+            val shortcut = layoutFor("+1 hour")
+            assertEquals(TextDirection.Content, featured.layoutInput.style.textDirection)
+            assertEquals(TextDirection.Content, shortcut.layoutInput.style.textDirection)
+            assertEquals(ResolvedTextDirection.Ltr, featured.getParagraphDirection(0))
+            assertEquals(ResolvedTextDirection.Ltr, shortcut.getParagraphDirection(0))
+            val periodIndex = "No featured image set.".lastIndex
+            val period = featured.getBoundingBox(periodIndex).left
+            val plus = shortcut.getBoundingBox(0).left
+            val digit = shortcut.getBoundingBox(1).left
+            val hour = shortcut.getBoundingBox(3).left
+            assertTrue("The period should follow the English sentence", period > featured.getBoundingBox(periodIndex - 1).left)
+            assertTrue("The signed number should precede the English unit", plus < digit && digit < hour)
         } finally {
             locales.applicationLocales = previous
         }
