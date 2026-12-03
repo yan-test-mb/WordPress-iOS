@@ -17,6 +17,9 @@ internal data class ReaderState(
     val feed: ReaderFeed = ReaderFeed.Discover,
     val posts: List<ReaderPost> = emptyList(),
     val sites: List<ReaderSite> = emptyList(),
+    val followedTags: List<ReaderTag>? = null,
+    val loadingTags: Boolean = false,
+    val tagError: String? = null,
     val next: String? = null,
     val article: ReaderPost? = null,
     val loading: Boolean = false,
@@ -56,6 +59,7 @@ internal class ReaderViewModel(
     private var feedJob: Job? = null
     private var articleJob: Job? = null
     private var actionJob: Job? = null
+    private var tagsJob: Job? = null
 
     var state by mutableStateOf(ReaderState(savedKeys = saved.map(ReaderPost::key).toSet()))
         private set
@@ -66,7 +70,9 @@ internal class ReaderViewModel(
         initialized = true
         token = nextToken
         actionJob?.cancel()
-        state = state.copy(updating = false, signedIn = token != null, accountKeys = null)
+        tagsJob?.cancel()
+        state = state.copy(updating = false, signedIn = token != null, accountKeys = null,
+            followedTags = null, loadingTags = false, tagError = null)
         select(state.feed)
     }
 
@@ -83,6 +89,9 @@ internal class ReaderViewModel(
         if (more && (state.next == null || state.loading)) return
         feedJob?.cancel()
         val feed = state.feed
+        if (feed == ReaderFeed.TagPicker || feed is ReaderFeed.Tag) {
+            if (state.followedTags == null && !state.loadingTags) loadTags()
+        }
         if (feed == ReaderFeed.TagPicker || feed == ReaderFeed.SearchPicker) {
             state = state.copy(loading = false)
             return
@@ -108,6 +117,33 @@ internal class ReaderViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 state = state.copy(loading = false, error = error.readerMessage("Couldn’t load this feed. Try again."))
+            }
+        }
+    }
+
+    fun loadTags() = updateTags { accessToken -> api.followedTags(accessToken) }
+
+    fun toggleTag(tag: ReaderTag) {
+        val tags = state.followedTags ?: return
+        val follow = tags.none { it.slug == tag.slug }
+        updateTags { accessToken ->
+            api.setTagFollowed(tag.slug, follow, accessToken)
+            if (follow) (tags + tag).sortedBy { it.title.lowercase() } else tags.filterNot { it.slug == tag.slug }
+        }
+    }
+
+    private fun updateTags(action: (String) -> List<ReaderTag>) {
+        val accessToken = token ?: return
+        if (state.loadingTags) return
+        state = state.copy(loadingTags = true, tagError = null)
+        tagsJob = viewModelScope.launch {
+            try {
+                val tags = withContext(Dispatchers.IO) { action(accessToken) }
+                state = state.copy(followedTags = tags, loadingTags = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                state = state.copy(loadingTags = false, tagError = error.readerMessage("Couldn’t update followed tags."))
             }
         }
     }

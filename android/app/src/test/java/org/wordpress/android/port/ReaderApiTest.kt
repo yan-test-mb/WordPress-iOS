@@ -218,6 +218,24 @@ class ReaderApiTest {
         assertEquals("/rest/v1.2/read/feed/8/posts", server.takeRequest().requestUrl!!.encodedPath)
     }
 
+    @Test
+    fun followedTagsOnlyIncludeSubscribedTagsAndUseSlugForMutations() {
+        respond("""{"subscribed":{"1":{"type":"tag","slug":"café","title":"Café"},"2":{"type":"list","slug":"list"}},
+            "recommended":{"3":{"type":"tag","slug":"another"}}}""")
+        respond("""{"added_tag":1}""")
+        respond("""{"removed_tag":1}""")
+        assertEquals(listOf(ReaderTag("café", "Café")), api.followedTags("test"))
+        api.setTagFollowed("café", true, "test")
+        api.setTagFollowed("café", false, "test")
+        assertEquals("/rest/v1.3/read/menu", server.takeRequest().path)
+        for (action in listOf("new", "delete")) {
+            val request = server.takeRequest()
+            assertEquals("/rest/v1.1/read/tags/caf%C3%A9/mine/$action", request.path)
+            assertEquals("POST", request.method)
+            assertEquals("Bearer test", request.getHeader("Authorization"))
+        }
+    }
+
     private fun respond(body: String) = server.enqueue(MockResponse().setBody(body))
 
     private val article = """{"ID":125073,"site_ID":70135762,"site_name":"Longreads",

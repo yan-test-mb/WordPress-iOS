@@ -171,6 +171,8 @@ internal data class ReaderSite(val blogId: Long, val feedId: Long, val title: St
 
 internal data class ReaderPage(val posts: List<ReaderPost>, val next: String?, val sites: List<ReaderSite> = emptyList())
 
+internal data class ReaderTag(val slug: String, val title: String)
+
 internal class ReaderApi(
     client: OkHttpClient = OkHttpClient(),
     private val root: HttpUrl = "https://public-api.wordpress.com/".toHttpUrl(),
@@ -272,6 +274,24 @@ internal class ReaderApi(
     fun savedKeys(token: String): Set<ReaderSaveKey> =
         call(root.newBuilder().addPathSegments("wpcom/v2/read/saved/keys").build(), token)
             .getJSONArray("keys").readerObjects().mapNotNull(ReaderSaveKey::fromJson).toSet()
+
+    fun followedTags(token: String): List<ReaderTag> {
+        val subscribed = call(root.newBuilder().addPathSegments("rest/v1.3/read/menu").build(), token)
+            .optJSONObject("subscribed") ?: return emptyList()
+        return subscribed.keys().asSequence().mapNotNull { subscribed.optJSONObject(it) }
+            .filter { it.string("type") == "tag" }
+            .map { ReaderTag(it.string("slug"), it.string("title")) }
+            .filter { it.slug.isNotBlank() }.distinctBy(ReaderTag::slug).sortedBy { it.title.lowercase() }.toList()
+    }
+
+    fun setTagFollowed(slug: String, follow: Boolean, token: String) {
+        val action = if (follow) "new" else "delete"
+        val result = call(root.newBuilder().addPathSegments("rest/v1.1/read/tags").addPathSegment(slug)
+            .addPathSegments("mine/$action").build(), token, "")
+        if (result.optLong(if (follow) "added_tag" else "removed_tag") <= 0) {
+            throw IOException("Reader tag update failed")
+        }
+    }
 
     fun setSaved(key: ReaderSaveKey, saved: Boolean, token: String): ReaderSaveKey {
         val action = if (saved) "new" else "delete"

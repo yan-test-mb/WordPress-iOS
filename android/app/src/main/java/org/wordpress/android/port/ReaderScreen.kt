@@ -133,13 +133,44 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                         }
                     }
                 }
-                items(state.posts, key = ReaderPost::key) { post ->
-                    ReaderCard(post) { reader.open(post) }
-                }
                 items(state.sites) { site ->
                     TextButton({ reader.select(ReaderFeed.Site(site)) }, Modifier.padding(horizontal = 8.dp)) {
                         Text(readerText(site.title).ifBlank { "Untitled site" })
                     }
+                }
+                if (state.signedIn && (state.feed == ReaderFeed.TagPicker || state.feed is ReaderFeed.Tag)) {
+                    if (state.loadingTags) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    state.tagError?.let { error ->
+                        item {
+                            Text(error, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
+                            TextButton(reader::loadTags) { Text("Reload followed tags") }
+                        }
+                    }
+                    val tag = (state.feed as? ReaderFeed.Tag)?.let { ReaderTag(it.slug, it.slug) }
+                    val followedTags = state.followedTags
+                    if (followedTags != null && tag != null && state.error == null && !state.loading) {
+                        item {
+                            val followed = followedTags.any { it.slug == tag.slug }
+                            TextButton({ reader.toggleTag(tag) }, enabled = !state.loadingTags) {
+                                Text(if (followed) "Unfollow tag" else "Follow tag")
+                            }
+                        }
+                    } else if (tag == null && !followedTags.isNullOrEmpty()) {
+                        item { Text("Followed tags", Modifier.padding(horizontal = 16.dp)) }
+                        items(followedTags, key = { "tag:${it.slug}" }) { followed ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton({ reader.select(ReaderFeed.Tag(followed.slug)) }, Modifier.weight(1f)) {
+                                    Text(followed.title.ifBlank { followed.slug })
+                                }
+                                TextButton({ reader.toggleTag(followed) }, enabled = !state.loadingTags) {
+                                    Text("Unfollow")
+                                }
+                            }
+                        }
+                    }
+                }
+                items(state.posts, key = ReaderPost::key) { post ->
+                    ReaderCard(post) { reader.open(post) }
                 }
                 if (state.next != null) {
                     item {
