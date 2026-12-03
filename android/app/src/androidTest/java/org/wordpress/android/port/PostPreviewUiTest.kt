@@ -30,6 +30,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -126,7 +127,10 @@ class PostPreviewUiTest {
             waitFor("New post")
             compose.onNodeWithText("New post").performClick()
             field("Title").performTextReplacement("Post preview")
-            field("Content").performTextReplacement("<p>Readable preview text.</p>")
+            val description = "A description of the unavailable image. ".repeat(8).trim()
+            field("Content").performTextReplacement(
+                """<p>Readable preview text.</p><img src="data:image/png;base64,AA==" alt="$description"/>""",
+            )
             openPreview()
             waitForDescription("Mobile preview")
 
@@ -144,6 +148,12 @@ class PostPreviewUiTest {
             capturePostRegressionScreenshot("desktop-preview-large-text")
             val desktopLineHeight = displayedLineHeight()
             assertTrue("Desktop line height $desktopLineHeight vs mobile $mobileLineHeight", desktopLineHeight >= mobileLineHeight * .85f)
+
+            val placeholder = compose.onNodeWithContentDescription(description)
+            val loadingHeight = with(compose.density) { 160.dp.roundToPx() }
+            compose.waitUntil("Broken image expands beyond its loading height", 10_000) {
+                placeholder.fetchSemanticsNode().size.height > loadingHeight
+            }
         } finally {
             device.executeShellCommand(
                 if (previousFontScale == "null") "settings delete system font_scale"
