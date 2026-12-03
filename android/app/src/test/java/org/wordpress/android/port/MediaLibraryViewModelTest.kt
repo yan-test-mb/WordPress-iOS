@@ -38,6 +38,25 @@ class MediaLibraryViewModelTest {
     }
 
     @Test
+    fun searchesDemoMetadataAndRemovesRenamedItemsWhenReturningToResults() {
+        val repository = DemoMedia()
+        val document = checkNotNull(repository.get(4))
+        repository.update(document, MediaMetadata("Orchard plan", "Planting schedule", description = "Pruning instructions"))
+        assertEquals(listOf(document.id), repository.search(0, MediaKind.Document, "SCHEDULE").items.map(MediaItem::id))
+        assertEquals(listOf(document.id), repository.search(0, MediaKind.Document, "pruning").items.map(MediaItem::id))
+
+        val library = viewModel()
+        library.open(repository)
+        library.search("ORCHARD")
+        library.select(library.state.items.single())
+        library.save(checkNotNull(library.state.selected).metadata.copy(title = "Garden plan"))
+
+        assertEquals("Garden plan", library.state.selected?.label)
+        assertTrue(library.back())
+        assertTrue(library.state.items.isEmpty())
+    }
+
+    @Test
     fun uploadsSelectedFileAndKeepsCurrentFilterOnAnUploadFailure() {
         val library = viewModel()
         library.open(DemoMedia())

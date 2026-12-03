@@ -98,10 +98,6 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     val state = library.state
     val selected = state.selected
     val saved = selected?.metadata
-    var title by rememberSaveable(selected?.id, saved?.title) { mutableStateOf(saved?.title.orEmpty()) }
-    var caption by rememberSaveable(selected?.id, saved?.caption) { mutableStateOf(saved?.caption.orEmpty()) }
-    var altText by rememberSaveable(selected?.id, saved?.altText) { mutableStateOf(saved?.altText.orEmpty()) }
-    var description by rememberSaveable(selected?.id, saved?.description) { mutableStateOf(saved?.description.orEmpty()) }
     var confirmDiscard by rememberSaveable(selected?.id) { mutableStateOf(false) }
     var viewing by rememberSaveable(selected?.id) { mutableStateOf(false) }
     var confirmDelete by rememberSaveable(selected?.id) { mutableStateOf(false) }
@@ -109,7 +105,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     var sharing by remember { mutableStateOf(false) }
     var shareFailed by rememberSaveable { mutableStateOf(false) }
     var confirmBulkDelete by rememberSaveable { mutableStateOf(false) }
-    val draft = MediaMetadata(title, caption, altText, description)
+    val draft = state.detailDraft ?: saved
     val canGoBack = !sharing && if (selected == null && !state.selecting) library.canLeaveGrid else !state.busy
     val back = {
         if (canGoBack) {
@@ -342,11 +338,11 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
             }
             key(selected.id) {
                 MediaDetails(
-                    selected, state.busy, draft,
-                    onTitleChange = { title = it },
-                    onCaptionChange = { caption = it },
-                    onAltTextChange = { altText = it },
-                    onDescriptionChange = { description = it },
+                    selected, state.busy, checkNotNull(draft),
+                    onTitleChange = { value -> library.editDetails { it.copy(title = value) } },
+                    onCaptionChange = { value -> library.editDetails { it.copy(caption = value) } },
+                    onAltTextChange = { value -> library.editDetails { it.copy(altText = value) } },
+                    onDescriptionChange = { value -> library.editDetails { it.copy(description = value) } },
                     onOpenViewer = { viewing = true },
                     onSave = library::save,
                 )
