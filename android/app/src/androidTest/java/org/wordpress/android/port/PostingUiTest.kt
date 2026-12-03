@@ -44,12 +44,12 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -1512,7 +1512,10 @@ class PostingUiTest {
         try {
             compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         } catch (failure: ComposeTimeoutException) {
-            throw AssertionError("Timed out waiting for \"$text\".\n${compose.onRoot().printToString(maxDepth = 4)}", failure)
+            capturePostRegressionScreenshot("posting-wait-timeout")
+            val roots = compose.onAllNodes(isRoot())
+            val dump = roots.fetchSemanticsNodes().indices.joinToString("\n") { roots[it].printToString(maxDepth = 7) }
+            throw AssertionError("Timed out waiting for \"$text\".\n$dump", failure)
         }
     }
 }

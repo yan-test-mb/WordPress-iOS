@@ -6,11 +6,14 @@ import android.net.Uri
 import android.os.FileObserver
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -178,8 +181,13 @@ class MediaGridUiTest {
                 checkNotNull(activity.contentResolver.openInputStream(Uri.parse(validImageUri))).use { input ->
                     preview.outputStream().use { input.copyTo(it) }
                 }
-                waitForPreview("Images")
-                compose.onNodeWithText("Gallery JPEG").assertIsDisplayed()
+                val tile = compose.onNode(hasClickAction() and hasText("Gallery JPEG"))
+                tile.assertIsDisplayed()
+                compose.waitUntil("the Gallery JPEG thumbnail is drawn", 5_000) {
+                    val pixels = tile.captureToImage().toPixelMap()
+                    val center = pixels[pixels.width / 2, pixels.width / 2]
+                    center.red > 0.9f && center.green < 0.1f && center.blue < 0.1f
+                }
                 capturePostRegressionScreenshot("round4-thumbnail-recovered")
             } finally {
                 observer.stopWatching()
