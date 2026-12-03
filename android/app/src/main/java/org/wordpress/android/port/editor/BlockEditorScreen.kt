@@ -530,14 +530,20 @@ internal fun BlockEditorScreen(
 
     if (showSettings) {
         PostSettingsDialog(
-            initial = draft.settings,
+            initial = publishOverrideDate?.let {
+                draft.settings.copy(status = "future", scheduledDateGmt = it)
+            } ?: draft.settings,
             customType = customType,
             mediaRepository = mediaRepository,
             onApply = { updated ->
                 draft = draft.copy(settings = updated)
+                publishOverrideDate = null
                 showSettings = false
             },
-            onDismiss = { showSettings = false },
+            onDismiss = {
+                publishOverrideDate = null
+                showSettings = false
+            },
         )
     }
 
@@ -722,7 +728,6 @@ internal fun BlockEditorScreen(
             onEditSettings = {
                 draft = draft.copy(confirmPublish = false)
                 publishOverrideStatus = null
-                publishOverrideDate = null
                 showSettings = true
             },
             onConfirm = {

@@ -640,6 +640,22 @@ class PostingUiTest {
         node("Keep this draft").assertDoesNotExist()
     }
 
+    @Test
+    fun editingSettingsFromPrepublishKeepsTheSelectedDateUntilSettingsAreCancelled() {
+        openDemo()
+        click("New post")
+        field("Title").performTextReplacement("Schedule settings")
+        click("Publish…", scroll = true)
+        click("Publish date: Immediately")
+        val selectedDate = chooseTomorrow()
+        click("Edit post settings", scroll = true)
+        waitFor("Post settings")
+        compose.onNode(selectedDate and hasAnyAncestor(isDialog())).performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+        click("Publish…", scroll = true)
+        node("Publish date: Immediately").assertIsDisplayed()
+    }
+
     private fun chooseTomorrow(capture: Boolean = false): SemanticsMatcher {
         waitFor("Next")
         val tomorrow = LocalDate.now().plusDays(1)
