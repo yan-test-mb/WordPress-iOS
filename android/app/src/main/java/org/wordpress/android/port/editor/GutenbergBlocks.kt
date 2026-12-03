@@ -218,7 +218,7 @@ object GutenbergCodec {
         }
     }
 
-    fun parse(html: String): List<EditorBlock> {
+    fun parse(html: String, onBlockParsed: (EditorBlock, Int) -> Unit = { _, _ -> }): List<EditorBlock> {
         if (html.isBlank()) return emptyList()
         val blocks = mutableListOf<EditorBlock>()
         var lastBlockEnd = -1
@@ -233,6 +233,7 @@ object GutenbergCodec {
                 }
             }
             blocks += block
+            onBlockParsed(block, start)
             lastBlockEnd = end
         }
 
@@ -298,10 +299,11 @@ object GutenbergCodec {
         return blocks
     }
 
-    fun serialize(blocks: List<EditorBlock>): String {
+    fun serialize(blocks: List<EditorBlock>, onBlockStart: (EditorBlock, Int) -> Unit = { _, _ -> }): String {
         if (blocks.isEmpty()) return ""
         return buildString {
             blocks.forEachIndexed { index, block ->
+                onBlockStart(block, length)
                 append(serializeBlock(block))
                 if (index < blocks.lastIndex) {
                     append(block.trailingSeparator ?: "\n\n")
