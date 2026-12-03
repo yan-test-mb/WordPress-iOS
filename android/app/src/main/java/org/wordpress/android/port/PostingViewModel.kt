@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import org.json.JSONException
 
-enum class Screen { Connect, WordPressComSites, Posts, Preview, Edit }
+enum class Screen { Connect, WordPressComSites, Posts, Preview, Edit, Stats }
 
 data class PostingState(
     val screen: Screen = Screen.Connect,
@@ -41,6 +41,9 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     )
     private val session = WordPressComSessionStore(application)
     private var repository: Posts? = null
+    private var selectedWordPressComSiteId: Long? = null
+    internal var statsSource: StatsSource? = null
+        private set
 
     val wordPressComConfigured: Boolean get() = wordPressCom.isConfigured
 
@@ -138,6 +141,10 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
             load = { demo.list(1) to creationToken?.let(demo::createdPostId) },
             update = { (page, committedId) ->
                 enter(demo, "Demo site", page, true)
+                if (screen == Screen.Stats) {
+                    showStats(DemoStats)
+                    return@work
+                }
                 val post = page.posts.firstOrNull { it.id == (committedId ?: postId) }
                 if (post != null) {
                     state = state.copy(screen = if (committedId != null) Screen.Preview else screen, current = post)
@@ -159,6 +166,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         wordpressComSite: WordPressComSite? = null,
     ) {
         repository = posts
+        selectedWordPressComSiteId = wordpressComSite?.id
         state = PostingState(
             screen = Screen.Posts,
             siteLabel = label,
@@ -182,7 +190,28 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
 
     private fun leaveSession() {
         repository = null
+        selectedWordPressComSiteId = null
+        statsSource = null
         state = PostingState()
+    }
+
+    internal fun openStats() {
+        if (state.busy || state.screen != Screen.Posts) return
+        val siteId = selectedWordPressComSiteId
+        if (siteId != null) {
+            work(
+                load = { WordPressComStats(siteId, readWordPressComToken()) },
+                update = ::showStats,
+                onFailure = { if (!session.hasToken()) leaveSession() },
+            )
+        } else {
+            showStats(if (state.isDemo) DemoStats else null)
+        }
+    }
+
+    private fun showStats(source: StatsSource?) {
+        statsSource = source
+        state = state.copy(screen = Screen.Stats, error = null)
     }
 
     fun loadPosts(more: Boolean = false) {
@@ -264,6 +293,10 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
                 error = null,
             )
             Screen.Preview -> state.copy(screen = Screen.Posts, current = null, error = null)
+            Screen.Stats -> {
+                statsSource = null
+                state.copy(screen = Screen.Posts)
+            }
             Screen.Posts -> {
                 leavePosts()
                 state
@@ -275,6 +308,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     fun leavePosts() {
         if (state.busy) return
         repository = null
+        selectedWordPressComSiteId = null
         state = if (state.isWordPressCom) PostingState(
             screen = Screen.WordPressComSites,
             isWordPressCom = true,
