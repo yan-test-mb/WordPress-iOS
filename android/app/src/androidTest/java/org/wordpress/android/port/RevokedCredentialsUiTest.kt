@@ -40,10 +40,13 @@ class RevokedCredentialsUiTest {
         val request = chain.request()
         val oldPassword = request.header("Authorization") == Credentials.basic("writer", "oldpassword")
         val rejected = revoked.get() && oldPassword
+        val scheduled = request.url.queryParameter("status") == "future"
         val (status, body) = when (request.url.encodedPath) {
             "/wp-json/wp/v2/users/me" -> 200 to """{"id":1}"""
             "/wp-json/wp/v2/posts" -> if (rejected) {
                 400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
+            } else if (scheduled) {
+                200 to "[]"
             } else {
                 val title = if (oldPassword) "Cached post" else "Fresh post"
                 200 to """[{"id":1,"status":"publish","title":{"rendered":"$title"},"content":{"rendered":"Hello"}}]"""
@@ -51,7 +54,8 @@ class RevokedCredentialsUiTest {
             else -> error("Unexpected route: ${request.url}")
         }
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
-            .code(status).message(status.toString()).header("X-WP-TotalPages", "2").body(body.toResponseBody()).build()
+            .code(status).message(status.toString()).header("X-WP-TotalPages", if (scheduled) "0" else "2")
+            .body(body.toResponseBody()).build()
     }.build()
 
     @After
@@ -210,6 +214,8 @@ class RevokedCredentialsUiTest {
                 "/rest/v1.1/me" -> 200 to """{"ID":1}"""
                 "/wp/v2/sites/7/posts" -> if (revoked.get() && oldToken) {
                     400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
+                } else if (request.url.queryParameter("status") == "future") {
+                    200 to "[]"
                 } else {
                     val title = if (oldToken) "Cached OAuth post" else "Fresh OAuth post"
                     200 to """[{"id":1,"status":"publish","title":{"rendered":"$title"},"content":{"rendered":"Hello"}}]"""
@@ -283,6 +289,8 @@ class RevokedCredentialsUiTest {
     private fun field(label: String) = compose.onNode(hasSetTextAction() and hasText(label)).performScrollTo()
 
     private fun waitFor(text: String) {
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().size == 1 }
+        compose.waitUntil("exactly one node with text \"$text\"", 5_000) {
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().size == 1
+        }
     }
 }

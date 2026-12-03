@@ -3,13 +3,16 @@ package org.wordpress.android.port
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -45,28 +48,32 @@ class NotificationsUiTest {
     @Test
     fun typingAnotherReplyDismissesThePreviousConfirmation() {
         compose.onNodeWithText("Try demo").performScrollTo().performClick()
-        waitFor("Notifications")
-        compose.onNodeWithText("Notifications").performClick()
+        compose.waitUntil("demo posts are ready", 5_000) {
+            compose.onAllNodes(hasText("Notifications") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithText("Notifications").performScrollTo().assertIsDisplayed().performClick()
         val subject = "Reyansh Pawar commented on My Top 10 Pastry Recipes"
-        waitFor(subject)
-        compose.onNodeWithText(subject).performClick()
+        compose.waitUntil("notification inbox has loaded", 5_000) {
+            compose.onAllNodes(hasText("Refresh") and isEnabled()).fetchSemanticsNodes().size == 1 &&
+                compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
+        }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(subject))
+        compose.onNodeWithText(subject).assertIsDisplayed().performClick()
 
-        val composer = compose.onNode(hasSetTextAction() and hasText("Write a reply"))
-        composer.performScrollTo().performTextReplacement("First reply")
-        waitFor("First reply")
+        val replyField = hasSetTextAction() and hasText("Write a reply")
+        val composer = compose.onNode(replyField)
+        composer.performScrollTo().assertIsEnabled().performTextReplacement("First reply")
+        composer.assertTextContains("First reply")
         compose.onNodeWithText("Reply").performScrollTo().assertIsEnabled().performClick()
 
-        waitFor("Reply sent.")
+        compose.waitUntil("reply was sent and the composer reset", 5_000) {
+            compose.onAllNodes(hasText("Reply sent.")).fetchSemanticsNodes().size == 1 &&
+                compose.onAllNodes(replyField and isEnabled() and !hasText("First reply")).fetchSemanticsNodes().size == 1
+        }
         compose.onNodeWithText("Reply sent.").performScrollTo().assertIsDisplayed()
         composer.performScrollTo().performTextReplacement("Second reply")
 
         compose.onNodeWithText("Reply sent.").assertDoesNotExist()
         compose.onNode(hasSetTextAction() and hasText("Second reply")).assertExists()
-    }
-
-    private fun waitFor(text: String) {
-        compose.waitUntil(timeoutMillis = 5_000) {
-            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
-        }
     }
 }

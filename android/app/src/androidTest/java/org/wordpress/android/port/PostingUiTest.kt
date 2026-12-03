@@ -8,11 +8,15 @@ import android.icu.text.DateFormat
 import android.icu.util.TimeZone
 import android.os.Bundle
 import android.os.SystemClock
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -27,9 +31,11 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -64,6 +70,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
+import androidx.compose.ui.test.onNodeWithTag
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -89,6 +96,53 @@ class PostingUiTest {
         openDemo()
         click("Exit demo")
         node("Connect your site").assertIsDisplayed()
+    }
+
+    @Test
+    fun scheduledPostLabelsFollowClockPreferenceWithoutMovingTheSchedule() {
+        val instant = Instant.parse("2099-03-08T07:30:00Z")
+        check(instrumentation.targetContext.getSharedPreferences("demo", 0).edit().putString(
+            "posts",
+            """[{"id":1,"title":"Scheduled post","body":"","status":"future","date_gmt":"$instant"}]""",
+        ).commit())
+        val previousClock = device.executeShellCommand("settings get system time_12_24").trim()
+        val locale = compose.activity.resources.configuration.locales[0]
+        fun assertScheduledTime(skeleton: String) {
+            val expectedTime = DateFormat.getInstanceForSkeleton(skeleton, locale)
+                .apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date.from(instant))
+            val label = hasText("Scheduled ·", substring = true) and hasText(expectedTime, substring = true)
+            compose.waitUntil(5_000) { compose.onAllNodes(label).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(label).assertIsDisplayed()
+        }
+        try {
+            device.executeShellCommand("settings put system time_12_24 12")
+            openDemo()
+            assertScheduledTime("hm")
+            device.executeShellCommand("settings put system time_12_24 24")
+            assertScheduledTime("Hm")
+            click("Scheduled post")
+            waitFor("Back to posts")
+            assertScheduledTime("Hm")
+            device.executeShellCommand("settings put system time_12_24 12")
+            assertScheduledTime("hm")
+        } finally {
+            if (previousClock == "null") {
+                device.executeShellCommand("settings delete system time_12_24")
+            } else {
+                device.executeShellCommand("settings put system time_12_24 $previousClock")
+            }
+        }
+    }
+
+    @Test
+    fun inlineFormattingButtonsHaveSpokenNamesAndButtonRoles() {
+        openDemo()
+        click("New post")
+        for (label in listOf("Bold", "Italic", "Strikethrough", "Inline code")) {
+            compose.onNodeWithContentDescription(label)
+                .assertIsDisplayed()
+                .assert(hasClickAction() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        }
     }
 
     @Test
@@ -176,6 +230,7 @@ class PostingUiTest {
         field("Content").performScrollTo().performTextReplacement(body)
         compose.activityRule.scenario.recreate()
         compose.onNode(hasSetTextAction() and hasText(body)).assertExists()
+        hideKeyboard()
         node("Save draft").performScrollTo().performTouchInput {
             click()
             advanceEventTime(60)
@@ -204,6 +259,7 @@ class PostingUiTest {
         waitFor("Edit post")
         click("Edit post")
         field("Title").performTextReplacement("Unsaved replacement")
+        field("Title").assertTextContains("Unsaved replacement")
 
         hideKeyboard()
         device.pressBack()
@@ -426,6 +482,7 @@ class PostingUiTest {
     }
 
     private fun withNarrowLargeFontDisplay(test: () -> Unit) {
+        val previousConfig = Configuration(compose.activity.resources.configuration)
         val previousSize = device.executeShellCommand("wm size").lineSequence()
             .firstOrNull { it.startsWith("Override size: ") }
             ?.substringAfter(": ") ?: "reset"
@@ -444,6 +501,12 @@ class PostingUiTest {
                 device.executeShellCommand("settings delete system font_scale")
             } else {
                 device.executeShellCommand("settings put system font_scale $previousFontScale")
+            }
+            compose.waitUntil("original display size and font scale restored", 10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp == previousConfig.screenWidthDp &&
+                    config.screenHeightDp == previousConfig.screenHeightDp &&
+                    config.fontScale == previousConfig.fontScale
             }
         }
     }
@@ -482,7 +545,7 @@ class PostingUiTest {
         waitFor("Publish this post?")
         compose.activityRule.scenario.recreate()
         node("Publish this post?").assertIsDisplayed()
-        device.pressBack()
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
         node("Publish this post?").assertDoesNotExist()
         click("Save draft", scroll = true)
         waitFor("Back to posts")
@@ -499,15 +562,21 @@ class PostingUiTest {
     fun restoringDemoWithNoRetainedViewModelKeepsTheUnsavedEditor() {
         openDemo()
         click("New post")
-        field("Title").performTextReplacement("Unsaved demo title")
+        val title = field("Title")
+        val content = field("Content")
+        title.performTextReplacement("Unsaved demo title")
         enterCodeEditor()
-        field("Content").performTextReplacement("Unsaved demo text")
+        content.performScrollTo().performTextReplacement("Unsaved demo text")
+        title.assertTextContains("Unsaved demo title")
+        content.assertTextContains("Unsaved demo text")
 
         val scenario = compose.activityRule.scenario
         scenario.onActivity { it.viewModelStore.clear() }
         scenario.recreate()
 
-        waitFor("New post")
+        compose.waitUntil("the demo editor is restored", 10_000) {
+            compose.onAllNodes(hasSetTextAction() and hasText("Title")).fetchSemanticsNodes().size == 1
+        }
         compose.onNode(hasSetTextAction() and hasText("Unsaved demo title")).assertExists()
         compose.onNode(hasSetTextAction() and hasText("Unsaved demo text")).assertExists()
         click("Save draft", scroll = true)
@@ -706,8 +775,9 @@ class PostingUiTest {
         compose.onNode(hasSetTextAction() and hasText("Previewed title")).assertExists()
 
         openEditorPreview()
-        hideKeyboard()
         device.pressBack()
+        compose.waitForIdle()
+        if (compose.onAllNodesWithText("Dismiss").fetchSemanticsNodes().isNotEmpty()) device.pressBack()
         waitUntilGone("Dismiss")
         compose.onNode(hasSetTextAction() and hasText("Previewed title")).assertExists()
         node("Discard unsaved changes?").assertDoesNotExist()
@@ -729,8 +799,32 @@ class PostingUiTest {
 
     private fun previewText(text: String) = compose.onNode(hasText(text, substring = true) and !hasSetTextAction())
 
+    @Test
+    fun editorPreviewSwitchesDeviceWidthAndKeepsItAcrossRecreation() {
+        openDemo()
+        click("Your first draft")
+        waitFor("Edit post")
+        click("Edit post")
+        field("Content").performTextReplacement("Width preview body")
+        openEditorPreview()
+        node("Preview Device: Mobile").assertIsDisplayed()
+        val mobileHeight = compose.onNodeWithTag("previewContent").fetchSemanticsNode().size.height
+
+        click("Preview Device: Mobile")
+        waitFor("Desktop")
+        click("Desktop")
+        waitFor("Preview Device: Desktop")
+        previewText("Width preview body").assertIsDisplayed()
+        val desktopHeight = compose.onNodeWithTag("previewContent").fetchSemanticsNode().size.height
+        assertTrue("Desktop preview is laid out wider and scaled down", desktopHeight < mobileHeight)
+
+        compose.activityRule.scenario.recreate()
+        waitFor("Preview Device: Desktop")
+        click("Dismiss")
+        compose.onNode(hasSetTextAction() and hasText("Width preview body")).assertExists()
+    }
+
     private fun openEditorPreview() {
-        hideKeyboard()
         repeat(3) {
             if (compose.onAllNodesWithText("Preview").fetchSemanticsNodes().isNotEmpty()) return@repeat
             click("More")
@@ -772,14 +866,18 @@ class PostingUiTest {
         compose.activityRule.scenario.onActivity { activity ->
             WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(ime)
         }
-        compose.waitUntil(5_000) {
-            ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.isVisible(ime) == false
+        compose.waitUntil("the activity window has focus and the keyboard is hidden", 5_000) {
+            val activity = compose.activity
+            compose.runOnUiThread {
+                val decor = activity.window.decorView
+                decor.hasWindowFocus() && ViewCompat.getRootWindowInsets(decor)?.isVisible(ime) == false
+            }
         }
     }
 
     private fun enterCodeEditor() {
-        hideKeyboard()
-        click("More")
+        click("More", scroll = true)
+        waitFor("Code Editor")
         click("Code Editor")
     }
 

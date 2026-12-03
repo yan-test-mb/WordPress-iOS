@@ -1,5 +1,9 @@
 <resources>
     <string name="app_name">WordPress</string>
+    <string name="editor_format_bold">Bold</string>
+    <string name="editor_format_italic">Italic</string>
+    <string name="editor_format_strikethrough">Strikethrough</string>
+    <string name="editor_format_code">Inline code</string>
     <string name="clear_site_address">Clear site address</string>
     <string name="notifications_title">Notifications</string>
     <string name="notifications_back_posts">Back to posts</string>
