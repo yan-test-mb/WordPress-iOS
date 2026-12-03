@@ -76,7 +76,8 @@ fun EditorPreview(title: String, summary: String, html: String, onClose: () -> U
                 }
                 HorizontalDivider()
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val viewport = device.width
+                    // Like iOS, Mobile is the phone's own width (up to 400dp) and is never scaled.
+                    val viewport = if (device == PreviewDevice.Mobile) minOf(device.width, maxWidth) else device.width
                     val scale = (maxWidth / viewport).coerceAtMost(1f)
                     Box(
                         Modifier
