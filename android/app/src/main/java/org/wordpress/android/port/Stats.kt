@@ -70,6 +70,9 @@ internal enum class StatsRanking(
 
 internal data class StatsRow(val name: String, val count: Long)
 
+internal fun rankingBarFraction(count: Long, maxCount: Long): Float =
+    if (maxCount <= 0) 0f else (count.toDouble() / maxCount).coerceIn(0.0, 1.0).toFloat()
+
 internal data class StatsOverview(
     val totals: Map<StatsMetric, Long>,
     val bestDay: LocalDate?,
