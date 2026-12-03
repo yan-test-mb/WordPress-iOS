@@ -17,6 +17,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -31,12 +32,28 @@ class WordPressPosts private constructor(
     val siteLabel: String get() = root.host
 
     override fun list(page: Int): PostPage {
-        val response = request("posts", "context" to "view", "status" to listStatus, "per_page" to "20", "page" to page.toString())
+        val response = try {
+            request("posts", "context" to "view", "status" to listStatus, "per_page" to "20", "page" to page.toString())
+        } catch (error: WordPressRequestException) {
+            if (error.legacyStatusError && currentUserRejectsCredentials()) {
+                throw WordPressRequestException(error.status, credentialsRejected = true)
+            }
+            throw error
+        }
         val data = JSONArray(response.body)
         return PostPage(
             List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
             page < response.totalPages,
         )
+    }
+
+    private fun currentUserRejectsCredentials(): Boolean = try {
+        request("users/me", "context" to "edit")
+        false
+    } catch (error: WordPressRequestException) {
+        error.credentialsRejected
+    } catch (_: IOException) {
+        false
     }
 
     override fun open(id: Long): Post {
@@ -122,16 +139,15 @@ class WordPressPosts private constructor(
             .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                val restCode = if (signingIn && response.code in 400..499) {
-                    try {
-                        JSONObject(response.peekBody(16_384).string()).optString("code")
-                    } catch (_: JSONException) {
-                        ""
-                    }
-                } else {
-                    ""
-                }
-                throw WordPressRequestException(response.code, wordpressComId != null, restCode)
+                val wordpressCom = wordpressComId != null
+                val error = response.wordPressErrorBody(signingIn)
+                throw WordPressRequestException(
+                    response.code,
+                    credentialsRejected(response.code, error, wordpressCom),
+                    !wordpressCom && legacyStatusError(response.code, error),
+                    wordpressCom,
+                    restCode = error?.optString("code").orEmpty(),
+                )
             }
             return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
         }
@@ -267,17 +283,48 @@ internal class SiteSignInException(message: String, cause: Throwable? = null) : 
 
 class WordPressRequestException(
     val status: Int,
+    val credentialsRejected: Boolean = status == 401,
+    internal val legacyStatusError: Boolean = false,
     wordpressCom: Boolean = false,
     internal val restCode: String = "",
 ) : IOException(
-    when (status) {
-        in 300..399 -> if (wordpressCom) "WordPress.com unexpectedly redirected the request."
-            else "The site redirected the request. Enter its final HTTPS address."
-        401 -> if (wordpressCom) "WordPress.com rejected this session. Sign out and sign in again."
+    when {
+        credentialsRejected -> if (wordpressCom) "WordPress.com rejected this session. Sign out and sign in again."
             else "WordPress rejected the credentials. Check the username and application password."
-        403 -> "Your WordPress account does not have permission for this action."
-        404 -> "WordPress couldn't find the REST endpoint or post."
-        429 -> "The site is receiving too many requests. Try again shortly."
+        status in 300..399 -> if (wordpressCom) "WordPress.com unexpectedly redirected the request."
+            else "The site redirected the request. Enter its final HTTPS address."
+        status == 403 -> "Your WordPress account does not have permission for this action."
+        status == 404 -> "WordPress couldn't find the REST endpoint or post."
+        status == 429 -> "The site is receiving too many requests. Try again shortly."
         else -> "WordPress couldn't complete the request (HTTP $status)."
     },
 )
+
+internal fun Response.wordPressErrorBody(signingIn: Boolean = false): JSONObject? {
+    if (if (signingIn) code !in 400..499 else code != 400 && code != 403) return null
+    return try {
+        JSONObject(peekBody(16_384).string())
+    } catch (_: JSONException) {
+        null
+    } catch (_: IOException) {
+        null
+    }
+}
+
+private fun credentialsRejected(status: Int, error: JSONObject?, wordpressCom: Boolean): Boolean {
+    if (status == 401 || wordpressCom && rejectedWordPressComToken(error)) return true
+    return when (error?.optString("code")) {
+        "incorrect_password", "invalid_username", "invalid_email", "rest_not_logged_in" -> !wordpressCom
+        "rest_invalid_param" -> {
+            val detail = error.optJSONObject("data")?.optJSONObject("details")?.optJSONObject("status")
+            detail?.optString("code") == "rest_forbidden_status" && detail.optJSONObject("data")?.optInt("status") == 401
+        }
+        else -> false
+    }
+}
+
+private fun legacyStatusError(status: Int, error: JSONObject?): Boolean {
+    if (status != 400 || error?.optString("code") != "rest_invalid_param") return false
+    val data = error.optJSONObject("data") ?: return false
+    return !data.has("details") && data.optJSONObject("params")?.has("status") == true
+}

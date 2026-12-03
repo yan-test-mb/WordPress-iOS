@@ -84,7 +84,9 @@ class PostingUiTest {
                 .code(status).message(status.toString()).body(body.toResponseBody()).build()
         }.build()
         compose.activityRule.scenario.onActivity { activity ->
-            val posting = PostingViewModel(activity.application, client)
+            val posting = PostingViewModel(activity.application, WordPressComOAuth("", "", "")) { site, username, password ->
+                WordPressPosts.connect(site, username, password, client)
+            }
             val notifications = ViewModelProvider(activity)[NotificationsViewModel::class.java]
             activity.setContent { WordPressApp(posting, notifications) {} }
         }
