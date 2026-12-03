@@ -79,6 +79,7 @@ data class PostingState(
 
 internal data class CustomPostDraftLocation(
     val siteId: String,
+    val username: String,
     val token: String,
     val typeSlug: String,
     val filter: CustomPostFilter,
@@ -105,6 +106,7 @@ class PostingViewModel internal constructor(
     private val wordPressComSession = WordPressComSessionStore(application)
     private val sessions = SiteSessions()
     private val activeSession get() = sessions[state.site?.id]
+    private val activeSelfHostedUsername get() = (activeSession?.posts as? WordPressPosts)?.selfHostedUsername
     private var searchJob: Job? = null
     private var hasLoadedWordPressComSites = false
     private var meParent = Screen.Connect
@@ -209,6 +211,8 @@ class PostingViewModel internal constructor(
                 restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft)
                 activeWork?.join()
                 if (state.screen == Screen.SiteSettings) loadSiteSettings()
+            } else {
+                pendingCustomPostDraft = null
             }
             restoreWordPressCom()
         }
@@ -218,8 +222,11 @@ class PostingViewModel internal constructor(
         val siteId = state.site?.id
         val type = state.customPostType?.slug
         val token = state.customPostDraftToken
-        if (state.screen == Screen.Edit && state.current == null && siteId != null && type != null && token != null) {
-            return CustomPostDraftLocation(siteId, token, type, state.customPostFilter)
+        val username = activeSelfHostedUsername
+        if (state.screen == Screen.Edit && state.current == null &&
+            siteId != null && username != null && type != null && token != null
+        ) {
+            return CustomPostDraftLocation(siteId, username, token, type, state.customPostFilter)
         }
         return pendingCustomPostDraft?.takeIf {
             siteId == null || canResumeCustomPostDraft(it)
@@ -227,7 +234,8 @@ class PostingViewModel internal constructor(
     }
 
     private fun canResumeCustomPostDraft(draft: CustomPostDraftLocation): Boolean =
-        state.site?.id == draft.siteId && (state.screen == Screen.Dashboard ||
+        state.site?.id == draft.siteId && activeSelfHostedUsername == draft.username &&
+            (state.screen == Screen.Dashboard ||
             state.screen == Screen.Posts && state.customPostType?.slug == draft.typeSlug &&
             state.customPostFilter == draft.filter)
 
@@ -561,6 +569,7 @@ class PostingViewModel internal constructor(
         if (state.busy) return
         if (state.site?.wordpressComId != null) return
         val id = state.site?.id ?: return
+        if (pendingCustomPostDraft?.siteId == id) pendingCustomPostDraft = null
         if (id == savedSelfHostedId) {
             work(load = selfHostedSession::clear) {
                 savedSelfHostedId = null
@@ -1092,6 +1101,7 @@ class PostingViewModel internal constructor(
             sessions.replaceWordPressCom(emptyList())
         } else {
             if (clearSavedSite) savedSelfHostedId = null
+            if (pendingCustomPostDraft?.siteId == state.site?.id) pendingCustomPostDraft = null
             state.site?.id?.let(sessions::remove)
         }
         statsSource = null

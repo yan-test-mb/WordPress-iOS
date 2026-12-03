@@ -136,9 +136,9 @@ class MainActivity : ComponentActivity() {
             tagline = savedInstanceState?.getString(SITE_SETTINGS_TAGLINE),
         )
         val customPostDraft = savedInstanceState?.getStringArrayList(CUSTOM_POST_DRAFT)
-            ?.takeIf { it.size == 4 }
-            ?.let { (site, token, type, filter) ->
-                CustomPostDraftLocation(site, token, type, CustomPostFilter.valueOf(filter))
+            ?.takeIf { it.size == 5 }
+            ?.let { (site, username, token, type, filter) ->
+                CustomPostDraftLocation(site, username, token, type, CustomPostFilter.valueOf(filter))
             }
         posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft)
         setContent {
@@ -198,7 +198,10 @@ class MainActivity : ComponentActivity() {
             outState.putString(SITE_SETTINGS_TAGLINE, state.siteSettingsDraft.tagline)
         }
         posting.customPostDraftLocation()?.let { draft ->
-            outState.putStringArrayList(CUSTOM_POST_DRAFT, arrayListOf(draft.siteId, draft.token, draft.typeSlug, draft.filter.name))
+            outState.putStringArrayList(
+                CUSTOM_POST_DRAFT,
+                arrayListOf(draft.siteId, draft.username, draft.token, draft.typeSlug, draft.filter.name),
+            )
         }
     }
 }

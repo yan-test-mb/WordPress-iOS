@@ -220,6 +220,41 @@ class SelfHostedSessionUiTest {
         }
     }
 
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun disconnectDoesNotRestorePendingDraftForAnotherAccountOnTheSameSite() {
+        val failDiscovery = AtomicBoolean()
+        val discoveryFailed = CountDownLatch(1)
+        val transport = customPostTransport {
+            if (failDiscovery.get()) {
+                discoveryFailed.countDown()
+                throw IOException("Offline")
+            }
+            true
+        }
+        withRestoredSession(transport) { scenario ->
+            openNewBook()
+            failDiscovery.set(true)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            assertTrue(discoveryFailed.await(10, TimeUnit.SECONDS))
+            lateinit var posting: PostingViewModel
+            scenario.onActivity { posting = ViewModelProvider(it)[PostingViewModel::class] }
+            compose.waitUntil(10_000) { posting.state.screen == Screen.Dashboard && !posting.state.busy }
+            scenario.onActivity { posting.disconnect() }
+            waitFor("Connect your site")
+
+            failDiscovery.set(false)
+            scenario.onActivity { posting.connect("https://example.org", "second-user", "test-app-password") }
+            compose.waitUntil(10_000) {
+                posting.state.customPostTypes.any { it.slug == "book" } &&
+                    !posting.state.busy && posting.state.screen != Screen.Posts
+            }
+            compose.onNodeWithText("Unsaved manuscript").assertDoesNotExist()
+            compose.onNodeWithText("My Site").assertIsDisplayed()
+        }
+    }
+
     private val bookResponse = """
         {"id":42,"status":"draft","title":{"raw":"Unsaved manuscript","rendered":"Unsaved manuscript"},
         "content":{"raw":"","rendered":""}}
@@ -313,6 +348,8 @@ class SelfHostedSessionUiTest {
             initializer {
                 PostingViewModel(application, WordPressComOAuth("", "", ""), restoreSite = {
                     WordPressPosts.restore(it, transport)
+                }, connectToSite = { _, username, password ->
+                    WordPressPosts.restore(SelfHostedCredentials("https://example.org/wp-json/", username, password, 2), transport)
                 })
             }
         }
