@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -51,6 +52,9 @@ class RevokedCredentialsUiTest {
     private val revoked = AtomicBoolean()
     private val offline = AtomicBoolean()
     private val canListAllPosts = AtomicBoolean()
+    private val startsPasswordProtected = AtomicBoolean()
+    private val explicitlyResticks = AtomicBoolean()
+    private val replacesPassword = AtomicBoolean()
     private val transport = OkHttpClient.Builder().addInterceptor { chain ->
         if (offline.get()) throw IOException("Test connection is offline")
         val request = chain.request()
@@ -83,6 +87,24 @@ class RevokedCredentialsUiTest {
             } else {
                 val title = if (oldPassword) "Cached post" else "Fresh post"
                 200 to """[{"id":1,"status":"publish","title":{"rendered":"$title"},"content":{"rendered":"Hello"}}]"""
+            }
+            "/wp-json/wp/v2/posts/1" -> if (request.method == "POST") {
+                val payload = JSONObject(Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8())
+                if (startsPasswordProtected.get()) {
+                    check(payload.getBoolean("sticky") && !payload.has("password"))
+                    400 to """{"code":"rest_invalid_field","message":"Sorry, you cannot stick a private post.","data":{"status":400}}"""
+                } else if (explicitlyResticks.get()) {
+                    val password = if (replacesPassword.get()) "replacement" else "post-password"
+                    check(payload.getBoolean("sticky") && payload.getString("password") == password)
+                    400 to """{"code":"rest_invalid_field","message":"Sorry, you cannot stick a private post.","data":{"status":400}}"""
+                } else {
+                    check(!payload.getBoolean("sticky") && payload.getString("password") == "post-password")
+                    200 to """{"id":1,"status":"pending","sticky":false,"password":"post-password","title":{"raw":"Cached post","rendered":"Cached post"},"content":{"raw":"Hello","rendered":"Hello"}}"""
+                }
+            } else {
+                val protected = startsPasswordProtected.get()
+                val password = if (protected) "post-password" else ""
+                200 to """{"id":1,"status":"pending","sticky":${!protected},"password":"$password","title":{"raw":"Cached post","rendered":"Cached post"},"content":{"raw":"Hello","rendered":"Hello"}}"""
             }
             else -> error("Unexpected route: ${request.url}")
         }
@@ -274,6 +296,77 @@ class RevokedCredentialsUiTest {
         waitFor("Fresh post")
         check(selfHostedSession.hasCredentials())
         compose.onNodeWithText("Reconnect").assertDoesNotExist()
+    }
+
+    @Test
+    fun addingPasswordClearsStickyOnSave() {
+        openPendingPostSettings("Pending review · Public")
+        field("Post password (optional)").performTextReplacement("temporary")
+        field("Post password (optional)").performTextReplacement("")
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Pending review · Public").performClick()
+        compose.onNodeWithText("Stick to the top of the blog").performScrollTo().assertIsOn()
+        field("Post password (optional)").performTextReplacement("post-password")
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Update pending post").performScrollTo().performClick()
+        waitFor("Back to posts")
+        compose.onNodeWithText("Cached post").assertIsDisplayed()
+    }
+
+    @Test
+    fun turningStickyOnAfterEnteringANewPasswordSendsBothChanges() {
+        explicitlyResticks.set(true)
+        openPendingPostSettings("Pending review · Public")
+        field("Post password (optional)").performTextReplacement("post-password")
+        compose.onNodeWithText("Stick to the top of the blog").performScrollTo().performClick()
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Update pending post").performScrollTo().performClick()
+        waitFor("Sorry, you cannot stick a private post.")
+    }
+
+    @Test
+    fun replacingAnUnpublishedPasswordDoesNotDropTheCheckedStickySetting() {
+        explicitlyResticks.set(true)
+        replacesPassword.set(true)
+        openPendingPostSettings("Pending review · Public")
+        field("Post password (optional)").performTextReplacement("post-password")
+        compose.onNodeWithText("Done").performClick()
+
+        compose.onNodeWithText("Pending review · Password protected").performClick()
+        compose.onNodeWithText("Stick to the top of the blog").performScrollTo().performClick()
+        field("Post password (optional)").performTextReplacement("")
+        field("Post password (optional)").performTextReplacement("replacement")
+        compose.onNodeWithText("Stick to the top of the blog").performScrollTo().assertIsOn()
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Update pending post").performScrollTo().performClick()
+        waitFor("Sorry, you cannot stick a private post.")
+    }
+
+    @Test
+    fun makingPasswordProtectedPostStickyShowsWordPressValidationMessage() {
+        startsPasswordProtected.set(true)
+        openPendingPostSettings("Pending review · Password protected")
+        compose.onNodeWithText("Stick to the top of the blog")
+            .performScrollTo().performClick()
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Update pending post").performScrollTo().performClick()
+
+        val message = "Sorry, you cannot stick a private post."
+        waitFor(message)
+        compose.onNodeWithText(message).assertIsDisplayed()
+        compose.onNodeWithText("WordPress couldn't complete the request (HTTP 400).").assertDoesNotExist()
+        capturePostSettingsScreenshot("android-post-settings-sticky-password")
+    }
+
+    private fun openPendingPostSettings(chip: String) {
+        setUpSelfHostedApp()
+        connect("oldpassword")
+        openPosts()
+        waitFor("Cached post")
+        compose.onNodeWithText("Cached post").performClick()
+        waitFor("Edit post")
+        compose.onNodeWithText("Edit post").performClick()
+        compose.onNodeWithText(chip).performClick()
     }
 
     @Test

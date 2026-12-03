@@ -49,6 +49,7 @@ data class PostSaveOptions(
     val commentStatus: String? = null,
     val pingStatus: String? = null,
     val password: String? = null,
+    val explicitlySticksWithPassword: Boolean = false,
     val featuredMediaId: Long? = null,
 )
 
