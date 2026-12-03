@@ -34,10 +34,11 @@ internal data class ReaderReblogDraft(val siteId: String, val title: String, val
             val blocks = buildList {
                 post.image.toHttpUrlOrNull()?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
                     ?.let { add(EditorBlock.Image(GutenbergCodec.nextId(), url = it.toString())) }
-                if (excerpt.isNotBlank()) {
-                    val citation = post.url.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }
-                        ?.let { Element("a").attr("href", it.toString()).text(title.ifBlank { it.host }).outerHtml() }.orEmpty()
-                    add(EditorBlock.Quote(GutenbergCodec.nextId(), GutenbergCodec.escapeHtml(excerpt), citation))
+                val citation = post.url.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }
+                    ?.let { Element("a").attr("href", it.toString()).text(title.ifBlank { it.host }).outerHtml() }.orEmpty()
+                when {
+                    excerpt.isNotBlank() -> add(EditorBlock.Quote(GutenbergCodec.nextId(), GutenbergCodec.escapeHtml(excerpt), citation))
+                    citation.isNotBlank() -> add(EditorBlock.Paragraph(GutenbergCodec.nextId(), citation))
                 }
             }
             return ReaderReblogDraft(siteId, title, GutenbergCodec.serialize(blocks))
