@@ -8,11 +8,15 @@ import android.icu.text.DateFormat
 import android.icu.util.TimeZone
 import android.os.Bundle
 import android.os.SystemClock
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -31,6 +35,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -122,6 +127,53 @@ class PostingUiTest {
         click("Tags", scroll = true)
         node("Discover").assertIsSelected()
         node("Enter a tag to browse articles.").assertDoesNotExist()
+    }
+
+    @Test
+    fun scheduledPostLabelsFollowClockPreferenceWithoutMovingTheSchedule() {
+        val instant = Instant.parse("2099-03-08T07:30:00Z")
+        check(instrumentation.targetContext.getSharedPreferences("demo", 0).edit().putString(
+            "posts",
+            """[{"id":1,"title":"Scheduled post","body":"","status":"future","date_gmt":"$instant"}]""",
+        ).commit())
+        val previousClock = device.executeShellCommand("settings get system time_12_24").trim()
+        val locale = compose.activity.resources.configuration.locales[0]
+        fun assertScheduledTime(skeleton: String) {
+            val expectedTime = DateFormat.getInstanceForSkeleton(skeleton, locale)
+                .apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date.from(instant))
+            val label = hasText("Scheduled ·", substring = true) and hasText(expectedTime, substring = true)
+            compose.waitUntil(5_000) { compose.onAllNodes(label).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(label).assertIsDisplayed()
+        }
+        try {
+            device.executeShellCommand("settings put system time_12_24 12")
+            openDemo()
+            assertScheduledTime("hm")
+            device.executeShellCommand("settings put system time_12_24 24")
+            assertScheduledTime("Hm")
+            click("Scheduled post")
+            waitFor("Back to posts")
+            assertScheduledTime("Hm")
+            device.executeShellCommand("settings put system time_12_24 12")
+            assertScheduledTime("hm")
+        } finally {
+            if (previousClock == "null") {
+                device.executeShellCommand("settings delete system time_12_24")
+            } else {
+                device.executeShellCommand("settings put system time_12_24 $previousClock")
+            }
+        }
+    }
+
+    @Test
+    fun inlineFormattingButtonsHaveSpokenNamesAndButtonRoles() {
+        openDemo()
+        click("New post")
+        for (label in listOf("Bold", "Italic", "Strikethrough", "Inline code")) {
+            compose.onNodeWithContentDescription(label)
+                .assertIsDisplayed()
+                .assert(hasClickAction() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        }
     }
 
     @Test
