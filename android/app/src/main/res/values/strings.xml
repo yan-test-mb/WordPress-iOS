@@ -2,6 +2,7 @@
     <string name="app_name">WordPress</string>
     <string name="notifications_title">Notifications</string>
     <string name="notifications_back_posts">Back to posts</string>
+    <string name="notifications_back_sites">Back to sites</string>
     <string name="notifications_back_inbox">Back to notifications</string>
     <string name="notifications_sign_in">Sign in to WordPress.com to view account notifications.</string>
     <string name="notifications_filter_all">All</string>

@@ -1,6 +1,8 @@
 package org.wordpress.android.port
 
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -9,7 +11,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,6 +21,26 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NotificationsUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun emptyWordPressComSitePickerCanOpenNotifications() {
+        var opened = false
+        compose.activityRule.scenario.onActivity { activity ->
+            val posting = ViewModelProvider(activity)[PostingViewModel::class.java]
+            activity.setContentView(ComposeView(activity).apply {
+                setContent {
+                    WordPressComSitesScreen(
+                        PostingState(screen = Screen.WordPressComSites, isWordPressCom = true),
+                        posting,
+                    ) { opened = true }
+                }
+            })
+        }
+
+        compose.onNodeWithText("No sites were found for this account.").assertIsDisplayed()
+        compose.onNodeWithText("Notifications").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(opened) }
+    }
 
     @Test
     fun typingAnotherReplyDismissesThePreviousConfirmation() {
@@ -29,7 +53,8 @@ class NotificationsUiTest {
 
         val composer = compose.onNode(hasSetTextAction() and hasText("Write a reply"))
         composer.performScrollTo().performTextReplacement("First reply")
-        compose.onNodeWithText("Reply").performScrollTo().performClick()
+        waitFor("First reply")
+        compose.onNodeWithText("Reply").performScrollTo().assertIsEnabled().performClick()
 
         waitFor("Reply sent.")
         compose.onNodeWithText("Reply sent.").performScrollTo().assertIsDisplayed()

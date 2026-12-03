@@ -134,7 +134,9 @@ private fun WordPressApp(
 ) {
     val state = posting.state
     var showNotifications by rememberSaveable { mutableStateOf(false) }
-    val inNotifications = showNotifications && state.screen == Screen.Posts
+    val fromSites = state.screen == Screen.WordPressComSites
+    val inNotifications = showNotifications && (state.screen == Screen.Posts || fromSites)
+    val openNotifications = { showNotifications = true }
     LaunchedEffect(inNotifications, state.isDemo, state.isWordPressCom) {
         if (inNotifications) {
             val accessToken = if (state.isWordPressCom) posting::readWordPressComToken else null
@@ -155,7 +157,11 @@ private fun WordPressApp(
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
                     AppHeader(state)
                     if (inNotifications) {
-                        NotificationsScreen(notifications, ::backFromNotifications)
+                        NotificationsScreen(
+                            notifications,
+                            if (fromSites) R.string.notifications_back_sites else R.string.notifications_back_posts,
+                            ::backFromNotifications,
+                        )
                         return@Column
                     }
                     if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -172,8 +178,8 @@ private fun WordPressApp(
                             state, posting.wordPressComConfigured, openWordPressComSignIn,
                             { posting.cancelWordPressCom() }, posting::connect, posting::openDemo,
                         )
-                        Screen.WordPressComSites -> WordPressComSitesScreen(state, posting)
-                        Screen.Posts -> PostsScreen(state, posting) { showNotifications = true }
+                        Screen.WordPressComSites -> WordPressComSitesScreen(state, posting, openNotifications)
+                        Screen.Posts -> PostsScreen(state, posting, openNotifications)
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                         Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
                             EditScreen(state.current, state.busy, posting::back, posting::save)
@@ -183,7 +189,7 @@ private fun WordPressApp(
             }
         }
     }
-    BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.busy && state.screen != Screen.Edit) {
+    BackHandler(inNotifications || state.screen == Screen.Posts || state.screen == Screen.Preview || state.busy && state.screen != Screen.Edit) {
         if (inNotifications) backFromNotifications() else posting.back()
     }
 }
@@ -278,7 +284,7 @@ private fun ConnectScreen(
 }
 
 @Composable
-private fun WordPressComSitesScreen(state: PostingState, posting: PostingViewModel) {
+internal fun WordPressComSitesScreen(state: PostingState, posting: PostingViewModel, openNotifications: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         item {
             Spacer(Modifier.height(24.dp))
@@ -286,6 +292,9 @@ private fun WordPressComSitesScreen(state: PostingState, posting: PostingViewMod
             Row {
                 TextButton(posting::refreshWordPressComSites, enabled = !state.busy) { Text("Refresh sites") }
                 TextButton(posting::disconnect, enabled = !state.busy) { Text("Sign out") }
+            }
+            TextButton(openNotifications, enabled = !state.busy) {
+                Text(stringResource(R.string.notifications_title))
             }
             if (!state.busy && state.error == null && state.wordPressComSites.isEmpty()) {
                 Text("No sites were found for this account.")

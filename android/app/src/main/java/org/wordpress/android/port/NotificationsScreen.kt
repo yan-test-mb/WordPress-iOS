@@ -1,5 +1,6 @@
 package org.wordpress.android.port
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -36,11 +37,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun NotificationsScreen(viewModel: NotificationsViewModel, back: () -> Unit) {
+internal fun NotificationsScreen(viewModel: NotificationsViewModel, @StringRes backLabel: Int, back: () -> Unit) {
     val state = viewModel.state
     Column(Modifier.fillMaxSize()) {
         TextButton(back, Modifier.padding(horizontal = 12.dp)) {
-            Text(stringResource(if (state.selected == null) R.string.notifications_back_posts else R.string.notifications_back_inbox))
+            Text(stringResource(if (state.selected == null) backLabel else R.string.notifications_back_inbox))
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.error?.let { error ->
