@@ -348,7 +348,12 @@ class WordPressPosts private constructor(
                 val root = linkedRoot ?: candidateRoots(url).first()
                 return transport.newCall(Request.Builder().url(root).build()).execute().use { response ->
                     val index = try {
-                        JSONObject(if (response.isSuccessful) response.body?.string().orEmpty() else response.peekBody(16_384).string())
+                        val limit = if (response.isSuccessful) maxRestIndexBytes else 16_384L
+                        val body = response.peekBody(limit + 1)
+                        if (body.contentLength() > limit) {
+                            if (response.isSuccessful) throw SiteSignInException("The site's WordPress REST response is too large.")
+                            null
+                        } else JSONObject(body.string())
                     } catch (_: JSONException) {
                         null
                     }
@@ -379,6 +384,7 @@ class WordPressPosts private constructor(
 
         private val restLink = Regex("""<([^>]+)>\s*;\s*rel\s*=\s*"?https://api\.w\.org/"?""")
         private val wordPressAsset = Regex("/wp-(content|includes)/")
+        private const val maxRestIndexBytes = 4L * 1024 * 1024
         private const val restUnavailable = "The site's REST API is disabled. Please update your site settings to enable REST API."
         private const val notWordPress =
             "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."

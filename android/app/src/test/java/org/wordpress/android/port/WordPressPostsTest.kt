@@ -456,6 +456,18 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun rejectsAnOversizedRestIndexEvenIfItLooksValid() {
+        val transport = transport { request ->
+            if (request.url.encodedPath == "/wp-json/") {
+                reply(request, 200, """{"namespaces":["wp/v2"]}""" + " ".repeat(4 * 1024 * 1024))
+            } else reply(request, 200, "<html>WordPress site</html>")
+        }
+        assertEquals("The site's WordPress REST response is too large.", assertThrows(SiteSignInException::class.java) {
+            WordPressPosts.discoverSite("https://example.org", transport)
+        }.message)
+    }
+
+    @Test
     fun discoversRestBeforeSignInAndKeepsTheWorkingRestRoot() {
         val requests = mutableListOf<Request>()
         val transport = transport { request ->
