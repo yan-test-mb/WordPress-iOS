@@ -24,8 +24,9 @@ internal sealed interface ReaderFeed {
     data object SearchPicker : ReaderFeed
     data class Search(val query: String, val sites: Boolean) : ReaderFeed
     data class Site(val site: ReaderSite) : ReaderFeed
+    data object Subscriptions : ReaderFeed
 
-    val requiresAccount: Boolean get() = this == Following || this == Liked || this == Saved
+    val requiresAccount: Boolean get() = this == Following || this == Liked || this == Saved || this == Subscriptions
 }
 
 internal sealed interface ReaderSaveKey {
@@ -196,6 +197,7 @@ internal class ReaderApi(
             ReaderFeed.Saved -> "rest/v1.2/read/saved" to null
             is ReaderFeed.Search -> (if (feed.sites) "rest/v1.1/read/feed" else "rest/v1.2/read/search") to null
             is ReaderFeed.Site -> feed.site.path to null
+            ReaderFeed.Subscriptions -> "rest/v1.2/read/following/mine" to null
             ReaderFeed.TagPicker, ReaderFeed.SearchPicker -> error("No Reader stream selected.")
         }
         val url = root.newBuilder().addPathSegments(path).apply {
@@ -213,7 +215,10 @@ internal class ReaderApi(
                 if (cursor != null) addQueryParameter("page_handle", cursor)
             } else {
                 addQueryParameter("number", PAGE_SIZE.toString())
-                if (feed is ReaderFeed.Tag) {
+                if (feed == ReaderFeed.Subscriptions) {
+                    addQueryParameter("meta", "site,feed")
+                    addQueryParameter("page", cursor ?: "1")
+                } else if (feed is ReaderFeed.Tag) {
                     if (cursor != null) addQueryParameter("before", cursor)
                 } else if (feed == ReaderFeed.Saved) {
                     if (cursor != null) addQueryParameter("page_handle", cursor)
@@ -223,6 +228,12 @@ internal class ReaderApi(
             }
         }.build()
         val response = call(url, token)
+        if (feed == ReaderFeed.Subscriptions) {
+            val sites = response.getJSONArray("subscriptions").readerObjects().mapNotNull(ReaderSite::fromSearch)
+            val page = cursor?.toIntOrNull() ?: 1
+            val more = page * PAGE_SIZE < response.optInt("total_subscriptions")
+            return ReaderPage(emptyList(), (page + 1).toString().takeIf { more }, sites)
+        }
         if (feed is ReaderFeed.Search && feed.sites) {
             val sites = response.getJSONArray("feeds").readerObjects().mapNotNull(ReaderSite::fromSearch)
             val nextOffset = (cursor?.toIntOrNull() ?: 0) + PAGE_SIZE

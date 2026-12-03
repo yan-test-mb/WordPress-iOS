@@ -128,6 +128,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                                 ReaderFeed.TagPicker -> "Enter a tag to browse articles."
                                 ReaderFeed.SearchPicker -> "Search for posts or sites."
                                 is ReaderFeed.Search -> "No search results."
+                                ReaderFeed.Subscriptions -> "You haven’t subscribed to any sites yet."
                                 else -> "No articles found."
                             },
                             Modifier.padding(16.dp),
@@ -209,6 +210,7 @@ private fun ReaderFeedPicker(feed: ReaderFeed, select: (ReaderFeed) -> Unit) {
         }
         FilterChip(showTags, { select(if (showTags) ReaderFeed.Discover else ReaderFeed.TagPicker) }, { Text("Tags") })
         FilterChip(showSearch, { select(if (showSearch) ReaderFeed.Discover else ReaderFeed.SearchPicker) }, { Text("Search") })
+        FilterChip(feed == ReaderFeed.Subscriptions, { select(ReaderFeed.Subscriptions) }, { Text("Subscriptions") })
     }
     if (feed is ReaderFeed.Site) {
         Text(readerText(feed.site.title), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)

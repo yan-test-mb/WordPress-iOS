@@ -237,6 +237,21 @@ class ReaderApiTest {
         }
     }
 
+    @Test
+    fun subscriptionsUseAccountAndOpenIndividualSiteStreams() {
+        respond("""{"subscriptions":[{"blog_ID":"42","feed_ID":"8","name":"Subscribed site"}],"total_subscriptions":40}""")
+        respond("""{"posts":[$article]}""")
+        val subscriptions = api.page(ReaderFeed.Subscriptions, "test")
+        assertEquals("2", subscriptions.next)
+        assertEquals("Subscribed site", subscriptions.sites.single().title)
+        assertEquals(125073L, api.page(ReaderFeed.Site(subscriptions.sites.single()), "test").posts.single().id)
+        val request = server.takeRequest()
+        assertEquals("/rest/v1.2/read/following/mine", request.requestUrl!!.encodedPath)
+        assertEquals("1", request.requestUrl!!.queryParameter("page"))
+        assertEquals("Bearer test", request.getHeader("Authorization"))
+        assertEquals("/rest/v1.2/read/sites/42/posts", server.takeRequest().requestUrl!!.encodedPath)
+    }
+
     private fun respond(body: String) = server.enqueue(MockResponse().setBody(body))
 
     private val article = """{"ID":125073,"site_ID":70135762,"site_name":"Longreads",
