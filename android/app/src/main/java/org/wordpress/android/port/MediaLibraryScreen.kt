@@ -172,8 +172,11 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                         else pluralStringResource(
                             if (items.all { it.kind == MediaKind.Image }) R.plurals.media_selected_images
                             else R.plurals.media_selected_count,
-                            count, count,
-                        ),
+                        count, count,
+                    ),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     TextButton(onClick = {
                         sharing = true
