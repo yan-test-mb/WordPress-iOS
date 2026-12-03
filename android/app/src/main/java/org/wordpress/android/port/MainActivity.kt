@@ -157,11 +157,12 @@ class MainActivity : ComponentActivity() {
             tagline = savedInstanceState?.getString(SITE_SETTINGS_TAGLINE),
         )
         val selfHostedPostDraft = savedInstanceState?.getStringArrayList(CUSTOM_POST_DRAFT)
-            ?.takeIf { it.size in 5..6 }
+            ?.takeIf { it.size in 5..7 }
             ?.let { fields ->
                 val (site, username, token, type, filter) = fields
                 SelfHostedPostDraftLocation(
-                    site, username, fields.getOrNull(5)?.toLongOrNull(), token, type.ifEmpty { null }, CustomPostFilter.valueOf(filter),
+                    site, username, fields.getOrNull(5)?.toLongOrNull(), token, type.ifEmpty { null },
+                    CustomPostFilter.valueOf(filter), fields.getOrNull(6)?.toLongOrNull(),
                 )
             }
         val mediaSearch = savedInstanceState?.getString(SELF_HOSTED_MEDIA_SITE)?.let {
@@ -241,7 +242,10 @@ class MainActivity : ComponentActivity() {
         posting.selfHostedPostDraftLocation()?.let { draft ->
             outState.putStringArrayList(
                 CUSTOM_POST_DRAFT,
-                arrayListOf(draft.siteId, draft.username, draft.token, draft.typeSlug.orEmpty(), draft.filter.name, draft.userId?.toString().orEmpty()),
+                arrayListOf(
+                    draft.siteId, draft.username, draft.token, draft.typeSlug.orEmpty(), draft.filter.name,
+                    draft.userId?.toString().orEmpty(), draft.queuedEditorId?.toString().orEmpty(),
+                ),
             )
         }
         posting.selfHostedMediaSearch()?.let { (site, query) ->
@@ -475,9 +479,10 @@ internal fun WordPressApp(
                                 checkNotNull(state.current), posting::back, posting::edit, clockPreference,
                                 state.site?.timeZone, state.customPostType?.name,
                             )
-                            Screen.Edit -> key(if (state.customPostType == null) state.current?.id ?: state.demoCreationToken else null) {
+                            Screen.Edit -> key(if (state.customPostType == null) state.queuedDraftEditorId ?: state.current?.id ?: state.demoCreationToken else null) {
                                 BlockEditorScreen(
                                     post = state.current,
+                                    draftPostId = state.queuedDraftEditorId ?: state.current?.id,
                                     siteTimeZone = state.site?.timeZone,
                                     busy = state.busy,
                                     back = posting::back,

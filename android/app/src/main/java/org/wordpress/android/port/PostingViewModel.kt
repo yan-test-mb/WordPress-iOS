@@ -58,6 +58,7 @@ data class PostingState(
     val current: Post? = null,
     val demoCreationToken: String? = null,
     internal val selfHostedPostDraftToken: String? = null,
+    internal val queuedDraftEditorId: Long? = null,
     val page: Int = 1,
     val hasMore: Boolean = false,
     val busy: Boolean = false,
@@ -85,6 +86,7 @@ internal data class SelfHostedPostDraftLocation(
     val token: String,
     val typeSlug: String?,
     val filter: CustomPostFilter,
+    val queuedEditorId: Long? = null,
 ) {
     fun belongsTo(session: SiteSession?): Boolean {
         val posts = session?.posts as? WordPressPosts ?: return false
@@ -246,10 +248,12 @@ class PostingViewModel internal constructor(
         val token = state.selfHostedPostDraftToken
         val posts = activeSession?.posts as? WordPressPosts
         val username = posts?.selfHostedUsername
-        if (state.screen == Screen.Edit && state.current == null &&
+        if (state.screen == Screen.Edit && (state.current == null || state.queuedDraftEditorId != null) &&
             siteId != null && username != null && token != null
         ) {
-            return SelfHostedPostDraftLocation(siteId, username, posts.userId, token, type, state.customPostFilter)
+            return SelfHostedPostDraftLocation(
+                siteId, username, posts.userId, token, type, state.customPostFilter, state.queuedDraftEditorId,
+            )
         }
         return pendingSelfHostedPostDraft?.takeIf {
             siteId == null || canResumeSelfHostedPostDraft(it)
@@ -290,7 +294,13 @@ class PostingViewModel internal constructor(
                 update = { post ->
                     pendingSelfHostedPostDraft = null
                     if (post.isEditable && post.status == "draft") {
-                        state = state.copy(screen = Screen.Edit, current = post, selfHostedPostDraftToken = null)
+                        val editorId = draft.queuedEditorId ?: queuedPost?.id
+                        state = state.copy(
+                            screen = Screen.Edit,
+                            current = post,
+                            selfHostedPostDraftToken = draft.token.takeIf { editorId != null },
+                            queuedDraftEditorId = editorId,
+                        )
                     } else {
                         showPost(post, post.id)
                     }
@@ -1045,6 +1055,7 @@ class PostingViewModel internal constructor(
                 selfHostedPostDraftToken = if ((activeSession?.posts as? WordPressPosts)?.selfHostedUsername != null) {
                     restoredToken ?: UUID.randomUUID().toString()
                 } else null,
+                queuedDraftEditorId = null,
                 error = null,
                 customPostSaveNotice = null,
             )
@@ -1133,7 +1144,8 @@ class PostingViewModel internal constructor(
     private fun showPost(post: Post, previousId: Long) {
         state = state.copy(
             screen = Screen.Preview, current = post, posts = updatedPosts(post, previousId),
-            demoCreationToken = null, customPostSaveNotice = null, publishedPost = null,
+            demoCreationToken = null, selfHostedPostDraftToken = null, queuedDraftEditorId = null,
+            customPostSaveNotice = null, publishedPost = null,
         )
     }
 
@@ -1214,6 +1226,7 @@ class PostingViewModel internal constructor(
                     customPostSaveNotice = null,
                     demoCreationToken = null,
                     selfHostedPostDraftToken = null,
+                    queuedDraftEditorId = null,
                     error = null,
                 )
             }

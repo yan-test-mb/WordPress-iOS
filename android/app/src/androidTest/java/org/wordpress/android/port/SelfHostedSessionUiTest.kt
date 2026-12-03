@@ -529,6 +529,51 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun reopeningAnOfflineDraftTwiceKeepsNewerUnsavedEdits() {
+        val snapshot = AtomicReference<Bundle>()
+        val firstSaveStarted = CountDownLatch(1)
+        val releaseFirstSave = CountDownLatch(1)
+        val offline = AtomicBoolean(false)
+        val transport = customPostTransport(postRequest = { method, _ ->
+            if (method == "POST") {
+                firstSaveStarted.countDown()
+                check(releaseFirstSave.await(10, TimeUnit.SECONDS))
+                throw IOException("Offline")
+            }
+            if (offline.get()) throw IOException("Offline")
+            "[]"
+        })
+        withRestoredSession(transport, snapshot) { scenario ->
+            openNewArticle()
+            lateinit var posting: PostingViewModel
+            scenario.onActivity { posting = ViewModelProvider(it)[PostingViewModel::class] }
+            compose.onNodeWithText("Save draft").performScrollTo().performClick()
+            try {
+                assertTrue(firstSaveStarted.await(10, TimeUnit.SECONDS))
+                scenario.onActivity {
+                    snapshot.set(Bundle().also { saved ->
+                        InstrumentationRegistry.getInstrumentation().callActivityOnSaveInstanceState(it, saved)
+                    })
+                }
+            } finally {
+                releaseFirstSave.countDown()
+            }
+            compose.waitUntil(10_000) { posting.state.current?.hasOfflineChanges == true && !posting.state.busy }
+            offline.set(true)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Save draft")
+            compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Newer unsaved title")
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor("Newer unsaved title")
+            compose.onNodeWithText("Newer unsaved title").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun offlineFirstSaveAfterSnapshotDoesNotCreateAnotherPost() {
         val snapshot = AtomicReference<Bundle>()
         val firstSaveStarted = CountDownLatch(1)
