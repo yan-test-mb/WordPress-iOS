@@ -51,12 +51,14 @@ internal class WordPressNotifications(
     }
 
     override fun moderate(comment: NotificationComment, moderation: CommentModeration) {
-        setCommentStatus(comment, moderation.status)
+        if (setCommentStatus(comment, moderation.status).optString("status") != moderation.status) {
+            throw IOException("WordPress.com did not acknowledge the requested comment status.")
+        }
     }
 
-    private fun setCommentStatus(comment: NotificationComment, status: String) {
+    private fun setCommentStatus(comment: NotificationComment, status: String): JSONObject {
         val body = JSONObject().put("status", status).put("context", "edit")
-        request(comment.route, body = body)
+        return request(comment.route, body = body)
     }
 
     override fun reply(comment: NotificationComment, content: String) {

@@ -172,7 +172,7 @@ class WordPressNotificationsTest {
 
     @Test
     fun trashAndSpamPostTheirStatusToTheCommentAndReportFailures() {
-        respond("{}")
+        respond("""{"status":"trash"}""")
         server.enqueue(MockResponse().setResponseCode(403))
         val comment = NotificationComment(181977606, 2, false, false, true)
         val path = "/rest/v1.1/sites/181977606/comments/2"
@@ -186,6 +186,17 @@ class WordPressNotificationsTest {
         val spam = nextPost(path)
         assertEquals("spam", spam.getString("status"))
         assertEquals("edit", spam.getString("context"))
+    }
+
+    @Test
+    fun moderationRejectsSuccessfulHttpResponsesWithoutTheRequestedStatus() {
+        val comment = NotificationComment(181977606, 2, false, false, true)
+        for (response in listOf("""{"status":"approved"}""", "{}")) {
+            respond(response)
+            assertThrows(IOException::class.java) { api.moderate(comment, CommentModeration.Spam) }
+        }
+        respond("""{"status":"spam"}""")
+        api.moderate(comment, CommentModeration.Spam)
     }
 
     @Test
