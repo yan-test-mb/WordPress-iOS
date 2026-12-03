@@ -19,13 +19,11 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -37,7 +35,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.text.TextLayoutResult
@@ -49,7 +46,6 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -62,8 +58,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
-import org.jsoup.Jsoup
-import org.jsoup.parser.Parser
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -94,16 +88,16 @@ class ReaderScreenTest {
         waitFor("Photo article")
         compose.onNodeWithText("Photo article").performClick()
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        fun tapSecondPhoto(phase: String) {
+        fun tapSecondPhoto() {
             lateinit var photo: UiObject2
-            waitForWebViewTarget(device, "second photo $phase") {
+            compose.waitUntil(10_000) {
                 val image = device.findObject(By.desc("Second photo")) ?: device.findObject(By.text("Second photo"))
                 if (image != null) photo = image
                 image != null
             }
             photo.click()
         }
-        tapSecondPhoto("on initial open")
+        tapSecondPhoto()
         val close = compose.onNodeWithContentDescription("Close viewer")
         close.assertIsDisplayed()
         compose.onNodeWithText("2 / 2").assertIsDisplayed()
@@ -117,7 +111,7 @@ class ReaderScreenTest {
         dialog.performTouchInput { swipe(center, center + Offset(0f, height * 0.3f), durationMillis = 120) }
         close.assertDoesNotExist()
         compose.onNodeWithText("Photo article").assertIsDisplayed()
-        tapSecondPhoto("after dismissal")
+        tapSecondPhoto()
         close.performClick()
         close.assertDoesNotExist()
         compose.onNodeWithText("Photo article").assertIsDisplayed()
@@ -365,7 +359,7 @@ class ReaderScreenTest {
         lateinit var linkBounds: Rect
         var previousLinkBounds: Rect? = null
         var parentScrollY = 0
-        waitForWebViewTarget(device, "related footer link is visible and the parent scroll position is saved") {
+        compose.waitUntil("related footer link is visible and the parent scroll position is saved", 10_000) {
             val link = device.findObject(By.clickable(true).descContains("Related article"))
                 ?: device.findObject(By.clickable(true).text("Related article"))
             val bounds = link?.visibleBounds?.takeUnless { it.isEmpty }
@@ -391,35 +385,6 @@ class ReaderScreenTest {
         }
         compose.onNodeWithText("Related article").assertIsDisplayed()
         return parentScrollY
-    }
-
-    private fun waitForWebViewTarget(device: UiDevice, target: String, ready: () -> Boolean) {
-        try {
-            compose.waitUntil(target, 10_000, ready)
-        } catch (failure: ComposeTimeoutException) {
-            val state = compose.runOnUiThread {
-                val post = reader.state.article
-                val saved = post?.let { reader.articleScroll(it).first }
-                val view = currentWebView()
-                "post=${post?.id}, savedY=$saved, liveY=${view?.scrollY}, progress=${view?.progress}, " +
-                    "contentHeight=${view?.contentHeight}, viewport=${view?.width}x${view?.height}, url=${view?.url}"
-            }
-            val accessibility = runCatching {
-                val output = ByteArrayOutputStream()
-                device.dumpWindowHierarchy(output)
-                val nodes = Jsoup.parse(output.toString(Charsets.UTF_8.name()), "", Parser.xmlParser())
-                val webViews = nodes.select("node[class=android.webkit.WebView]")
-                "WebViews=${webViews.size} " + webViews.select("node").joinToString(";") {
-                    "${it.attr("class")} text=${it.attr("text")} desc=${it.attr("content-desc")} " +
-                        "clickable=${it.attr("clickable")} bounds=${it.attr("bounds")}"
-                }.take(1600)
-            }.getOrElse { "dump failed: $it" }
-            val semantics = runCatching {
-                compose.onAllNodes(isRoot(), useUnmergedTree = true).printToString(maxDepth = 5)
-                    .replace(Regex("\\s+"), " ").take(1800)
-            }.getOrElse { "dump failed: $it" }
-            throw AssertionError("$target: $state | WebView accessibility: $accessibility | Compose: $semantics", failure)
-        }
     }
 
     private fun currentWebView(group: ViewGroup = compose.activity.window.decorView as ViewGroup): WebView? =
