@@ -63,6 +63,7 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.text.TextRange
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -133,16 +134,16 @@ class PostingUiTest {
     @Test
     fun openingTagsClearsTheLikedGateAndClosingTagsSelectsDiscover() {
         click("Reader")
-        click("Liked", scroll = true)
+        node("Liked").performScrollTo().assertIsDisplayed().performClick()
         val signIn = "Sign in to WordPress.com to use this feature."
         node(signIn).assertIsDisplayed()
 
-        click("Tags", scroll = true)
+        node("Tags").performScrollTo().assertIsDisplayed().performClick()
         node("Tags").assertIsSelected()
         node(signIn).assertDoesNotExist()
         node("Enter a tag to browse articles.").assertIsDisplayed()
 
-        click("Tags", scroll = true)
+        node("Tags").performScrollTo().assertIsDisplayed().performClick()
         node("Discover").assertIsSelected()
         node("Enter a tag to browse articles.").assertDoesNotExist()
     }
@@ -340,10 +341,10 @@ class PostingUiTest {
         click("Your first draft")
         waitFor("Edit post")
         click("Edit post")
-        field("Title").performTextReplacement("Unsaved replacement")
-        field("Title").assertTextContains("Unsaved replacement")
+        val title = field("Title")
+        editWithKeyboard(title, "Unsaved replacement")
+        title.assertTextContains("Unsaved replacement")
 
-        hideKeyboard()
         device.pressBack()
         waitFor("Discard unsaved changes?")
         click("Keep editing")
@@ -374,8 +375,7 @@ class PostingUiTest {
         caption.performTextInputSelection(TextRange(4))
         caption.performTextInput(" media")
         hideKeyboard()
-        alt.performScrollTo().performTextReplacement("Site logo")
-        hideKeyboard()
+        editWithKeyboard(alt, "Site logo")
         caption.assertTextContains("Site media notes")
         node("Save").assertIsEnabled()
 
@@ -995,6 +995,32 @@ class PostingUiTest {
     }
 
     @Test
+    fun searchHighlightsMatchingTermsInTitleAndExcerpt() {
+        check(instrumentation.targetContext.getSharedPreferences("demo", 0).edit().putString(
+            "posts",
+            """[{"id":1,"title":"Café &amp; bakery","body":"","status":"publish","excerpt":"<p>Visit the cafe bakery.</p>"}]""",
+        ).commit())
+        openDemo()
+        click("Search")
+        compose.onNode(hasSetTextAction()).performTextReplacement("CAFE BAKERY")
+        waitFor("Café & bakery")
+        hideKeyboard()
+        capturePostRegressionScreenshot("post-search-highlights")
+
+        fun highlightedWords(text: String): List<String> {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text, useUnmergedTree = true)
+                .assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val rendered = layouts.single().layoutInput.text
+            return rendered.spanStyles.filter { it.item.background != androidx.compose.ui.graphics.Color.Unspecified }
+                .map { rendered.substring(it.start, it.end) }
+        }
+        assertEquals(listOf("Café", "bakery"), highlightedWords("Café & bakery"))
+        assertEquals(listOf("cafe bakery"), highlightedWords("Visit the cafe bakery."))
+    }
+
+    @Test
     fun searchFiltersPostsSurvivesOpeningAResultAndCancelRestoresTheList() {
         openDemo()
         click("Search")
@@ -1312,24 +1338,64 @@ class PostingUiTest {
     }
 
     private fun openDemo() {
-        click("Try demo", scroll = true)
+        node("Try demo").performScrollTo().assertIsDisplayed().performClick()
         waitFor("My Site")
         click("Posts")
         waitFor("Posts")
     }
 
+    private fun editWithKeyboard(field: SemanticsNodeInteraction, text: String) {
+        val ime = WindowInsetsCompat.Type.ime()
+        val running = mutableSetOf<WindowInsetsAnimationCompat>()
+        val callback = object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                if (animation.typeMask and ime != 0) running.add(animation)
+            }
+
+            override fun onProgress(
+                insets: WindowInsetsCompat,
+                runningAnimations: MutableList<WindowInsetsAnimationCompat>,
+            ): WindowInsetsCompat = insets
+
+            override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                running.remove(animation)
+            }
+        }
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { ViewCompat.setWindowInsetsAnimationCallback(it.window.decorView, callback) }
+        try {
+            field.performScrollTo().assertIsDisplayed().performTouchInput { click() }
+            field.performTextReplacement(text)
+            waitForKeyboard(visible = true) { running.isEmpty() }
+            requestKeyboardHide()
+            waitForKeyboard(visible = false) { running.isEmpty() }
+        } finally {
+            scenario.onActivity { ViewCompat.setWindowInsetsAnimationCallback(it.window.decorView, null) }
+        }
+    }
+
     private fun hideKeyboard() {
         compose.waitForIdle()
-        val ime = WindowInsetsCompat.Type.ime()
-        compose.activityRule.scenario.onActivity { activity ->
-            WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(ime)
+        requestKeyboardHide()
+        waitForKeyboard(visible = false)
+    }
+
+    private fun requestKeyboardHide() {
+        compose.activityRule.scenario.onActivity {
+            WindowCompat.getInsetsController(it.window, it.window.decorView).hide(WindowInsetsCompat.Type.ime())
         }
-        compose.waitUntil("the activity window has focus and the keyboard is hidden", 5_000) {
-            val activity = compose.activity
-            compose.runOnUiThread {
+    }
+
+    private fun waitForKeyboard(visible: Boolean, animationFinished: () -> Boolean = { true }) {
+        val expected = if (visible) "shown" else "hidden"
+        compose.waitUntil("the activity window has focus and the keyboard is $expected", 5_000) {
+            var ready = false
+            compose.activityRule.scenario.onActivity { activity ->
                 val decor = activity.window.decorView
-                decor.hasWindowFocus() && ViewCompat.getRootWindowInsets(decor)?.isVisible(ime) == false
+                ready = decor.hasWindowFocus() && animationFinished() &&
+                    ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) == visible
             }
+            ready
         }
     }
 
@@ -1360,6 +1426,13 @@ class PostingUiTest {
             throw AssertionError("Timed out waiting for \"$text\".\n${compose.onRoot().printToString(maxDepth = 4)}", failure)
         }
     }
+}
+
+internal fun capturePostRegressionScreenshot(name: String) {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    if (InstrumentationRegistry.getArguments().getString("capturePostRegressionScreenshots") != "true") return
+    val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+    check(UiDevice.getInstance(instrumentation).takeScreenshot(File(directory, "$name.png")))
 }
 
 internal fun captureSignInScreenshot(name: String) {

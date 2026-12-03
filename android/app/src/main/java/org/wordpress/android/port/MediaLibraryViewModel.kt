@@ -18,6 +18,7 @@ internal data class MediaLibraryState(
     val query: String = "",
     val items: List<MediaItem> = emptyList(),
     val selected: MediaItem? = null,
+    val detailDraft: MediaMetadata? = null,
     val nextOffset: Int? = null,
     val busy: Boolean = false,
     val refreshing: Boolean = false,
@@ -60,9 +61,14 @@ internal class MediaLibraryViewModel(
 
     val canLeaveGrid: Boolean get() = !state.busy || read != null
 
-    fun open(repository: MediaRepository) {
+    fun open(repository: MediaRepository, detail: MediaDetailDraft? = null, query: String = "") {
         close()
         this.repository = repository
+        state = if (detail == null) {
+            MediaLibraryState(query = query)
+        } else {
+            MediaLibraryState(filter = detail.filter, query = detail.query, selected = detail.item, detailDraft = detail.metadata)
+        }
         load()
     }
 
@@ -125,7 +131,13 @@ internal class MediaLibraryViewModel(
     }
 
     fun select(item: MediaItem) {
-        if (!state.busy) state = state.copy(selected = item, error = null, uploaded = null)
+        if (!state.busy) state = state.copy(selected = item, detailDraft = item.metadata, error = null, uploaded = null)
+    }
+
+    fun editDetails(change: (MediaMetadata) -> MediaMetadata) {
+        if (state.selected != null && !state.busy) {
+            state.detailDraft?.let { state = state.copy(detailDraft = change(it)) }
+        }
     }
 
     fun startSelection() {
@@ -152,6 +164,7 @@ internal class MediaLibraryViewModel(
         val item = state.selected ?: return false
         state = state.copy(
             selected = null,
+            detailDraft = null,
             items = if (item.matchesSearch(state.query)) state.items else state.items.filterNot { it.id == item.id },
             error = null,
         )
@@ -165,6 +178,7 @@ internal class MediaLibraryViewModel(
             onSuccess = { updated ->
                 state = state.copy(
                     selected = updated,
+                    detailDraft = updated.metadata,
                     items = state.items.map { if (it.id == updated.id) updated else it },
                 )
             },
@@ -178,6 +192,7 @@ internal class MediaLibraryViewModel(
             onSuccess = {
                 state = state.copy(
                     selected = null,
+                    detailDraft = null,
                     items = state.items.filterNot { it.id == item.id },
                     nextOffset = state.nextOffset?.let { (it - 1).coerceAtLeast(0) },
                 )
