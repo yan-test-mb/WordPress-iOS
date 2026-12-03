@@ -89,6 +89,9 @@ internal fun DashboardScreen(state: PostingState, posting: PostingViewModel) {
             if (site.canCreatePost) "View, write, and manage posts" else "View published posts",
             onClick = posting::showPosts,
         )
+        for (type in state.customPostTypes) {
+            SettingsRow(type.name, enabled = !state.busy) { posting.openCustomPostType(type) }
+        }
         if (state.canManageSite) {
             SettingsRow("Site settings", "Edit your site title and tagline", onClick = posting::showSiteSettings)
         }

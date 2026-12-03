@@ -51,6 +51,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -246,7 +247,7 @@ internal fun WordPressApp(
         Screen.Connect -> state.sites.isNotEmpty() || state.busy || state.waitingForWordPressCom || state.signedInToWordPressCom
         Screen.Sites -> state.site != null || state.busy
         Screen.Reconnect -> state.sites.isNotEmpty()
-        Screen.Posts -> state.isDemo || state.site?.wordpressComId != null || state.search != null
+        Screen.Posts -> state.isDemo || state.site?.wordpressComId != null || state.search != null || state.customPostType != null
         Screen.Dashboard, Screen.Edit -> false
         else -> true
     }
@@ -291,6 +292,14 @@ internal fun WordPressApp(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
+                    state.customPostSaveNotice?.takeIf { !state.busy && state.error == null }?.let {
+                        Text(
+                            stringResource(it),
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                     key(state.connectionId) {
                         when (state.screen) {
                             Screen.Connect -> ConnectScreen(
@@ -310,13 +319,16 @@ internal fun WordPressApp(
                                 if (state.reconnectWordPressCom) openWordPressComSignIn()
                             }
                             Screen.Stats -> StatsScreen(posting.statsSource, posting::back, posting::reconnectFromStats)
-                            Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit, clockPreference)
-                            Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
+                            Screen.Preview -> PostPreview(
+                                checkNotNull(state.current), posting::back, posting::edit, clockPreference, state.customPostType?.name,
+                            )
+                            Screen.Edit -> key(if (state.customPostType == null) state.current?.id ?: state.demoCreationToken else null) {
                                 BlockEditorScreen(
                                     post = state.current,
                                     busy = state.busy,
                                     back = posting::back,
                                     save = posting::save,
+                                    customType = state.customPostType,
                                     mediaRepository = posting.currentMediaRepository(),
                                 )
                             }
@@ -392,7 +404,7 @@ private fun AppHeader(
             Screen.Reconnect -> if (state.sites.isNotEmpty()) {
                 TextButton(onBack, enabled = !state.busy) { Text("Back") }
             }
-            Screen.Posts -> if (state.isDemo || state.site?.wordpressComId != null) {
+            Screen.Posts -> if (state.customPostType == null && (state.isDemo || state.site?.wordpressComId != null)) {
                 TextButton(onBack, enabled = !state.busy) { Text("Back") }
             } else {
                 TextButton(posting::back, enabled = !state.busy) { Text("My Site") }
@@ -614,7 +626,8 @@ private fun PostsScreen(
     openNotifications: () -> Unit,
     clockPreference: String?,
 ) {
-    val posts = remember(state.posts) { state.posts.withScheduledPostsInOrder() }
+    val type = state.customPostType
+    val posts = remember(state.posts, type) { if (type == null) state.posts.withScheduledPostsInOrder() else state.posts }
     val search = state.search
     val showResults = search?.active == true
     PullToRefreshBox(
@@ -626,30 +639,43 @@ private fun PostsScreen(
             item {
                 Spacer(Modifier.height(24.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Posts", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    if (state.site?.canCreatePost == true) {
-                        Button(posting::create, enabled = !state.busy) { Text("New post") }
-                    }
-                }
-                if (search == null) {
-                    FlowRow(Modifier.fillMaxWidth()) {
-                        TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
-                        TextButton(posting::startSearch) { Text("Search") }
-                        TextButton(posting::openMedia, enabled = !state.busy) { Text(stringResource(R.string.media_library)) }
-                        TextButton(posting::openStats, enabled = !state.busy) { Text(stringResource(R.string.stats_title)) }
-                        if (state.site?.wordpressComId != null) {
-                            TextButton(posting::showSites, enabled = !state.busy) { Text("Switch site") }
+                    Text(type?.name ?: "Posts", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    if (state.canCreateInCurrentList) {
+                        Button(posting::create, enabled = !state.busy) {
+                            Text(if (type == null) "New post" else stringResource(R.string.custom_posts_add_new))
                         }
                     }
-                    TextButton(openNotifications, enabled = !state.busy) { Text(stringResource(R.string.notifications_title)) }
-                } else {
-                    PostSearchField(search, posting::updateSearch, posting::cancelSearch)
                 }
                 when {
-                    showResults -> SearchStatus(checkNotNull(search), posting::refresh)
-                    state.posts.isEmpty() && !state.busy && state.error == null -> {
-                        val message = if (state.site?.canCreatePost == true) "No posts yet. Create a post to get started." else "No published posts yet."
-                        Text(message, Modifier.padding(vertical = 18.dp))
+                    type != null -> {
+                        CustomPostFilters(state.customPostFilter, state.busy, posting::filterCustomPosts)
+                        TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
+                        if (posts.isEmpty() && !state.busy && state.error == null) {
+                            Text(stringResource(R.string.custom_posts_empty), Modifier.padding(vertical = 18.dp))
+                        }
+                    }
+                    search != null -> {
+                        PostSearchField(search, posting::updateSearch, posting::cancelSearch)
+                        if (showResults) {
+                            SearchStatus(search, posting::refresh)
+                        } else if (state.posts.isEmpty() && !state.busy && state.error == null) {
+                            Text(emptyPostsMessage(state), Modifier.padding(vertical = 18.dp))
+                        }
+                    }
+                    else -> {
+                        FlowRow(Modifier.fillMaxWidth()) {
+                            TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
+                            TextButton(posting::startSearch) { Text("Search") }
+                            TextButton(posting::openMedia, enabled = !state.busy) { Text(stringResource(R.string.media_library)) }
+                            TextButton(posting::openStats, enabled = !state.busy) { Text(stringResource(R.string.stats_title)) }
+                            if (state.site?.wordpressComId != null) {
+                                TextButton(posting::showSites, enabled = !state.busy) { Text("Switch site") }
+                            }
+                        }
+                        TextButton(openNotifications, enabled = !state.busy) { Text(stringResource(R.string.notifications_title)) }
+                        if (state.posts.isEmpty() && !state.busy && state.error == null) {
+                            Text(emptyPostsMessage(state), Modifier.padding(vertical = 18.dp))
+                        }
                     }
                 }
             }
@@ -680,11 +706,18 @@ private fun PostsScreen(
                     }
                 }
             } else if (state.hasMore) {
-                item { TextButton({ posting.loadPosts(more = true) }, enabled = !state.busy) { Text("Load more posts") } }
+                item {
+                    TextButton({ posting.loadPosts(more = true) }, enabled = !state.busy) {
+                        Text(if (type == null) "Load more posts" else stringResource(R.string.custom_posts_load_more))
+                    }
+                }
             }
         }
     }
 }
+
+private fun emptyPostsMessage(state: PostingState) =
+    if (state.site?.canCreatePost == true) "No posts yet. Create a post to get started." else "No published posts yet."
 
 @Composable
 private fun PostSearchField(search: PostSearch, update: (String) -> Unit, cancel: () -> Unit) {
@@ -723,6 +756,20 @@ private fun SearchStatus(search: PostSearch, retry: () -> Unit) {
 }
 
 @Composable
+private fun CustomPostFilters(selected: CustomPostFilter, busy: Boolean, select: (CustomPostFilter) -> Unit) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (filter in CustomPostFilter.entries) {
+            FilterChip(
+                selected = filter == selected,
+                onClick = { select(filter) },
+                label = { Text(stringResource(filter.label)) },
+                enabled = !busy,
+            )
+        }
+    }
+}
+
+@Composable
 private fun PostSyncActions(post: Post, conflicted: Boolean, busy: Boolean, retry: () -> Unit) {
     val status = if (conflicted) "The content was modified on another device"
         else "The Internet connection appears to be offline."
@@ -755,7 +802,7 @@ private fun PostSyncActions(post: Post, conflicted: Boolean, busy: Boolean, retr
 }
 
 @Composable
-private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit, clockPreference: String?) {
+private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit, clockPreference: String?, customTypeName: String?) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -765,9 +812,11 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit, clockPre
             horizontalArrangement = Arrangement.SpaceBetween,
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(back) { Text("Back to posts") }
+            TextButton(back) {
+                Text(if (customTypeName == null) "Back to posts" else stringResource(R.string.custom_posts_back_to_type, customTypeName))
+            }
             if (post.isEditable) {
-                Button(edit) { Text("Edit post") }
+                Button(edit) { Text(if (customTypeName == null) "Edit post" else stringResource(R.string.custom_posts_edit_item)) }
             } else {
                 Text("Read-only", style = MaterialTheme.typography.labelMedium)
             }
