@@ -133,7 +133,7 @@ private val WordPressColors = lightColorScheme(
 )
 
 @Composable
-private fun WordPressApp(
+internal fun WordPressApp(
     posting: PostingViewModel,
     notifications: NotificationsViewModel,
     openWordPressComSignIn: () -> Unit,
@@ -185,8 +185,12 @@ private fun WordPressApp(
                             { posting.cancelWordPressCom() }, posting::connect, posting::openDemo,
                         )
                         Screen.WordPressComSites -> WordPressComSitesScreen(state, posting, openNotifications)
+                        Screen.Reconnect -> ReconnectScreen(state.isWordPressCom) {
+                            posting.reconnect()
+                            if (state.isWordPressCom) openWordPressComSignIn()
+                        }
                         Screen.Posts -> PostsScreen(state, posting, openNotifications)
-                        Screen.Stats -> StatsScreen(posting.statsSource, posting::back)
+                        Screen.Stats -> StatsScreen(posting.statsSource, posting::back, posting::reconnectFromStats)
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                         Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
                             BlockEditorScreen(state.current, state.busy, posting::back, posting::save)
@@ -290,6 +294,25 @@ private fun ConnectScreen(
         HorizontalDivider(Modifier.padding(vertical = 5.dp))
         FilledTonalButton(openDemo, Modifier.fillMaxWidth(), enabled = !busy) { Text("Try demo") }
         Text("No account needed. Demo posts are stored on this device.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun ReconnectScreen(isWordPressCom: Boolean, reconnect: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text("Reconnect your site", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(
+            if (isWordPressCom) {
+                "WordPress.com no longer accepts this sign-in. Sign in to WordPress.com again to reconnect."
+            } else {
+                "WordPress no longer accepts your application password. Create a new one in your WordPress dashboard under Users → Profile, then reconnect."
+            },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(reconnect, Modifier.fillMaxWidth()) { Text("Reconnect") }
     }
 }
 

@@ -110,7 +110,12 @@ internal class WordPressComStats(
                 override fun onResponse(call: Call, response: Response) {
                     continuation.resumeWith(runCatching {
                         response.use {
-                            if (!it.isSuccessful) throw StatsRequestException(it.code)
+                            if (!it.isSuccessful) {
+                                throw StatsRequestException(
+                                    it.code,
+                                    it.code == 401 || rejectedWordPressComToken(it.wordPressErrorBody()),
+                                )
+                            }
                             JSONObject(it.body?.string() ?: throw IOException("Missing stats response"))
                         }
                     })
@@ -119,7 +124,10 @@ internal class WordPressComStats(
         }
 }
 
-internal class StatsRequestException(val status: Int) : IOException("Stats HTTP $status")
+internal class StatsRequestException(
+    val status: Int,
+    val credentialsRejected: Boolean,
+) : IOException("Stats HTTP $status")
 
 private fun rangeQuery(range: StatsRange, unit: String): Map<String, String> = mapOf(
     "period" to unit,

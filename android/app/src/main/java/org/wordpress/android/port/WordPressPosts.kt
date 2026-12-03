@@ -13,6 +13,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -59,9 +60,18 @@ class WordPressPosts private constructor(
     private data class ScheduledCursor(val nextPage: Int, val totalPages: Int)
 
     private fun listPosts(status: String, page: Int, order: String): ListedPosts {
-        val response = request("posts", "context" to "view", "status" to status, "per_page" to "20",
-            "page" to page.toString(), "orderby" to "date", "order" to order,
-            allowMissingPage = status == "future" && page > 1)
+        val response = try {
+            request(
+                "posts", "context" to "view", "status" to status, "per_page" to "20",
+                "page" to page.toString(), "orderby" to "date", "order" to order,
+                allowMissingPage = status == "future" && page > 1,
+            )
+        } catch (error: WordPressRequestException) {
+            if (error.legacyStatusError && currentUserRejectsCredentials()) {
+                throw WordPressRequestException(error.status, credentialsRejected = true)
+            }
+            throw error
+        }
         val data = JSONArray(response.body)
         return ListedPosts(
             List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
@@ -70,6 +80,15 @@ class WordPressPosts private constructor(
     }
 
     private data class ListedPosts(val posts: List<Post>, val totalPages: Int)
+
+    private fun currentUserRejectsCredentials(): Boolean = try {
+        request("users/me", "context" to "edit")
+        false
+    } catch (error: WordPressRequestException) {
+        error.credentialsRejected
+    } catch (_: IOException) {
+        false
+    }
 
     override fun open(id: Long): Post {
         val route = "posts/$id"
@@ -153,15 +172,19 @@ class WordPressPosts private constructor(
             .apply { body?.let { post(it.toString().toRequestBody(JSON)) } }
             .build()
         client.newCall(request).execute().use { response ->
-            if (allowMissingPage && response.code == 400) {
-                val code = try {
-                    JSONObject(response.body?.string().orEmpty()).optString("code")
-                } catch (_: JSONException) {
-                    null
+            if (!response.isSuccessful) {
+                val wordpressCom = wordpressComId != null
+                val error = response.wordPressErrorBody()
+                if (allowMissingPage && response.code == 400 && error?.optString("code") == "rest_post_invalid_page_number") {
+                    return Reply("[]", 0)
                 }
-                if (code == "rest_post_invalid_page_number") return Reply("[]", 0)
+                throw WordPressRequestException(
+                    response.code,
+                    credentialsRejected(response.code, error, wordpressCom),
+                    !wordpressCom && legacyStatusError(response.code, error),
+                    wordpressCom,
+                )
             }
-            if (!response.isSuccessful) throw WordPressRequestException(response.code, wordpressComId != null)
             return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
         }
     }
@@ -277,15 +300,49 @@ class WordPressPosts private constructor(
     }
 }
 
-class WordPressRequestException(val status: Int, wordpressCom: Boolean = false) : IOException(
-    when (status) {
-        in 300..399 -> if (wordpressCom) "WordPress.com unexpectedly redirected the request."
-            else "The site redirected the request. Enter its final HTTPS address."
-        401 -> if (wordpressCom) "WordPress.com rejected this session. Sign out and sign in again."
+class WordPressRequestException(
+    val status: Int,
+    val credentialsRejected: Boolean = status == 401,
+    internal val legacyStatusError: Boolean = false,
+    wordpressCom: Boolean = false,
+) : IOException(
+    when {
+        credentialsRejected -> if (wordpressCom) "WordPress.com rejected this session. Sign out and sign in again."
             else "WordPress rejected the credentials. Check the username and application password."
-        403 -> "Your WordPress account does not have permission for this action."
-        404 -> "WordPress couldn't find the REST endpoint or post."
-        429 -> "The site is receiving too many requests. Try again shortly."
+        status in 300..399 -> if (wordpressCom) "WordPress.com unexpectedly redirected the request."
+            else "The site redirected the request. Enter its final HTTPS address."
+        status == 403 -> "Your WordPress account does not have permission for this action."
+        status == 404 -> "WordPress couldn't find the REST endpoint or post."
+        status == 429 -> "The site is receiving too many requests. Try again shortly."
         else -> "WordPress couldn't complete the request (HTTP $status)."
     },
 )
+
+internal fun Response.wordPressErrorBody(): JSONObject? {
+    if (code != 400 && code != 403) return null
+    return try {
+        JSONObject(peekBody(16_384).string())
+    } catch (_: JSONException) {
+        null
+    } catch (_: IOException) {
+        null
+    }
+}
+
+private fun credentialsRejected(status: Int, error: JSONObject?, wordpressCom: Boolean): Boolean {
+    if (status == 401 || wordpressCom && rejectedWordPressComToken(error)) return true
+    return when (error?.optString("code")) {
+        "incorrect_password", "invalid_username", "invalid_email", "rest_not_logged_in" -> !wordpressCom
+        "rest_invalid_param" -> {
+            val detail = error.optJSONObject("data")?.optJSONObject("details")?.optJSONObject("status")
+            detail?.optString("code") == "rest_forbidden_status" && detail.optJSONObject("data")?.optInt("status") == 401
+        }
+        else -> false
+    }
+}
+
+private fun legacyStatusError(status: Int, error: JSONObject?): Boolean {
+    if (status != 400 || error?.optString("code") != "rest_invalid_param") return false
+    val data = error.optJSONObject("data") ?: return false
+    return !data.has("details") && data.optJSONObject("params")?.has("status") == true
+}
