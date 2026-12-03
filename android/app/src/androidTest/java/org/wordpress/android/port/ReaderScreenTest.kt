@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -325,11 +326,13 @@ class ReaderScreenTest {
     fun reopeningArticleAfterLeavingItsRelatedChainStartsAtTheTop() {
         launchRelatedArticles()
         compose.onNodeWithText("Example site").performClick()
-        waitForSiteArticleFeed()
-        waitFor("Site parent article")
+        waitForSiteArticleFeed("initial site article feed is loaded")
+        waitForRelatedChain("site parent article appears in the initial feed", 5_000) {
+            hasUniqueText("Site parent article")
+        }
         compose.onNodeWithText("Site parent article").performScrollTo().performClick()
         val parent = compose.runOnIdle { checkNotNull(reader.state.article) }
-        compose.waitUntil(10_000) {
+        waitForRelatedChain("parent WebView scroll is saved") {
             compose.runOnUiThread {
                 currentWebView()?.let { webView ->
                     if (reader.articleScroll(parent).first > 0 && webView.scrollY > 0) true
@@ -347,22 +350,47 @@ class ReaderScreenTest {
         compose.onNodeWithText("Related article").assertIsDisplayed()
 
         compose.onNodeWithText("Example site").performClick()
-        waitForSiteArticleFeed()
+        waitForSiteArticleFeed("site article feed is loaded after leaving the related chain")
         compose.onNodeWithText("Site parent article").performScrollTo().performClick()
 
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        compose.waitUntil(10_000) {
+        waitForRelatedChain("reopened long article is visible and scrollable") {
             device.findObject(By.text("Long article"))?.visibleBounds?.height()?.let { it > 0 } == true &&
                 compose.runOnUiThread { currentWebView()?.canScrollVertically(1) == true }
         }
         assertEquals(0, compose.runOnUiThread { checkNotNull(currentWebView()).scrollY })
     }
 
-    private fun waitForSiteArticleFeed() {
-        compose.waitUntil(10_000) {
+    private fun waitForSiteArticleFeed(description: String) {
+        waitForRelatedChain(description) {
             compose.runOnIdle {
                 reader.state.feed is ReaderFeed.Site && reader.state.article == null && !reader.state.loading
             }
+        }
+    }
+
+    private fun waitForRelatedChain(description: String, timeoutMillis: Long = 10_000, condition: () -> Boolean) {
+        try {
+            compose.waitUntil(description, timeoutMillis, condition)
+        } catch (timeout: ComposeTimeoutException) {
+            val state = runCatching {
+                compose.runOnUiThread {
+                    val state = reader.state
+                    val webView = currentWebView()
+                    val feedLoaded = state.feed is ReaderFeed.Site && !state.loading
+                    val savedScrollY = state.article?.let { reader.articleScroll(it).first }
+                    "feedLoaded=$feedLoaded feedLoading=${state.loading} feedHasError=${state.error != null} " +
+                        "feedPosts=${state.posts.size} " +
+                        "articleId=${state.article?.id} articleLoading=${state.loadingArticle} " +
+                        "savedScrollY=$savedScrollY liveScrollY=${webView?.scrollY} " +
+                        "webViewContentHeight=${webView?.contentHeight} canScrollDown=${webView?.canScrollVertically(1)}"
+                }
+            }.getOrElse { "readerStateUnavailable=${it.javaClass.simpleName}" }
+            val articleRendered = runCatching {
+                val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+                device.findObject(By.text("Long article"))?.visibleBounds?.height()?.let { it > 0 } == true
+            }.getOrNull()
+            throw AssertionError("Timed out waiting for $description: $state articleRendered=$articleRendered", timeout)
         }
     }
 
@@ -637,7 +665,7 @@ class ReaderScreenTest {
                 else -> error("Unexpected Reader request: $path")
             }
         }
-        waitFor("Comments (1)")
+        waitFor("Comments (1)", "comments button is available before opening the dialog")
         try {
             compose.onNodeWithText("Comments (1)").performClick()
             compose.onNodeWithText("Comments").assertIsDisplayed()
@@ -645,17 +673,21 @@ class ReaderScreenTest {
             releaseComments.countDown()
         }
         val replyToAlice = hasText("Reply to Alice") and hasClickAction()
-        compose.waitUntil(5_000) { compose.onAllNodes(replyToAlice).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil("Alice's comment offers Reply before restoration", 5_000) {
+            compose.onAllNodes(replyToAlice).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNode(replyToAlice).performClick()
         compose.onNodeWithText("Cancel reply to Alice").assertIsDisplayed()
         restoration.emulateSavedInstanceStateRestore()
-        waitFor("Cancel reply to Alice")
-        waitFor("First comment")
+        waitFor("Cancel reply to Alice", "reply target is retained after restoration")
+        waitFor("First comment", "first comment is visible after restoration")
         compose.onNode(hasSetTextAction()).performTextInput("Thread reply")
         val postReply = hasText("Post reply") and isEnabled()
-        compose.waitUntil(5_000) { compose.onAllNodes(postReply).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil("Post reply is enabled after entering the reply", 5_000) {
+            compose.onAllNodes(postReply).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNode(postReply).performClick()
-        waitFor("Write a comment")
+        waitFor("Write a comment", "composer resets after posting the thread reply")
         assertTrue(postedToThread.get())
         compose.onNodeWithText("Cancel reply to Alice").assertDoesNotExist()
     }
@@ -909,7 +941,11 @@ class ReaderScreenTest {
         }
     }
 
-    private fun waitFor(text: String) = compose.waitUntil(5_000) {
+    private fun waitFor(text: String, step: String? = null) =
+        compose.waitUntil(listOfNotNull(step, "exactly one node with text \"$text\"").joinToString(": "), 5_000) {
+            hasUniqueText(text)
+        }
+
+    private fun hasUniqueText(text: String) =
         runCatching { compose.onNodeWithText(text).fetchSemanticsNode() }.isSuccess
-    }
 }
