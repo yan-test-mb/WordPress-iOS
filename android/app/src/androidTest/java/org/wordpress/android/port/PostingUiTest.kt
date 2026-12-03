@@ -21,6 +21,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.filterToOne
@@ -35,6 +36,7 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -86,18 +88,85 @@ class PostingUiTest {
 
     @Test
     fun blankSignInIsDisabledAndHttpIsRejectedWithoutBlockingDemo() {
-        node("Connect").assertIsNotEnabled()
+        node("Enter your existing site address").assertIsDisplayed()
+        node("Application password").assertDoesNotExist()
+        field("Site address").assertDoesNotExist()
+        click("Enter your existing site address")
+        node("Add Self-Hosted Site").assertIsDisplayed()
+        node("Continue").assertIsNotEnabled()
+        node("Application password").assertDoesNotExist()
+        captureSignInScreenshot("site-address")
         field("Site address").performTextReplacement("http://example.invalid")
-        field("Username").performTextReplacement("test-user")
-        field("Application password").performTextReplacement("not-a-real-password")
-        click("Connect", scroll = true)
-        waitFor("Enter an HTTPS site address without a username, password, or fragment.")
+        click("Continue", scroll = true)
+        val addressError = "Enter an HTTPS site address without a username, password, or fragment."
+        waitFor(addressError)
+        compose.onNodeWithContentDescription("Clear site address").assertIsDisplayed().performClick()
+        node(addressError).assertDoesNotExist()
+        node("Continue").assertIsNotEnabled()
+
+        field("Site address").performTextReplacement("http://example.invalid")
+        click("Continue", scroll = true)
+        waitFor(addressError)
+        field("Site address").performTextReplacement("")
+        node(addressError).assertDoesNotExist()
+        node("Continue").assertIsNotEnabled()
+
+        field("Site address").performTextReplacement("example.com")
+        click("Continue", scroll = true)
+        node("Application password").assertIsDisplayed()
+        node("example.com").assertIsDisplayed()
+        node("Connect").assertIsNotEnabled()
+        captureSignInScreenshot("site-credentials")
+        device.pressBack()
+        field("Site address").assertIsDisplayed()
+        node("Application password").assertDoesNotExist()
+        click("Cancel", scroll = true)
+        node("Enter your existing site address").assertIsDisplayed()
+        captureSignInScreenshot("prologue")
         openDemo()
         click("Back")
         click("Me")
         click("Exit demo")
         compose.onNode(hasText("Exit demo") and hasAnyAncestor(isDialog())).performClick()
         node("Connect your site").assertIsDisplayed()
+    }
+
+    @Test
+    fun openingReaderKeepsTheConnectionDraft() {
+        click("Enter your existing site address")
+        field("Site address").performTextReplacement("https://example.invalid")
+        click("Continue", scroll = true)
+        field("Username").performTextReplacement("test-user")
+        field("Application password").performTextReplacement("not-a-real-password")
+        hideKeyboard()
+
+        click("Reader")
+        waitFor("Back")
+        click("Back")
+
+        node("https://example.invalid").assertExists()
+        compose.onNode(hasSetTextAction() and hasText("test-user")).assertExists()
+        node("Connect").assertIsEnabled()
+
+        compose.activityRule.scenario.recreate()
+        node("Connect").assertIsNotEnabled()
+    }
+
+    @Test
+    fun openingTagsClearsTheLikedGateAndClosingTagsSelectsDiscover() {
+        click("Reader")
+        click("Liked", scroll = true)
+        val signIn = "Sign in to WordPress.com to use this feature."
+        node(signIn).assertIsDisplayed()
+
+        click("Tags", scroll = true)
+        node("Tags").assertIsSelected()
+        node(signIn).assertDoesNotExist()
+        node("Enter a tag to browse articles.").assertIsDisplayed()
+
+        click("Tags", scroll = true)
+        node("Discover").assertIsSelected()
+        node("Enter a tag to browse articles.").assertDoesNotExist()
     }
 
     @Test
@@ -200,6 +269,27 @@ class PostingUiTest {
             compose.activityRule.scenario.onActivity { activity ->
                 assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, activity.requestedOrientation)
             }
+        } finally {
+            device.setOrientationNatural()
+            device.unfreezeRotation()
+        }
+    }
+
+    @Test
+    fun openingReaderFromSignInAllowsRotationUntilReturning() {
+        assumeTrue(compose.activity.resources.configuration.smallestScreenWidthDp < 600)
+        try {
+            device.setOrientationLeft()
+            click("Reader")
+            compose.waitUntil(5_000) {
+                compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            }
+            node("Back").assertIsDisplayed()
+            click("Back")
+            compose.waitUntil(5_000) {
+                compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+            }
+            node("Connect your site").assertIsDisplayed()
         } finally {
             device.setOrientationNatural()
             device.unfreezeRotation()
