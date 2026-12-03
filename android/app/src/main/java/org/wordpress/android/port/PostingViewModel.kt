@@ -97,11 +97,16 @@ internal data class SelfHostedPostDraftLocation(
     }
 }
 
+internal fun defaultNetworkValidation(connectivity: ConnectivityManager): Boolean =
+    connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+
 class PostingViewModel internal constructor(
     application: Application,
     private val wordPressCom: WordPressComOAuth,
     private val discoverSelfHosted: (String) -> String = { WordPressPosts.discoverSite(it) },
     private val restoreSite: (SelfHostedCredentials) -> WordPressPosts = { WordPressPosts.restore(it) },
+    private val defaultNetworkValidated: (ConnectivityManager) -> Boolean = ::defaultNetworkValidation,
     private val connectToSite: (String, String, String) -> WordPressPosts = { site, username, password ->
         WordPressPosts.connect(site, username, password)
     },
@@ -274,7 +279,7 @@ class PostingViewModel internal constructor(
         activeWork?.join()
         if (pendingSelfHostedPostDraft != draft || !canResumeSelfHostedPostDraft(draft) || state.busy) return
         val offlineLaunch = draft.typeSlug == null && draft.queuedEditorId == null &&
-            connectivity.activeNetwork == null
+            !defaultNetworkValidated(connectivity)
         if (state.screen == Screen.Posts || draft.typeSlug == null) {
             navigate(Screen.Posts)
             if (!offlineLaunch) loadPosts(pulled = pulled)

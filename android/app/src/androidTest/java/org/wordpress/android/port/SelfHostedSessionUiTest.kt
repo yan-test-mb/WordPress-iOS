@@ -528,6 +528,21 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun restoringAnUnsavedArticleWorksWithAnUnvalidatedDefaultNetwork() {
+        val online = AtomicBoolean(true)
+        withRestoredSession(customPostTransport(online = online::get), networkValidated = { false }) { scenario ->
+            openNewArticle()
+            online.set(false)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor("Unsaved article")
+            compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun refreshingPostsRecoversThePendingDraftAfterAnOfflineLaunch() {
         val online = AtomicBoolean(true)
         withRestoredSession(customPostTransport(postRequest = { _, _ ->
@@ -1070,6 +1085,7 @@ class SelfHostedSessionUiTest {
     private fun withRestoredSession(
         transport: OkHttpClient,
         snapshot: AtomicReference<Bundle>? = null,
+        networkValidated: (ConnectivityManager) -> Boolean = ::defaultNetworkValidation,
         test: (ActivityScenario<MainActivity>) -> Unit,
     ) {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
@@ -1078,7 +1094,7 @@ class SelfHostedSessionUiTest {
             initializer {
                 PostingViewModel(application, WordPressComOAuth("", "", ""), restoreSite = {
                     WordPressPosts.restore(it, transport)
-                }, connectToSite = { _, username, password ->
+                }, defaultNetworkValidated = networkValidated, connectToSite = { _, username, password ->
                     val userId = if (username.equals("test-user", ignoreCase = true)) 1L else 2L
                     WordPressPosts.restore(SelfHostedCredentials("https://example.org/wp-json/", username, password, userId), transport)
                 })
