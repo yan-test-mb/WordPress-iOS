@@ -57,6 +57,32 @@ class ReaderScreenTest {
         compose.onNodeWithText("Discover").assertIsSelected()
     }
 
+    @Test
+    fun signedInCardCanLikeSaveAndFollowWithoutOpeningTheArticle() {
+        launchReader("test") { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" ->
+                    """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Example article",
+                        "URL":"https://example.org","likes_enabled":true,"like_count":3}}]}"""
+                "/rest/v1.1/sites/2/posts/1/likes/new", "/rest/v1.1/sites/2/follows/new" -> "{}"
+                "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
+                "/wpcom/v2/read/saved/new" -> """{"saved":true,"key":{"blog_id":2,"post_id":1}}"""
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Like (3)")
+        compose.onNodeWithText("Like (3)").performClick()
+        waitFor("Unlike (4)")
+        compose.onNodeWithText("Bookmark").performClick()
+        waitFor("Remove save")
+        compose.onNodeWithText("More").performScrollTo().performClick()
+        compose.onNodeWithText("Follow site").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { !reader.state.updating && reader.state.posts.single().following } }
+        compose.onNodeWithText("More").performScrollTo().performClick()
+        compose.onNodeWithText("Unfollow site").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(null, reader.state.article) }
+    }
+
     private fun launchReader(token: String? = null, response: (String) -> String) {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()

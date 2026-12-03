@@ -28,6 +28,7 @@ internal data class ReaderState(
     val signedIn: Boolean = false,
     val error: String? = null,
     val articleError: String? = null,
+    val feedActionError: String? = null,
     val savedKeys: Set<String> = emptySet(),
     val accountKeys: Set<ReaderSaveKey>? = null,
 ) {
@@ -80,7 +81,7 @@ internal class ReaderViewModel(
         articleJob?.cancel()
         state = state.copy(
             feed = feed, posts = emptyList(), sites = emptyList(), next = null, article = null,
-            error = null, articleError = null, loadingArticle = false,
+            error = null, articleError = null, feedActionError = null, loadingArticle = false,
         )
         load()
     }
@@ -194,8 +195,11 @@ internal class ReaderViewModel(
 
     fun toggleSave(post: ReaderPost) {
         if (state.signedIn) {
-            if (state.accountKeys == null) return
             updateArticle { accessToken ->
+                if (state.accountKeys == null || state.article == null && state.feed == ReaderFeed.Saved) {
+                    val keys = withContext(Dispatchers.IO) { api.savedKeys(accessToken) }
+                    state = state.copy(accountKeys = keys)
+                }
                 val savedKey = state.accountSaveKey(post)
                 val save = savedKey == null
                 val key = withContext(Dispatchers.IO) { api.setSaved(savedKey ?: post.saveKey, save, accessToken) }
@@ -223,7 +227,10 @@ internal class ReaderViewModel(
         val liked = !post.liked
         withContext(Dispatchers.IO) { api.setLiked(post, liked, accessToken) }
         state = state.copy(
-            article = state.article?.copy(liked = liked, likeCount = (post.likeCount + if (liked) 1 else -1).coerceAtLeast(0)),
+            article = state.article?.let {
+                if (it.key == post.key) it.copy(liked = liked, likeCount = (post.likeCount + if (liked) 1 else -1).coerceAtLeast(0))
+                else it
+            },
             posts = state.posts.mapNotNull {
                 when {
                     it.key != post.key -> it
@@ -237,13 +244,14 @@ internal class ReaderViewModel(
     fun toggleFollow(post: ReaderPost) = updateArticle { accessToken ->
         val following = !post.following
         withContext(Dispatchers.IO) { api.setFollowing(post, following, accessToken) }
+        fun matchesSite(candidate: ReaderPost): Boolean =
+            if (post.isExternal) candidate.isExternal && candidate.feedUrl == post.feedUrl
+            else !candidate.isExternal && candidate.siteId == post.siteId
         state = state.copy(
-            article = state.article?.copy(following = following),
+            article = state.article?.let { if (matchesSite(it)) it.copy(following = following) else it },
             posts = state.posts.mapNotNull {
-                val sameSite = if (post.isExternal) it.isExternal && it.feedUrl == post.feedUrl
-                else !it.isExternal && it.siteId == post.siteId
                 when {
-                    !sameSite -> it
+                    !matchesSite(it) -> it
                     !following && state.feed == ReaderFeed.Following -> null
                     else -> it.copy(following = following)
                 }
@@ -257,7 +265,8 @@ internal class ReaderViewModel(
             state = state.copy(articleError = ReaderSignInRequired().message)
             return
         }
-        state = state.copy(updating = true, articleError = null)
+        val fromFeed = state.article == null
+        state = state.copy(updating = true, articleError = null, feedActionError = null)
         actionJob = viewModelScope.launch {
             try {
                 action(accessToken)
@@ -265,8 +274,10 @@ internal class ReaderViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                state = state.copy(updating = false, articleError =
-                    error.readerMessage("Couldn’t update this article. Try again."))
+                val message = error.readerMessage("Couldn’t update this article. Try again.")
+                state = state.copy(updating = false,
+                    articleError = message.takeUnless { fromFeed },
+                    feedActionError = message.takeIf { fromFeed })
             }
         }
     }

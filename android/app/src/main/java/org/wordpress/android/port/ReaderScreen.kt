@@ -112,6 +112,9 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
             ReaderFeedPicker(state.feed, reader::select)
             if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(state = feedScroll, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                state.feedActionError?.let { error ->
+                    item { Text(error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+                }
                 if (state.error != null) {
                     item { Text(state.error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
                 } else if (!state.loading && state.posts.isEmpty() && state.sites.isEmpty()) {
@@ -173,7 +176,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                     }
                 }
                 items(state.posts, key = ReaderPost::key) { post ->
-                    ReaderCard(post) { reader.open(post) }
+                    ReaderCard(post, state, reader)
                 }
                 if (state.next != null) {
                     item {
@@ -244,19 +247,50 @@ private fun ReaderFeedPicker(feed: ReaderFeed, select: (ReaderFeed) -> Unit) {
 }
 
 @Composable
-private fun ReaderCard(post: ReaderPost, open: () -> Unit) {
-    Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clickable(role = Role.Button, onClick = open)) {
-        ReaderImage(post.image)
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(readerText(post.siteNameHtml), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Text(
-                readerText(post.titleHtml).ifBlank { "Untitled article" },
-                style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis,
-            )
-            if (post.excerptHtml.isNotBlank()) {
-                Text(readerText(post.excerptHtml), maxLines = 3, overflow = TextOverflow.Ellipsis)
+private fun ReaderCard(post: ReaderPost, state: ReaderState, reader: ReaderViewModel) {
+    Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
+        Column(Modifier.clickable(enabled = !state.updating, role = Role.Button) { reader.open(post) }) {
+            ReaderImage(post.image)
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(readerText(post.siteNameHtml), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    readerText(post.titleHtml).ifBlank { "Untitled article" },
+                    style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                )
+                if (post.excerptHtml.isNotBlank()) {
+                    Text(readerText(post.excerptHtml), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+                ReaderByline(post, showTime = false)
             }
-            ReaderByline(post, showTime = false)
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
+            if (state.signedIn && post.canLike) TextButton({ reader.toggleLike(post) }, enabled = !state.updating) {
+                Text(if (post.liked) "Unlike (${post.likeCount})" else "Like (${post.likeCount})")
+            }
+            if (state.signedIn || !post.isPrivate) TextButton({ reader.toggleSave(post) }, enabled = !state.updating) {
+                Text(
+                    when {
+                        state.isSaved(post) || state.signedIn && state.feed == ReaderFeed.Saved -> "Remove save"
+                        state.signedIn && state.accountKeys == null -> "Bookmark"
+                        else -> "Save"
+                    },
+                )
+            }
+            if (state.signedIn && post.canFollow) {
+                var more by rememberSaveable { mutableStateOf(false) }
+                Box {
+                    TextButton({ more = true }, enabled = !state.updating) { Text("More") }
+                    DropdownMenu(more, { more = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (post.following) "Unfollow site" else "Follow site") },
+                            onClick = {
+                                more = false
+                                reader.toggleFollow(post)
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }
