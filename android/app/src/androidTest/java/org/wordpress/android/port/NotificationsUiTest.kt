@@ -32,8 +32,8 @@ class NotificationsUiTest {
             val posting = ViewModelProvider(activity)[PostingViewModel::class.java]
             activity.setContentView(ComposeView(activity).apply {
                 setContent {
-                    WordPressComSitesScreen(
-                        PostingState(screen = Screen.WordPressComSites, isWordPressCom = true),
+                    SitesScreen(
+                        PostingState(screen = Screen.Sites, signedInToWordPressCom = true),
                         posting,
                     ) { opened = true }
                 }
@@ -46,19 +46,22 @@ class NotificationsUiTest {
     }
 
     @Test
-    fun typingAnotherReplyDismissesThePreviousConfirmation() {
-        compose.onNodeWithText("Try demo").performScrollTo().performClick()
-        compose.waitUntil("demo posts are ready", 5_000) {
-            compose.onAllNodes(hasText("Notifications") and isEnabled()).fetchSemanticsNodes().size == 1
-        }
-        compose.onNodeWithText("Notifications").performScrollTo().assertIsDisplayed().performClick()
+    fun appHeaderBackReturnsFromDetailToInboxThenPosts() {
         val subject = "Reyansh Pawar commented on My Top 10 Pastry Recipes"
-        compose.waitUntil("notification inbox has loaded", 5_000) {
-            compose.onAllNodes(hasText("Refresh") and isEnabled()).fetchSemanticsNodes().size == 1 &&
-                compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
-        }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(subject))
-        compose.onNodeWithText(subject).assertIsDisplayed().performClick()
+        openDemoNotification(subject)
+
+        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText("Back to posts").assertIsDisplayed()
+        compose.onNodeWithText(subject).assertIsDisplayed()
+        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText("Posts").assertIsDisplayed()
+        compose.onNodeWithText("Back to posts").assertDoesNotExist()
+    }
+
+    @Test
+    fun typingAnotherReplyDismissesThePreviousConfirmation() {
+        val subject = "Reyansh Pawar commented on My Top 10 Pastry Recipes"
+        openDemoNotification(subject)
 
         val replyField = hasSetTextAction() and hasText("Write a reply")
         val composer = compose.onNode(replyField)
@@ -75,5 +78,23 @@ class NotificationsUiTest {
 
         compose.onNodeWithText("Reply sent.").assertDoesNotExist()
         compose.onNode(hasSetTextAction() and hasText("Second reply")).assertExists()
+    }
+
+    private fun openDemoNotification(subject: String) {
+        compose.onNodeWithText("Try demo").performScrollTo().performClick()
+        compose.waitUntil("demo dashboard is ready", 5_000) {
+            compose.onAllNodes(hasText("Posts") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithText("Posts").performClick()
+        compose.waitUntil("demo posts are ready", 5_000) {
+            compose.onAllNodes(hasText("Notifications") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithText("Notifications").performScrollTo().assertIsDisplayed().performClick()
+        compose.waitUntil("notification inbox has loaded", 5_000) {
+            compose.onAllNodes(hasText("Refresh") and isEnabled()).fetchSemanticsNodes().size == 1 &&
+                compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
+        }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(subject))
+        compose.onNodeWithText(subject).assertIsDisplayed().performClick()
     }
 }

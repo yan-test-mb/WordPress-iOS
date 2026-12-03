@@ -20,7 +20,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import org.json.JSONException
 
-enum class Screen { Connect, WordPressComSites, Posts, Preview, Edit, Stats, Reconnect, Media }
+enum class Screen { Connect, Sites, Dashboard, SiteSettings, Me, AccountSettings, AppSettings, Posts, Preview, Edit, Stats, Reconnect, Media }
+
+private val DemoSite = SiteSummary("demo", "Demo site")
 
 const val SEARCH_MIN_LENGTH = 2
 private const val SEARCH_DELAY_MS = 400L
@@ -40,12 +42,17 @@ data class PostSearch(
 
 data class PostingState(
     val screen: Screen = Screen.Connect,
-    val siteLabel: String = "",
-    val isDemo: Boolean = false,
-    val isWordPressCom: Boolean = false,
-    val canCreatePost: Boolean = true,
-    val wordPressComSites: List<WordPressComSite> = emptyList(),
+    val sites: List<SiteSummary> = emptyList(),
+    val site: SiteSummary? = null,
+    val connectionId: String? = null,
+    val canManageSite: Boolean = false,
+    val hasAccountSettings: Boolean = false,
+    val signedInToWordPressCom: Boolean = false,
     val waitingForWordPressCom: Boolean = false,
+    val reconnectWordPressCom: Boolean = false,
+    val siteSettings: SiteSettings? = null,
+    val account: SiteAccount? = null,
+    val accountEmailError: String? = null,
     val posts: List<Post> = emptyList(),
     val current: Post? = null,
     val demoCreationToken: String? = null,
@@ -57,7 +64,9 @@ data class PostingState(
     val error: String? = null,
     val conflict: PostConflict? = null,
     val postConflicts: Map<Long, PostConflict> = emptyMap(),
-)
+) {
+    val isDemo: Boolean get() = site?.id == DemoSite.id
+}
 
 class PostingViewModel internal constructor(
     application: Application,
@@ -73,7 +82,14 @@ class PostingViewModel internal constructor(
 
     private val demo = DemoPosts(application.getSharedPreferences("demo", 0))
     private val demoMedia = DemoMedia()
-    private val session = WordPressComSessionStore(application)
+    private val appPreferences = application.getSharedPreferences("app_settings", 0)
+    private val wordPressComSession = WordPressComSessionStore(application)
+    private val sessions = SiteSessions()
+    private val activeSession get() = sessions[state.site?.id]
+    private var searchJob: Job? = null
+    private var hasLoadedWordPressComSites = false
+    private var meParent = Screen.Connect
+    private var sitesParent = Screen.Dashboard
     private val selfHostedSession = SelfHostedSessionStore(application)
     private val offline = OfflinePostSync(LocalPostEdits(application.getSharedPreferences("offline-post-edits", 0)))
     private val connectivity = checkNotNull(application.getSystemService(ConnectivityManager::class.java))
@@ -95,29 +111,48 @@ class PostingViewModel internal constructor(
             if (validatedNetwork == network) validatedNetwork = null
         }
     }
-    private var repository: Posts? = null
-    private var searchJob: Job? = null
     private var retryWhenIdle = false
+    private var savedSelfHostedId: String? = null
+    private var restoredConnections = false
+    private var activeWork: Job? = null
     internal val mediaLibrary = MediaLibraryViewModel(viewModelScope)
-    private var selectedWordPressComSiteId: Long? = null
     internal var statsSource: StatsSource? = null
         private set
 
     val wordPressComConfigured: Boolean get() = wordPressCom.isConfigured
+    private val hasWordPressComToken get() = wordPressComConfigured && wordPressComSession.hasToken()
 
     var state by mutableStateOf(PostingState(
-        waitingForWordPressCom = wordPressComConfigured && session.pendingState() != null,
+        screen = if (hasWordPressComToken) Screen.Sites else Screen.Connect,
+        signedInToWordPressCom = hasWordPressComToken,
+        waitingForWordPressCom = wordPressComConfigured && wordPressComSession.pendingState() != null,
     ))
         private set
 
     init {
         connectivity.registerDefaultNetworkCallback(networkCallback)
-        if (selfHostedSession.hasCredentials()) {
-            restoreSelfHosted()
-        } else if (wordPressComConfigured && session.hasToken()) {
-            state = PostingState(screen = Screen.WordPressComSites, isWordPressCom = true)
-            refreshWordPressComSites()
+    }
+
+    var appearance by mutableStateOf(AppAppearance.fromPreference(appPreferences.getString("appearance", null)))
+        private set
+
+    internal fun restoreSavedConnections() {
+        if (restoredConnections) return
+        restoredConnections = true
+        val startupWork = activeWork
+        val selectSelfHosted = startupWork == null && !state.isDemo
+        viewModelScope.launch {
+            startupWork?.join()
+            if (selfHostedSession.hasCredentials()) {
+                restoreSelfHosted(selectSelfHosted)
+                activeWork?.join()
+            }
+            restoreWordPressCom()
         }
+    }
+
+    private fun restoreWordPressCom() {
+        if (!state.busy && state.screen == Screen.Sites && !hasLoadedWordPressComSites) refreshWordPressComSites()
     }
 
     override fun onCleared() {
@@ -131,7 +166,7 @@ class PostingViewModel internal constructor(
             return
         }
         if (state.conflict != null) return
-        if ((repository as? WordPressPosts)?.needsSelfHostedUserId == true &&
+        if ((activeSession?.posts as? WordPressPosts)?.needsSelfHostedUserId == true &&
             state.screen in setOf(Screen.Posts, Screen.Preview)
         ) {
             loadPosts()
@@ -140,104 +175,147 @@ class PostingViewModel internal constructor(
         when (state.screen) {
             Screen.Posts -> if (state.posts.any(Post::hasOfflineChanges)) loadPosts()
             Screen.Preview -> state.current?.takeIf(Post::hasOfflineChanges)?.let { open(it.id) }
+            Screen.Dashboard -> {
+                val posts = activeSession?.posts ?: return
+                if (posts.offlineEditsKey != null) work(load = {
+                    if (offline.hasPending(posts)) offline.list(posts, 1)
+                }) {}
+            }
             else -> Unit
         }
     }
-
     fun startWordPressCom(): HttpUrl? {
-        if (!wordPressComConfigured || state.busy || state.screen != Screen.Connect) return null
+        if (!wordPressComConfigured || state.busy || state.screen != Screen.Connect || state.signedInToWordPressCom) return null
         val requestState = WordPressComOAuth.newState()
-        session.startSignIn(requestState)
+        wordPressComSession.startSignIn(requestState)
         state = state.copy(waitingForWordPressCom = true, error = null)
         return wordPressCom.authorizationUrl(requestState)
     }
 
     fun cancelWordPressCom(error: String? = null) {
-        session.clearPending()
+        wordPressComSession.clearPending()
         state = state.copy(waitingForWordPressCom = false, error = error)
     }
 
     fun finishWordPressCom(uri: String) {
         if (!wordPressComConfigured || state.busy || state.screen != Screen.Connect) return
-        val pending = session.pendingState() ?: return
+        val pending = wordPressComSession.pendingState() ?: return
         val callback = wordPressCom.callback(uri, pending) ?: return
         when (callback) {
             WordPressComOAuth.Callback.Denied -> cancelWordPressCom("WordPress.com sign-in was declined.")
             WordPressComOAuth.Callback.Invalid -> cancelWordPressCom("WordPress.com returned an invalid sign-in response.")
             is WordPressComOAuth.Callback.Code -> {
                 cancelWordPressCom()
-                state = PostingState(screen = Screen.WordPressComSites, isWordPressCom = true)
+                navigate(Screen.Sites)
                 loadWordPressComSites {
-                    wordPressCom.exchange(callback.value).also(session::saveToken)
+                    wordPressCom.exchange(callback.value).also(wordPressComSession::saveToken)
                 }
             }
         }
     }
 
-    fun refreshWordPressComSites() = loadWordPressComSites(::readWordPressComToken)
+    fun refreshWordPressComSites() {
+        if (!state.signedInToWordPressCom) return
+        val previous = sessions.summaries.filter { it.wordpressComId != null }.associate { it.id to sessions[it.id]?.posts }
+        loadWordPressComSites(previous, ::readWordPressComToken)
+    }
 
-    private fun loadWordPressComSites(token: () -> String) = work(
+    private fun loadWordPressComSites(previous: Map<String, Posts?> = emptyMap(), token: () -> String) = work(
         reconnectOnRejection = true,
-        load = { wordPressCom.sites(token()) },
-        update = { state = state.copy(wordPressComSites = it) },
-        onFailure = ::resetIfSignedOut,
-    )
-
-    fun openWordPressComSite(site: WordPressComSite) = work(
-        reconnectOnRejection = true,
+        wordPressComRequest = true,
         load = {
-            val token = readWordPressComToken()
-            val posts = wordPressCom.posts(site, token, wordPressCom.userId(token))
-            posts to offline.list(posts, 1)
+            val accessToken = token()
+            wordPressCom.sites(accessToken).map { site ->
+                val userId = (previous[site.id] as? WordPressPosts)?.userIdForWordPressComToken(accessToken)
+                SiteSession(site, wordPressCom.posts(site, accessToken, userId))
+            }
         },
-        update = { (posts, firstPage) ->
-            enter(posts, site.name, firstPage, demo = false, wordpressComSite = site)
+        update = { sites ->
+            hasLoadedWordPressComSites = true
+            sessions.replaceWordPressCom(sites)
+            val selected = sessions[state.site?.id]
+            state = state.copy(
+                sites = sessions.summaries,
+                site = selected?.summary,
+                connectionId = selected?.connectionId,
+                canManageSite = selected?.canManageSite == true,
+                hasAccountSettings = selected?.preferences != null,
+                signedInToWordPressCom = true,
+            )
         },
-        onFailure = ::resetIfSignedOut,
+        onFailure = {
+            if (!hasWordPressComToken) removeWordPressComSites()
+            else state = state.copy(signedInToWordPressCom = true)
+        },
     )
 
-    internal fun readWordPressComToken(): String = session.readToken()
+    internal fun readWordPressComToken(): String = wordPressComSession.readToken()
         ?: throw WordPressComAuthException(401)
 
-    private fun resetIfSignedOut() {
-        if (!session.hasToken()) state = PostingState()
+    fun signOutWordPressCom() = work(
+        load = wordPressComSession::clearToken,
+        update = { removeWordPressComSites() },
+    )
+
+    private fun removeWordPressComSites() {
+        hasLoadedWordPressComSites = false
+        sessions.replaceWordPressCom(emptyList())
+        state = state.copy(signedInToWordPressCom = false, sites = sessions.summaries)
+        if (state.site?.wordpressComId != null || state.site == null) showDashboard(null)
     }
 
     fun connect(site: String, username: String, password: String) = work(
         load = {
             val posts = connectToSite(site, username, password)
-            val firstPage = offline.list(posts, 1)
-            selfHostedSession.save(SelfHostedCredentials(posts.siteRoot, username, password, posts.userId))
-            posts to firstPage
+            val session = selfHostedSite(posts)
+            selfHostedSession.save(posts.credentials(password))
+            session
         },
-        update = { (posts, firstPage) -> enter(posts, posts.siteLabel, firstPage, demo = false) },
+        update = {
+            savedSelfHostedId = it.summary.id
+            addSite(it)
+        },
     )
 
     internal fun connect(loadRepository: () -> Pair<Posts, String>) = work(
-        load = {
-            val (posts, label) = loadRepository()
-            Triple(posts, label, offline.list(posts, 1))
-        },
-        update = { (posts, label, firstPage) -> enter(posts, label, firstPage, false) },
+        load = loadRepository,
+        update = { (posts, label) -> addSite(SiteSession(SiteSummary(label, label), posts)) },
     )
 
-    private fun restoreSelfHosted() = work(
-        reconnectOnRejection = true,
+    private fun selfHostedSite(posts: WordPressPosts): SiteSession {
+        val metadata = posts.siteMetadata()
+        return SiteSession(
+            SiteSummary(posts.siteAddress, metadata.title, posts.siteAddress),
+            posts,
+            preferences = posts,
+            canManageSite = metadata.canManageSite,
+        )
+    }
+
+    private fun restoreSelfHosted(select: Boolean) = work(
+        reconnectOnRejection = select,
         load = {
             selfHostedSession.read()?.let { credentials ->
-                var posts = WordPressPosts.restore(credentials)
-                val firstPage = runCatching {
-                    posts = credentials.verifyAccount(posts, selfHostedSession::save)
+                val restored = WordPressPosts.restore(credentials)
+                var posts = restored
+                val firstPage = if (select) runCatching {
+                    posts = credentials.verifyAccount(restored, selfHostedSession::save)
                     offline.list(posts, 1)
-                }
-                posts to firstPage
+                } else null
+                selfHostedSite(posts) to firstPage
             }
         },
         update = { restored ->
             if (restored != null) {
-                val (posts, firstPage) = restored
-                enter(posts, posts.siteLabel, firstPage.getOrDefault(OfflinePostPage(PostPage(emptyList()))), demo = false)
-                firstPage.getOrThrow()
+                val (session, firstPage) = restored
+                savedSelfHostedId = session.summary.id
+                if (select) {
+                    addSite(session)
+                    firstPage?.getOrThrow()
+                } else {
+                    sessions.put(session)
+                    state = state.copy(sites = sessions.summaries)
+                }
             }
         },
     )
@@ -248,23 +326,28 @@ class PostingViewModel internal constructor(
         }
     }
 
-    fun openDemo() = work(
-        load = { demo.list(1) },
-        update = { enter(demo, "Demo site", OfflinePostPage(it), true) },
-    )
+    fun openDemo() {
+        if (!state.busy) addSite(SiteSession(DemoSite, demo, connectionId = DemoSite.id))
+    }
 
     fun restoreDemo(screen: Screen, postId: Long?, creationToken: String?) {
-        if (repository != null || screen == Screen.Connect) return
+        if (activeSession != null || state.busy || screen == Screen.Connect) return
+        val session = SiteSession(DemoSite, demo, connectionId = DemoSite.id)
+        if (screen !in setOf(Screen.Posts, Screen.Preview, Screen.Edit, Screen.Stats, Screen.Media)) {
+            addSite(session)
+            return
+        }
         work(
             load = { demo.list(1) to creationToken?.let(demo::createdPostId) },
             update = { (page, committedId) ->
-                enter(demo, "Demo site", OfflinePostPage(page), true)
+                addSite(session)
+                state = state.copy(screen = Screen.Posts, posts = page.posts, hasMore = page.hasMore)
                 if (screen == Screen.Stats) {
                     showStats(DemoStats)
                     return@work
                 }
                 if (screen == Screen.Media) {
-                    openMedia()
+                    showMedia(demoMedia)
                     return@work
                 }
                 val post = page.posts.firstOrNull { it.id == (committedId ?: postId) }
@@ -280,73 +363,158 @@ class PostingViewModel internal constructor(
         )
     }
 
-    private fun enter(
-        posts: Posts,
-        label: String,
-        firstPage: OfflinePostPage,
-        demo: Boolean,
-        wordpressComSite: WordPressComSite? = null,
-    ) {
-        repository = posts
-        selectedWordPressComSiteId = wordpressComSite?.id
+    private fun addSite(session: SiteSession) {
+        sessions.put(session)
+        showDashboard(session)
+    }
+
+    private fun showDashboard(session: SiteSession?) {
+        searchJob?.cancel()
+        statsSource = null
         state = PostingState(
-            screen = Screen.Posts,
-            siteLabel = label,
-            isDemo = demo,
-            isWordPressCom = wordpressComSite != null,
-            canCreatePost = wordpressComSite?.canEditPosts != false,
-            wordPressComSites = if (wordpressComSite != null) state.wordPressComSites else emptyList(),
-            posts = firstPage.page.posts,
-            hasMore = firstPage.page.hasMore,
-            conflict = firstPage.conflicts.firstOrNull(),
-            postConflicts = firstPage.conflicts.associateBy { it.local.id },
+            screen = when {
+                session != null -> Screen.Dashboard
+                sessions.summaries.isNotEmpty() || state.signedInToWordPressCom -> Screen.Sites
+                else -> Screen.Connect
+            },
+            sites = sessions.summaries,
+            site = session?.summary,
+            connectionId = session?.connectionId,
+            canManageSite = session?.canManageSite == true,
+            hasAccountSettings = session?.preferences != null,
+            signedInToWordPressCom = state.signedInToWordPressCom,
         )
+    }
+
+    fun selectSite(id: String) {
+        if (!state.busy) sessions[id]?.let(::showDashboard)
+    }
+
+    fun showSites() {
+        if (state.busy || state.screen == Screen.Sites) return
+        sitesParent = state.screen
+        navigate(Screen.Sites)
+        restoreWordPressCom()
+    }
+
+    fun showConnect() = navigate(Screen.Connect)
+
+    fun showMe() {
+        if (state.busy) return
+        meParent = state.screen
+        navigate(Screen.Me)
+    }
+
+    fun showAppSettings() = navigate(Screen.AppSettings)
+
+    fun changeAppearance(value: AppAppearance) {
+        appearance = value
+        appPreferences.edit().putString("appearance", value.name).apply()
     }
 
     fun disconnect() {
         if (state.busy) return
-        when {
-            state.isWordPressCom -> work(load = session::clearToken, update = { leaveSession() })
-            state.isDemo -> leaveSession()
-            else -> work(load = selfHostedSession::clear, update = { leaveSession() })
+        if (state.site?.wordpressComId != null) return
+        val id = state.site?.id ?: return
+        if (id == savedSelfHostedId) {
+            work(load = selfHostedSession::clear) {
+                savedSelfHostedId = null
+                showDashboard(sessions.remove(id))
+            }
+        } else {
+            showDashboard(sessions.remove(id))
         }
     }
 
-    private fun leaveSession() {
-        searchJob?.cancel()
-        repository = null
-        mediaLibrary.close()
-        selectedWordPressComSiteId = null
-        statsSource = null
-        state = PostingState()
+    fun showSiteSettings() {
+        if (state.busy || !state.canManageSite) return
+        navigate(Screen.SiteSettings)
+        loadSiteSettings()
+    }
+
+    fun loadSiteSettings() {
+        val session = activeSession ?: return
+        val preferences = session.preferences ?: return
+        work(preferences::settings) { updateSiteSettings(session, it) }
+    }
+
+    fun saveSiteSettings(updated: SiteSettings) {
+        val session = activeSession ?: return
+        val preferences = session.preferences ?: return
+        val previous = state.siteSettings ?: return
+        work({ preferences.saveSettings(previous, updated) }) {
+            updateSiteSettings(session, it)
+            state = state.copy(screen = Screen.Dashboard, siteSettings = null)
+        }
+    }
+
+    private fun updateSiteSettings(session: SiteSession, settings: SiteSettings) {
+        val site = session.summary.copy(label = settings.title.ifBlank { checkNotNull(session.summary.address) })
+        sessions.put(session.copy(summary = site))
+        state = state.copy(site = site, sites = sessions.summaries, siteSettings = settings)
+    }
+
+    fun showAccountSettings() {
+        if (state.busy || activeSession?.preferences == null) return
+        state = state.copy(screen = Screen.AccountSettings, account = null, accountEmailError = null, error = null)
+        loadAccount()
+    }
+
+    fun loadAccount() {
+        val preferences = activeSession?.preferences ?: return
+        work(preferences::account) { state = state.copy(account = it) }
+    }
+
+    fun saveAccount(updated: SiteAccount) {
+        if (state.busy) return
+        val preferences = activeSession?.preferences ?: return
+        val previous = state.account ?: return
+        clearAccountEmailError()
+        work({ preferences.saveAccount(previous, updated) }) {
+            state = state.copy(screen = Screen.Me, account = it)
+        }
+    }
+
+    fun clearAccountEmailError() {
+        if (state.accountEmailError != null) state = state.copy(accountEmailError = null)
+    }
+
+    fun showPosts() {
+        if (state.busy || activeSession == null) return
+        navigate(Screen.Posts)
+        loadPosts()
     }
 
     fun openMedia() {
         if (state.screen != Screen.Posts || state.busy) return
-        val media = when (val posts = repository) {
+        val media = when (val posts = activeSession?.posts) {
             is WordPressPosts -> posts.mediaRepository()
             is DemoPosts -> demoMedia
             else -> return
         }
+        showMedia(media)
+    }
+
+    private fun showMedia(media: MediaRepository) {
         state = state.copy(screen = Screen.Media, error = null)
         mediaLibrary.open(media)
     }
 
     fun reconnect() {
-        if (state.screen == Screen.Reconnect && !state.busy) leaveSession()
+        if (state.screen == Screen.Reconnect && !state.busy) showConnect()
     }
 
     internal fun openStats() {
         if (state.busy || state.screen != Screen.Posts) return
-        val siteId = selectedWordPressComSiteId
-        if (siteId != null) {
+        val siteId = state.site?.wordpressComId
+        if (siteId == null) {
+            showStats(if (state.isDemo) DemoStats else null)
+        } else {
             work(
                 reconnectOnRejection = true,
                 load = { wordPressCom.stats(siteId, readWordPressComToken()) },
                 update = ::showStats,
             )
-        } else {
-            showStats(if (state.isDemo) DemoStats else null)
         }
     }
 
@@ -355,12 +523,16 @@ class PostingViewModel internal constructor(
         state = state.copy(screen = Screen.Stats, error = null)
     }
 
+    private fun navigate(screen: Screen) {
+        if (!state.busy) state = state.copy(screen = screen, error = null)
+    }
+
     internal fun reconnectFromStats() {
-        if (state.screen != Screen.Stats || !state.isWordPressCom || state.busy) return
+        if (state.screen != Screen.Stats || state.site?.wordpressComId == null || state.busy) return
         state = state.copy(busy = true)
         viewModelScope.launch {
             try {
-                showReconnect()
+                showReconnect(wordPressComRejected = true)
             } finally {
                 state = state.copy(busy = false)
             }
@@ -375,27 +547,40 @@ class PostingViewModel internal constructor(
     }
 
     fun loadPosts(more: Boolean = false, pulled: Boolean = false) {
-        val posts = repository ?: return
+        val session = activeSession ?: return
         if (state.busy) return
+        val posts = session.posts
         val page = if (more) state.page + 1 else 1
         state = state.copy(refreshing = pulled)
         val cached = PostPage(state.posts, state.hasMore)
         work(
             reconnectOnRejection = true,
             load = {
-                val verified = if (posts is WordPressPosts && posts.needsSelfHostedUserId) {
-                    selfHostedSession.read()?.verifyAccount(posts, selfHostedSession::save) ?: posts
-                } else {
-                    posts
+                val verified = when {
+                    posts !is WordPressPosts -> posts
+                    session.summary.wordpressComId != null && posts.userId == null -> {
+                        val token = readWordPressComToken()
+                        wordPressCom.posts(session.summary, token, wordPressCom.userId(token))
+                    }
+                    posts.needsSelfHostedUserId && session.summary.id == savedSelfHostedId ->
+                        selfHostedSession.read()?.verifyAccount(posts, selfHostedSession::save) ?: posts
+                    else -> posts
                 }
-                verified to offline.list(verified, page, cached)
+                val listed = offline.list(verified, page, cached)
+                val canCreatePost = listed.page.canCreatePost
+                if (more && canCreatePost != null && canCreatePost != session.summary.canCreatePost) {
+                    Triple(verified, 1, offline.list(verified, 1))
+                } else Triple(verified, page, listed)
             },
-            update = { (verified, firstPage) ->
-                repository = verified
+            update = { (verified, loadedPage, firstPage) ->
                 val (result, conflicts) = firstPage
-                val listed = if (more) (state.posts + result.posts).distinctBy(Post::id) else result.posts
+                val site = result.canCreatePost?.let { session.summary.copy(canCreatePost = it) } ?: session.summary
+                sessions.put(session.copy(summary = site, posts = verified, preferences = verified as? SitePreferences ?: session.preferences))
+                val listed = if (loadedPage > 1) (state.posts + result.posts).distinctBy(Post::id) else result.posts
                 state = state.copy(
-                    page = page,
+                    site = site,
+                    sites = sessions.summaries,
+                    page = loadedPage,
                     posts = listed,
                     hasMore = result.hasMore,
                     conflict = conflicts.firstOrNull(),
@@ -408,7 +593,7 @@ class PostingViewModel internal constructor(
     }
 
     fun startSearch() {
-        if (state.screen == Screen.Posts && repository != null && state.search == null) {
+        if (state.screen == Screen.Posts && activeSession != null && state.search == null) {
             state = state.copy(search = PostSearch())
         }
     }
@@ -438,14 +623,16 @@ class PostingViewModel internal constructor(
     }
 
     private fun runSearch(term: String, page: Int, delayMs: Long, pulled: Boolean = false) {
-        val posts = repository ?: return
+        val session = activeSession ?: return
+        val siteId = session.summary.id
+        fun current() = state.search?.takeIf { it.term == term && state.site?.id == siteId }
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             delay(delayMs)
-            state.search?.let { state = state.copy(search = it.copy(loading = true, error = null), refreshing = pulled) }
+            current()?.let { state = state.copy(search = it.copy(loading = true, error = null), refreshing = pulled) }
             try {
-                val result = withContext(Dispatchers.IO) { posts.list(page, term) }
-                val search = state.search?.takeIf { it.term == term } ?: return@launch
+                val result = withContext(Dispatchers.IO) { session.posts.list(page, term) }
+                val search = current() ?: return@launch
                 state = state.copy(search = search.copy(
                     results = if (page > 1) (search.results + result.posts).distinctBy(Post::id) else result.posts,
                     page = page,
@@ -458,22 +645,20 @@ class PostingViewModel internal constructor(
             } catch (error: Exception) {
                 val credentialsRejected = (error as? WordPressRequestException)?.credentialsRejected == true ||
                     (error as? WordPressComAuthException)?.credentialsRejected == true
-                if (credentialsRejected && state.screen == Screen.Posts) {
+                if (credentialsRejected && state.screen == Screen.Posts && current() != null) {
                     state = state.copy(search = null)
-                    showReconnect()
+                    showReconnect(session.summary.wordpressComId != null)
                     return@launch
                 }
-                state.search?.takeIf { it.term == term }?.let {
-                    state = state.copy(search = it.copy(loading = false, error = errorMessage(error)))
-                }
+                current()?.let { state = state.copy(search = it.copy(loading = false, error = errorMessage(error))) }
             } finally {
-                if (state.search?.term == term) state = state.copy(refreshing = false)
+                if (current() != null) state = state.copy(refreshing = false)
             }
         }
     }
 
     fun open(id: Long) {
-        val posts = repository ?: return
+        val posts = activeSession?.posts ?: return
         work(
             load = { offline.open(posts, id) },
             update = { (post, conflict) ->
@@ -484,7 +669,7 @@ class PostingViewModel internal constructor(
     }
 
     fun create() {
-        if (!state.busy && state.screen == Screen.Posts && state.canCreatePost) {
+        if (!state.busy && state.screen == Screen.Posts && state.site?.canCreatePost == true) {
             state = state.copy(
                 screen = Screen.Edit,
                 current = null,
@@ -502,7 +687,6 @@ class PostingViewModel internal constructor(
 
     fun save(title: String, body: String, publish: Boolean = false) {
         val previous = state.current
-        if (previous == null && !state.canCreatePost) return
         val status = when {
             publish -> "publish"
             previous == null -> "draft"
@@ -512,10 +696,10 @@ class PostingViewModel internal constructor(
     }
 
     fun save(title: String, body: String, options: PostSaveOptions) {
-        val posts = repository ?: return
+        val posts = activeSession?.posts ?: return
         if (state.busy) return
         val previous = state.current
-        if (previous == null && !state.canCreatePost) return
+        if (previous == null && state.site?.canCreatePost != true) return
         val creationToken = state.demoCreationToken
         work(
             load = {
@@ -555,7 +739,7 @@ class PostingViewModel internal constructor(
     }
 
     fun retryPost(id: Long) {
-        val posts = repository ?: return
+        val posts = activeSession?.posts ?: return
         work(
             load = { offline.open(posts, id) },
             update = { (post, conflict) ->
@@ -570,7 +754,7 @@ class PostingViewModel internal constructor(
     }
 
     fun resolveConflict(keepLocal: Boolean) {
-        val posts = repository ?: return
+        val posts = activeSession?.posts ?: return
         val conflict = state.conflict ?: return
         work(
             load = { offline.resolve(posts, conflict, keepLocal) },
@@ -583,6 +767,10 @@ class PostingViewModel internal constructor(
 
     fun back() {
         if (state.busy) return
+        if (state.screen == Screen.Posts && state.search != null) {
+            cancelSearch()
+            return
+        }
         state = when (state.screen) {
             Screen.Edit -> state.copy(
                 screen = if (state.current == null) Screen.Posts else Screen.Preview,
@@ -596,63 +784,71 @@ class PostingViewModel internal constructor(
                     state.copy(screen = Screen.Posts)
                 }
             }
+            Screen.Connect -> if (state.waitingForWordPressCom) {
+                cancelWordPressCom()
+                state
+            } else state.copy(screen = if (state.sites.isEmpty() && !state.signedInToWordPressCom) Screen.Connect else Screen.Sites, error = null)
+            Screen.Sites -> if (state.site != null) state.copy(screen = sitesParent, error = null) else state
+            Screen.Dashboard -> state
+            Screen.Me -> state.copy(screen = meParent, error = null)
             Screen.Stats -> {
                 statsSource = null
                 state.copy(screen = Screen.Posts)
             }
-            Screen.Posts -> {
-                if (state.search != null) cancelSearch() else leavePosts()
-                state
-            }
-            Screen.Connect, Screen.WordPressComSites, Screen.Reconnect -> state
+            Screen.AccountSettings, Screen.AppSettings -> state.copy(screen = Screen.Me, error = null)
+            Screen.Posts, Screen.SiteSettings -> state.copy(
+                screen = Screen.Dashboard,
+                posts = emptyList(),
+                page = 1,
+                hasMore = false,
+                siteSettings = null,
+                error = null,
+            )
+            Screen.Reconnect -> if (state.sites.isNotEmpty()) PostingState(
+                screen = Screen.Sites,
+                sites = state.sites,
+                signedInToWordPressCom = state.signedInToWordPressCom,
+            ) else state
         }
     }
 
-    fun leavePosts() {
-        if (state.busy) return
-        if (state.isDemo) {
-            leaveSession()
-            return
-        }
-        if (!state.isWordPressCom) return
-        searchJob?.cancel()
-        repository = null
-        selectedWordPressComSiteId = null
-        state = PostingState(
-            screen = Screen.WordPressComSites,
-            isWordPressCom = true,
-            wordPressComSites = state.wordPressComSites,
-        )
-    }
-
-    private suspend fun showReconnect() {
+    private suspend fun showReconnect(wordPressComRejected: Boolean) {
+        val clearSavedSite = !wordPressComRejected && savedSelfHostedId != null && state.site?.id == savedSelfHostedId
         try {
             withContext(Dispatchers.IO) {
-                if (state.isWordPressCom) session.clearToken() else selfHostedSession.clear()
+                if (wordPressComRejected) wordPressComSession.clearToken()
+                else if (clearSavedSite) selfHostedSession.clear()
             }
         } catch (error: IOException) {
             state = state.copy(error = error.message)
             return
         }
-        repository = null
-        selectedWordPressComSiteId = null
+        if (wordPressComRejected) {
+            hasLoadedWordPressComSites = false
+            sessions.replaceWordPressCom(emptyList())
+        } else {
+            if (clearSavedSite) savedSelfHostedId = null
+            state.site?.id?.let(sessions::remove)
+        }
         statsSource = null
         state = PostingState(
             screen = Screen.Reconnect,
-            siteLabel = state.siteLabel,
-            isWordPressCom = state.isWordPressCom,
+            sites = sessions.summaries,
+            signedInToWordPressCom = state.signedInToWordPressCom && !wordPressComRejected,
+            reconnectWordPressCom = wordPressComRejected,
         )
     }
 
     private fun <T> work(
-        reconnectOnRejection: Boolean = false,
         load: () -> T,
-        update: (T) -> Unit,
         onFailure: () -> Unit = {},
+        reconnectOnRejection: Boolean = false,
+        wordPressComRequest: Boolean = state.site?.wordpressComId != null,
+        update: (T) -> Unit,
     ) {
         if (state.busy) return
         state = state.copy(busy = true, error = null)
-        viewModelScope.launch {
+        activeWork = viewModelScope.launch {
             try {
                 update(withContext(Dispatchers.IO) { load() })
             } catch (error: CancellationException) {
@@ -664,7 +860,9 @@ class PostingViewModel internal constructor(
                     else -> false
                 }
                 if (reconnectOnRejection && credentialsRejected) {
-                    showReconnect()
+                    showReconnect(wordPressComRequest)
+                } else if (error is AccountEmailException) {
+                    state = state.copy(accountEmailError = error.message)
                 } else {
                     onFailure()
                     state = state.copy(error = errorMessage(error))
