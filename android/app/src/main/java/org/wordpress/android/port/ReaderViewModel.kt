@@ -142,7 +142,7 @@ internal class ReaderViewModel(
                 val sites = if (more) state.sites + page.sites else page.sites
                 state = state.copy(loading = false, posts = posts.distinctBy(ReaderPost::key), sites = sites.distinct(),
                     lists = page.lists, interests = page.interests, next = page.next)
-                if (needsKeys && accessToken != null) {
+                if (needsKeys) {
                     try {
                         val keys = withContext(Dispatchers.IO) { api.savedKeys(accessToken) }
                         if (state.accountKeys == null && state.article == null) state = state.copy(accountKeys = keys)
