@@ -220,7 +220,7 @@ private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderVi
 
 @Composable
 private fun ReaderArticleBody(post: ReaderPost, content: String, modifier: Modifier) {
-    key(post.key, content) {
+    key(post.key, post.url, content) {
         AndroidView(
             modifier = modifier,
             factory = { context ->
@@ -242,7 +242,7 @@ private fun ReaderArticleBody(post: ReaderPost, content: String, modifier: Modif
                         <style>body { overflow-wrap: anywhere; margin: 16px; font: 18px/1.55 serif; color: #162332; }
                         img, video { max-width: 100%; height: auto; } figure { margin: 16px 0; }
                         pre, table { max-width: 100%; overflow: auto; } a { color: #145da0; }</style>
-                        </head><body>$content</body></html>""",
+                        </head><body>${articleMarkupWithMediaLinks(content, post.url)}</body></html>""",
                         "text/html", "UTF-8", null,
                     )
                 }
