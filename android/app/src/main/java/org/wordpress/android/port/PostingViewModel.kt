@@ -146,6 +146,42 @@ class PostingViewModel internal constructor(
     var appearance by mutableStateOf(AppAppearance.fromPreference(appPreferences.getString("appearance", null)))
         private set
 
+    internal val readerReblogSites: List<SiteSummary>
+        get() = state.sites.filter { it.wordpressComId != null && it.canCreatePost }
+
+    internal val readerReblogSitesLoaded: Boolean get() = hasLoadedWordPressComSites
+
+    internal fun prepareReaderReblogSites() {
+        if (!hasLoadedWordPressComSites) refreshWordPressComSites()
+    }
+
+    internal fun prepareReaderReblogDraft(post: ReaderPost, siteId: String): ReaderReblogDraft? {
+        if (state.busy || !state.signedInToWordPressCom || post.isPrivate) return null
+        if (readerReblogSites.none { it.id == siteId }) return null
+        state = state.copy(error = null)
+        return ReaderReblogDraft.from(post, siteId)
+    }
+
+    internal fun closeReaderReblog() {
+        state = state.copy(error = null)
+    }
+
+    internal fun readerReblogMediaRepository(siteId: String): MediaRepository? =
+        (sessions[siteId]?.posts as? WordPressPosts)?.mediaRepository()
+
+    internal var savedReaderReblogId by mutableStateOf<String?>(null)
+        private set
+
+    internal fun saveReaderReblog(draft: ReaderReblogDraft, title: String, body: String, options: PostSaveOptions) {
+        if (state.busy || savedReaderReblogId == draft.id) return
+        val posts = sessions[draft.siteId]?.posts
+        if (!state.signedInToWordPressCom || readerReblogSites.none { it.id == draft.siteId } || posts == null) {
+            state = state.copy(error = "The selected site is unavailable. Your changes haven’t been saved.")
+            return
+        }
+        work(load = { offline.save(posts, null, title, body, options) }) { savedReaderReblogId = draft.id }
+    }
+
     internal fun restoreSavedConnections(
         settingsSite: String? = null,
         settingsDraft: SiteSettingsDraft = SiteSettingsDraft(),
