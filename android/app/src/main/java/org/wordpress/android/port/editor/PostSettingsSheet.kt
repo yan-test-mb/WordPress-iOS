@@ -158,7 +158,9 @@ internal fun PostSettingsDialog(
                 if (draft.status != "private") {
                     OutlinedTextField(
                         value = draft.password,
-                        onValueChange = { draft = draft.copy(password = it) },
+                        onValueChange = { password ->
+                            draft = draft.copy(password = password, sticky = draft.sticky && password.isBlank())
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Post password (optional)") },
                         singleLine = true,
@@ -224,13 +226,9 @@ internal fun PostSettingsDialog(
     if (confirmDiscard) {
         AlertDialog(
             onDismissRequest = { confirmDiscard = false },
-            title = { Text("Discard Changes?") },
             text = { Text("You have unsaved changes. Are you sure you want to discard them?") },
             confirmButton = {
                 TextButton(onClick = onDismiss) { Text("Discard Changes", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDiscard = false }) { Text("Cancel") }
             },
         )
     }

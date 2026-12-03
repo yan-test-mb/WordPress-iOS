@@ -523,21 +523,21 @@ class PostingUiTest {
         openDemo()
         click("New post")
         val settingsCancel = compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog() and hasAnyDescendant(hasText("Post settings"))))
-        val confirmationCancel = compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog() and hasAnyDescendant(hasText("Discard Changes?"))))
+        val message = "You have unsaved changes. Are you sure you want to discard them?"
         val excerpt = field("Excerpt")
 
         click("Draft · Public")
         settingsCancel.performClick()
         node("Post settings").assertDoesNotExist()
-        node("Discard Changes?").assertDoesNotExist()
+        node(message).assertDoesNotExist()
 
         click("Draft · Public")
         excerpt.performScrollTo().performTextReplacement("Unapplied excerpt")
         settingsCancel.performClick()
-        node("Discard Changes?").assertIsDisplayed()
-        node("You have unsaved changes. Are you sure you want to discard them?").assertIsDisplayed()
+        node(message).assertIsDisplayed()
         capturePostSettingsScreenshot("android-post-settings-discard")
-        confirmationCancel.performClick()
+        device.pressBack()
+        node(message).assertDoesNotExist()
         excerpt.assertTextContains("Unapplied excerpt")
 
         settingsCancel.performClick()

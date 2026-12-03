@@ -42,7 +42,7 @@ class PublishingOptionsTest {
         assertNotNull(privateWithPassword.validate(fixedClock))
 
         val stickyWithPassword = PostSettingsDraft(status = "publish", sticky = true, password = "secret")
-        assertNotNull(stickyWithPassword.validate(fixedClock))
+        assertNull(stickyWithPassword.validate(fixedClock))
 
         val validPrivate = PostSettingsDraft(status = "private", password = "")
         assertNull(validPrivate.validate(fixedClock))

@@ -62,7 +62,7 @@ class OfflinePostingUiTest {
         node("Offline changes").assertIsDisplayed()
         posts.offline = false
         click("Refresh")
-        compose.waitUntil(10_000) { posts.server.body == localBody }
+        waitForUpload(10_000)
         node("Offline changes").assertDoesNotExist()
         click(localTitle)
         waitFor(localBody)
@@ -90,7 +90,8 @@ class OfflinePostingUiTest {
             }
             posts.offline = false
             device.executeShellCommand("svc wifi enable")
-            compose.waitUntil(25_000) { posts.server.body == localBody }
+            if (fromDashboard) compose.waitUntil(25_000) { posts.server.body == localBody }
+            else waitForUpload(25_000)
             if (fromDashboard) node("Posts").assertIsDisplayed()
             node("Offline changes").assertDoesNotExist()
         } finally {
@@ -182,8 +183,14 @@ class OfflinePostingUiTest {
         posts.offline = false
         openPostMenu()
         click("Retry")
-        compose.waitUntil(10_000) { posts.server.body == localBody }
+        waitForUpload(10_000)
         node("Offline changes").assertDoesNotExist()
+    }
+
+    private fun waitForUpload(timeoutMillis: Long) {
+        compose.waitUntil(timeoutMillis) {
+            posts.server.body == localBody && compose.onAllNodesWithText("Offline changes").fetchSemanticsNodes().isEmpty()
+        }
     }
 
     private fun openPostMenu() {
