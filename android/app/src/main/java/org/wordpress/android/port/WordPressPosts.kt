@@ -359,7 +359,7 @@ class WordPressPosts private constructor(
                     }
                     if (response.isSuccessful &&
                         (index?.optJSONArray("namespaces") != null || index?.optJSONObject("routes") != null)
-                    ) return@use root.toString()
+                    ) return@use canonicalDiscoveredRoot(root)
 
                     val code = index?.optString("code").orEmpty()
                     if (!response.isSuccessful) {
@@ -388,6 +388,11 @@ class WordPressPosts private constructor(
         private const val restUnavailable = "The site's REST API is disabled. Please update your site settings to enable REST API."
         private const val notWordPress =
             "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."
+
+        private fun canonicalDiscoveredRoot(root: HttpUrl): String =
+            if (root.queryParameter("rest_route") == "/") {
+                root.newBuilder().setQueryParameter("rest_route", "/").build().toString()
+            } else root.toString()
 
         fun connect(site: String, username: String, password: String, client: OkHttpClient = OkHttpClient()): WordPressPosts {
             val url = requireSiteUrl(site)

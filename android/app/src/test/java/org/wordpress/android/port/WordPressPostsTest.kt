@@ -480,11 +480,14 @@ class WordPressPostsTest {
             }
         }
         val root = WordPressPosts.discoverSite("https://example.org/blog/", transport)
+        assertEquals("https://example.org/blog/?rest_route=%2F", root)
         assertEquals(listOf("/blog/", "/blog/"), requests.map { it.url.encodedPath })
         assertEquals(listOf(null, "/"), requests.map { it.url.queryParameter("rest_route") })
         assertTrue(requests.all { it.header("Authorization") == null })
         val posts = WordPressPosts.connect(root, "writer", "token", transport)
         assertEquals("https://example.org/blog/", posts.siteAddress)
+        assertEquals("https://example.org/blog/?rest_route=%2F:user:1", posts.offlineEditsKey)
+        assertEquals(posts.offlineEditsKey, WordPressPosts.restore(posts.credentials("token")).offlineEditsKey)
         assertEquals("/wp/v2/users/me", requests.last().url.queryParameter("rest_route"))
         assertEquals(Credentials.basic("writer", "token"), requests.last().header("Authorization"))
     }
