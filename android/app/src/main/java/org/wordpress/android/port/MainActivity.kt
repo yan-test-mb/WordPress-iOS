@@ -217,6 +217,12 @@ internal fun WordPressApp(
 ) {
     val state = posting.state
     var showReader by rememberSaveable { mutableStateOf(false) }
+    var reblogPostKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var reblogDraft by rememberSaveable(stateSaver = readerReblogDraftSaver) { mutableStateOf<ReaderReblogDraft?>(null) }
+    val savedReblogId = posting.savedReaderReblogId
+    LaunchedEffect(savedReblogId) {
+        if (savedReblogId != null && reblogDraft?.id == savedReblogId) reblogDraft = null
+    }
     SideEffect { onConnectVisibilityChanged(state.screen == Screen.Connect && !showReader) }
     val connectionForm = if (state.screen == Screen.Connect) {
         key(state.connectionId) { rememberSaveable(saver = connectionFormSaver) { ConnectionForm() } }
@@ -263,11 +269,63 @@ internal fun WordPressApp(
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
                     if (showReader) {
+                        val draft = reblogDraft?.takeUnless { it.id == savedReblogId }
+                        if (draft != null) {
+                            LaunchedEffect(draft.siteId, state.busy, state.error, state.signedInToWordPressCom) {
+                                if (state.signedInToWordPressCom && !state.busy && state.error == null) {
+                                    posting.prepareReaderReblogSites()
+                                }
+                            }
+                            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            state.error?.let {
+                                Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+                                if (!posting.readerReblogSitesLoaded && state.signedInToWordPressCom) {
+                                    TextButton(posting::refreshWordPressComSites, enabled = !state.busy) { Text("Try again") }
+                                }
+                            }
+                            BlockEditorScreen(
+                                post = null,
+                                busy = state.busy,
+                                back = {
+                                    posting.closeReaderReblog()
+                                    reblogDraft = null
+                                },
+                                save = { title, body, options ->
+                                    posting.saveReaderReblog(draft, title, body, options)
+                                },
+                                mediaRepository = remember(draft.siteId, state.sites, state.signedInToWordPressCom) {
+                                    posting.readerReblogMediaRepository(draft.siteId)
+                                },
+                                initialTitle = draft.title,
+                                initialBody = draft.body,
+                            )
+                            return@Column
+                        }
                         ReaderScreen(
                             reader,
                             close = { showReader = false },
                             accessToken = if (state.signedInToWordPressCom) posting::readWordPressComToken else null,
+                            onReblog = { reblogPostKey = it.key },
                         )
+                        val post = reblogPostKey?.let { key ->
+                            reader.state.article?.takeIf { it.key == key } ?: reader.state.posts.firstOrNull { it.key == key }
+                        }
+                        if (post != null && state.signedInToWordPressCom) {
+                            ReaderReblogPicker(
+                                post,
+                                posting,
+                                openDraft = {
+                                    reblogDraft = it
+                                    reblogPostKey = null
+                                },
+                                dismiss = { reblogPostKey = null },
+                                manageSites = {
+                                    reblogPostKey = null
+                                    showReader = false
+                                    posting.showSites()
+                                },
+                            )
+                        }
                         return@Column
                     }
                     val canOpenReader = !inNotifications && !state.busy &&
