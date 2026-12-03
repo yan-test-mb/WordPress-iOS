@@ -229,7 +229,7 @@ internal fun WordPressApp(
     }
     BackHandler(
         inNotifications || when (state.screen) {
-            Screen.Posts -> state.isDemo || state.isWordPressCom
+            Screen.Posts -> state.isDemo || state.isWordPressCom || state.search != null
             Screen.Preview, Screen.Stats -> true
             Screen.Edit -> false
             else -> state.busy
