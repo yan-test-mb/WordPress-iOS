@@ -2,6 +2,8 @@ package org.wordpress.android.port
 
 import android.app.Application
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +14,9 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -30,6 +35,7 @@ internal data class ReaderState(
     val article: ReaderPost? = null,
     val articleParents: List<ReaderPost> = emptyList(),
     val loading: Boolean = false,
+    val refreshing: Boolean = false,
     val loadingArticle: Boolean = false,
     val updating: Boolean = false,
     val signedIn: Boolean = false,
@@ -59,14 +65,20 @@ internal class ReaderViewModel(
     private val networkAvailable: () -> Boolean = {
         application.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
     },
+    private val awaitNetwork: suspend () -> Unit = { awaitReaderNetwork(application) },
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, ReaderApi())
 
     private val preferences = application.getSharedPreferences("reader_saved_posts", 0)
+    private val searchHistoryStore = ReaderSearchHistory(application)
+    private val blockPreferences = application.getSharedPreferences("reader_blocks", 0)
     private var saved = runCatching {
         JSONArray(preferences.getString("posts", "[]")).readerObjects().mapNotNull(ReaderPost::fromJson)
     }.getOrDefault(emptyList())
     private var token: String? = null
+    private var accountId: Long? = null
+    private var blockedAuthors = emptySet<String>()
+    private val blockedSites = mutableSetOf<Long>()
     private var initialized = false
     private var feedJob: Job? = null
     private var articleJob: Job? = null
@@ -78,18 +90,43 @@ internal class ReaderViewModel(
 
     var state by mutableStateOf(ReaderState(savedKeys = saved.map(ReaderPost::key).toSet()))
         private set
+    var searchHistory by mutableStateOf(emptyList<String>())
+        private set
+
+    fun search(query: String, sites: Boolean) {
+        val term = query.trim()
+        if (term.isBlank()) return
+        val history = searchHistoryStore.read(token).filterNot { it.equals(term, ignoreCase = true) }
+        storeSearchHistory((listOf(term) + history).take(20))
+        select(ReaderFeed.Search(term, sites))
+    }
+
+    fun clearSearchHistory() = storeSearchHistory(emptyList())
+
+    private fun storeSearchHistory(history: List<String>) {
+        searchHistory = history
+        searchHistoryStore.save(token, history)
+    }
 
     fun start(accessToken: String?, articleLocation: Bundle? = null) {
         val nextToken = accessToken?.takeIf(String::isNotBlank)
-        if (initialized && token == nextToken) return
+        val searchScopeChanged = searchHistoryStore.changeScope(nextToken)
+        searchHistory = searchHistoryStore.read(nextToken)
+        if (initialized && token == nextToken && !searchScopeChanged) return
+        val feed = if (initialized && state.feed is ReaderFeed.Search) ReaderFeed.SearchPicker else state.feed
         val restore = articleLocation?.takeUnless { initialized || it.getBoolean("signedIn") != (nextToken != null) }
         initialized = true
         token = nextToken
+        accountId = null
+        blockedAuthors = emptySet()
+        blockedSites.clear()
         actionJob?.cancel()
         tagsJob?.cancel()
         state = state.copy(updating = false, signedIn = token != null, accountKeys = null,
             followedTags = null, loadingTags = false, tagError = null)
-        select(restore?.getBundle("feed")?.readerFeed() ?: state.feed)
+        val restoredFeed = restore?.getBundle("feed")?.readerFeed()
+            ?.takeUnless { searchScopeChanged && it is ReaderFeed.Search }
+        select(restoredFeed ?: feed)
         if (restore != null) {
             val reference = restore.getString("post")?.let { ReaderPost.fromJson(JSONObject(it)) }
             val localArticle = if (token == null) saved.firstOrNull { it.key == reference?.key } else null
@@ -157,7 +194,11 @@ internal class ReaderViewModel(
         load()
     }
 
-    fun load(more: Boolean = false) {
+    fun refresh() {
+        if (!state.loading) load(refreshing = true)
+    }
+
+    fun load(more: Boolean = false, refreshing: Boolean = false) {
         if (more && (state.next == null || state.loading)) return
         feedJob?.cancel()
         val feed = state.feed
@@ -167,30 +208,35 @@ internal class ReaderViewModel(
             if (state.followedTags == null && !state.loadingTags) loadTags()
         }
         if (feed == ReaderFeed.TagPicker || feed == ReaderFeed.SearchPicker) {
-            state = state.copy(loading = false)
+            state = state.copy(loading = false, refreshing = false)
             return
         }
         if (feed == ReaderFeed.Saved && token == null) {
-            state = state.copy(posts = saved, next = null, loading = false, error = null)
+            state = state.copy(posts = saved, next = null, loading = false, refreshing = false, error = null)
             return
         }
         if (feed.requiresAccount && token == null) {
-            state = state.copy(loading = false, error = ReaderSignInRequired().message)
+            state = state.copy(loading = false, refreshing = false, error = ReaderSignInRequired().message)
             return
         }
         val accessToken = token
         val cursor = if (more) state.next else null
         val needsKeys = accessToken != null && (state.accountKeys == null || feed == ReaderFeed.Saved && !more)
         state = state.copy(
-            loading = true, error = null, offline = false, feedActionError = null,
+            loading = true, refreshing = refreshing, error = null, offline = false, feedActionError = null,
             accountKeys = if (needsKeys) null else state.accountKeys,
         )
         feedJob = viewModelScope.launch {
             try {
-                val page = withContext(Dispatchers.IO) { api.page(feed, accessToken, cursor) }
+                val page = loadPage(feed, accessToken, cursor)
+                if (accessToken != null && accountId == null && blockPreferences.all.isNotEmpty()) {
+                    accountId = withContext(Dispatchers.IO) { api.accountId(accessToken) }
+                    blockedAuthors = blockPreferences.getStringSet("authors:$accountId", emptySet()).orEmpty()
+                }
                 val posts = if (more) state.posts + page.posts else page.posts
                 val sites = if (more) state.sites + page.sites else page.sites
-                state = state.copy(loading = false, posts = posts.distinctBy(ReaderPost::key), sites = sites.distinct(),
+                state = state.copy(loading = false, refreshing = false, posts = posts.filterNot(::isBlocked).distinctBy(ReaderPost::key),
+                    sites = sites.filterNot { it.blogId in blockedSites }.distinct(),
                     lists = page.lists, interests = page.interests, next = page.next)
                 if (needsKeys) {
                     try {
@@ -210,10 +256,26 @@ internal class ReaderViewModel(
                 val offline = error is IOException && !networkAvailable()
                 state = state.copy(
                     loading = false,
+                    refreshing = false,
                     offline = offline,
                     error = error.readerMessage("Couldn’t load this feed. Try again.").takeUnless { offline },
                 )
             }
+        }
+    }
+
+    private suspend fun loadPage(feed: ReaderFeed, accessToken: String?, cursor: String?): ReaderPage {
+        suspend fun request() = withContext(Dispatchers.IO) { api.page(feed, accessToken, cursor) }
+        try {
+            return request()
+        } catch (error: IOException) {
+            if (feed.tagSlug == null || error is ReaderTagNotFound || error is ReaderSignInRequired ||
+                error is ReaderHttpFailure
+            ) throw error
+            state = state.copy(loading = false, offline = true, refreshing = false)
+            awaitNetwork()
+            state = state.copy(loading = true, offline = false)
+            return request()
         }
     }
 
@@ -244,9 +306,12 @@ internal class ReaderViewModel(
         }
     }
 
-    fun open(post: ReaderPost) = showArticle(post, emptyList())
+    fun open(post: ReaderPost) {
+        if (!isBlocked(post)) showArticle(post, emptyList())
+    }
 
     fun openRelated(post: ReaderPost) {
+        if (isBlocked(post)) return
         if (state.updating) return
         val article = state.article ?: return
         if (post.key == article.key) return
@@ -316,7 +381,7 @@ internal class ReaderViewModel(
         feedJob?.cancel()
         state = state.copy(
             feed = parent.feed, posts = parent.posts, sites = parent.sites, lists = parent.lists,
-            interests = parent.interests, next = parent.next, loading = false,
+            interests = parent.interests, next = parent.next, loading = false, refreshing = false,
             error = parent.error, offline = parent.offline, feedActionError = parent.feedActionError,
         )
         if (parent.loading && parent.posts.isEmpty() && parent.sites.isEmpty() &&
@@ -336,7 +401,7 @@ internal class ReaderViewModel(
         withContext(Dispatchers.IO) { api.comments(post, token, page) }
 
     suspend fun relatedPosts(post: ReaderPost): List<ReaderRelatedPost> =
-        withContext(Dispatchers.IO) { api.relatedPosts(post, token) }
+        withContext(Dispatchers.IO) { api.relatedPosts(post, token) }.filterNot { isBlocked(it.post) }
 
     suspend fun addComment(post: ReaderPost, content: String, parentId: Long?) {
         val accessToken = token ?: throw ReaderSignInRequired()
@@ -386,6 +451,38 @@ internal class ReaderViewModel(
         }
     }
 
+    fun blockSite(post: ReaderPost) = updateArticle("Couldn’t block this site. Try again.") { accessToken ->
+        withContext(Dispatchers.IO) { api.blockSite(post.siteId, accessToken) }
+        blockedSites += post.siteId
+        removeBlockedContent()
+    }
+
+    fun blockAuthor(post: ReaderPost) {
+        if (!post.canBlockAuthor) return
+        updateArticle("Couldn’t block this user. Try again.") { accessToken ->
+            val id = accountId ?: withContext(Dispatchers.IO) { api.accountId(accessToken) }.also { accountId = it }
+            val key = "authors:$id"
+            blockedAuthors = blockPreferences.getStringSet(key, emptySet()).orEmpty() + post.authorId.toString()
+            blockPreferences.edit().putStringSet(key, blockedAuthors).apply()
+            removeBlockedContent()
+        }
+    }
+
+    private fun isBlocked(post: ReaderPost): Boolean = !post.isExternal && post.siteId in blockedSites ||
+        post.canBlockAuthor && post.authorId.toString() in blockedAuthors
+
+    private fun removeBlockedContent() {
+        if (state.article?.let(::isBlocked) == true) closeArticle()
+        updateStreams { stream ->
+            stream.copy(
+                posts = stream.posts.filterNot(::isBlocked),
+                sites = stream.sites.filterNot { it.blogId in blockedSites },
+                article = stream.article?.takeUnless(::isBlocked),
+                articleParents = stream.articleParents.filterNot(::isBlocked),
+            )
+        }
+    }
+
     private fun ReaderPost.isSameFollowSite(other: ReaderPost): Boolean =
         canFollow && if (isExternal) other.isExternal && other.feedUrl == feedUrl
         else !other.isExternal && other.siteId == siteId
@@ -415,7 +512,10 @@ internal class ReaderViewModel(
         }
     }
 
-    private fun updateArticle(action: suspend (String) -> Unit) {
+    private fun updateArticle(
+        fallbackError: String = "Couldn’t update this article. Try again.",
+        action: suspend (String) -> Unit,
+    ) {
         if (state.updating || state.loadingArticle) return
         val accessToken = token ?: run {
             state = state.copy(articleError = ReaderSignInRequired().message)
@@ -430,13 +530,26 @@ internal class ReaderViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                val message = error.readerMessage("Couldn’t update this article. Try again.")
+                val message = error.readerMessage(fallbackError)
                 state = state.copy(updating = false,
                     articleError = message.takeUnless { fromFeed },
                     feedActionError = message.takeIf { fromFeed })
             }
         }
     }
+}
+
+private suspend fun awaitReaderNetwork(application: Application) {
+    val connectivity = checkNotNull(application.getSystemService(ConnectivityManager::class.java))
+    callbackFlow {
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) trySend(Unit)
+            }
+        }
+        connectivity.registerDefaultNetworkCallback(callback)
+        awaitClose { connectivity.unregisterNetworkCallback(callback) }
+    }.first()
 }
 
 private fun Exception.readerMessage(fallback: String): String = when (this) {

@@ -122,6 +122,7 @@ private const val SITE_SETTINGS_ID = "siteSettingsId"
 private const val SITE_SETTINGS_TITLE = "siteSettingsTitle"
 private const val SITE_SETTINGS_TAGLINE = "siteSettingsTagline"
 private const val CUSTOM_POST_DRAFT = "customPostDraft"
+private const val MEDIA_DETAIL_DRAFT = "mediaDetailDraft"
 private const val NOTIFICATION_INBOX = "notificationInbox"
 private const val SELF_HOSTED_GATE_SITE = "selfHostedGateSite"
 private const val SELF_HOSTED_STATS_GATE = "selfHostedStatsGate"
@@ -134,6 +135,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT))
+        val mediaDetail = savedInstanceState?.getBundle(MEDIA_DETAIL_DRAFT)?.let(MediaDetailLocation::fromBundle)
         savedInstanceState?.getString(DEMO_SCREEN)?.let { name ->
             Screen.entries.firstOrNull { it.name == name }?.let { screen ->
                 val postId = savedInstanceState.getLong(DEMO_POST_ID).takeIf { savedInstanceState.containsKey(DEMO_POST_ID) }
@@ -161,7 +163,7 @@ class MainActivity : ComponentActivity() {
             }
         notifications.restoreInboxState(savedInstanceState?.getBundle(NOTIFICATION_INBOX))
         posting.restoreSavedConnections(
-            settingsSite, settingsDraft, customPostDraft,
+            settingsSite, settingsDraft, customPostDraft, mediaDetail,
             gateSite = savedInstanceState?.getString(SELF_HOSTED_GATE_SITE),
             statsGate = savedInstanceState?.getBoolean(SELF_HOSTED_STATS_GATE) == true,
         )
@@ -236,6 +238,7 @@ class MainActivity : ComponentActivity() {
                 arrayListOf(draft.siteId, draft.username, draft.token, draft.typeSlug, draft.filter.name, draft.userId?.toString().orEmpty()),
             )
         }
+        posting.mediaDetailLocation()?.let { outState.putBundle(MEDIA_DETAIL_DRAFT, it.toBundle()) }
     }
 }
 

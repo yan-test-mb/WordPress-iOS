@@ -5,6 +5,7 @@ import android.content.Context
 internal class WordPressComSessionStore(context: Context) {
     private val preferences = context.getSharedPreferences("wordpress_com_session", Context.MODE_PRIVATE)
     private val token = EncryptedSessionPreference(preferences, "token", "wordpress_com_oauth")
+    private val readerSearchHistory = ReaderSearchHistory(context)
 
     fun hasToken(): Boolean = token.exists()
 
@@ -12,7 +13,10 @@ internal class WordPressComSessionStore(context: Context) {
 
     fun saveToken(value: String) = token.save(value)
 
-    fun clearToken() = token.clear()
+    fun clearToken() {
+        token.clear()
+        readerSearchHistory.clear()
+    }
 
     fun pendingState(now: Long = System.currentTimeMillis()): String? {
         val age = now - preferences.getLong("started", 0)

@@ -154,6 +154,8 @@ class PostingViewModel internal constructor(
     private var customTypeDiscovery: Job? = null
     private var pendingCustomPostDraft: CustomPostDraftLocation? = null
     internal val mediaLibrary = MediaLibraryViewModel(viewModelScope)
+    private var pendingMediaDetail: MediaDetailLocation? = null
+    private var loadPostsOnMediaExit = false
     internal var statsSource: StatsSource? = null
         private set
 
@@ -214,6 +216,7 @@ class PostingViewModel internal constructor(
         settingsSite: String? = null,
         settingsDraft: SiteSettingsDraft = SiteSettingsDraft(),
         customPostDraft: CustomPostDraftLocation? = null,
+        mediaDetail: MediaDetailLocation? = null,
         gateSite: String? = null,
         statsGate: Boolean = false,
     ) {
@@ -222,6 +225,7 @@ class PostingViewModel internal constructor(
         val startupWork = activeWork
         val selectSelfHosted = startupWork == null && !state.isDemo
         pendingCustomPostDraft = customPostDraft.takeIf { selectSelfHosted }
+        pendingMediaDetail = mediaDetail
         viewModelScope.launch {
             startupWork?.join()
             if (selfHostedSession.hasCredentials()) {
@@ -417,8 +421,12 @@ class PostingViewModel internal constructor(
         },
         update = {
             pendingCustomPostDraft = pendingCustomPostDraft?.takeIf { draft -> draft.belongsTo(it) }
+            pendingMediaDetail = pendingMediaDetail?.takeIf { draft ->
+                (it.posts as? WordPressPosts)?.let(draft::belongsTo) == true
+            }
             savedSelfHostedId = it.summary.id
             addSite(it)
+            restorePendingMediaDetail()
         },
     )
 
@@ -462,6 +470,11 @@ class PostingViewModel internal constructor(
                 savedSelfHostedId = session.summary.id
                 if (select) {
                     addSite(session)
+                    val restoreError = firstPage?.exceptionOrNull()
+                    val rejected = (restoreError as? WordPressRequestException)?.credentialsRejected == true
+                    if (!rejected && (restoreError == null || restoreError is IOException) && restorePendingMediaDetail()) {
+                        return@work
+                    }
                     if (session.summary.id == settingsSite && session.canManageSite) {
                         state = state.copy(screen = Screen.SiteSettings, siteSettingsDraft = settingsDraft)
                     }
@@ -581,7 +594,10 @@ class PostingViewModel internal constructor(
     }
 
     fun selectSite(id: String) {
-        if (!state.busy) sessions[id]?.let(::showDashboard)
+        if (!state.busy) sessions[id]?.let {
+            showDashboard(it)
+            restorePendingMediaDetail()
+        }
     }
 
     fun showSites() {
@@ -611,6 +627,7 @@ class PostingViewModel internal constructor(
         if (state.site?.wordpressComId != null) return
         val id = state.site?.id ?: return
         if (pendingCustomPostDraft?.siteId == id) pendingCustomPostDraft = null
+        if (pendingMediaDetail?.siteId == id) pendingMediaDetail = null
         if (id == savedSelfHostedId) {
             work(load = selfHostedSession::clear) {
                 savedSelfHostedId = null
@@ -723,9 +740,41 @@ class PostingViewModel internal constructor(
         showMedia(media)
     }
 
-    private fun showMedia(media: MediaRepository) {
+    internal fun mediaDetailLocation(): MediaDetailLocation? {
+        return activeMediaDetailLocation() ?: pendingMediaDetail
+    }
+
+    private fun activeMediaDetailLocation(): MediaDetailLocation? {
+        if (state.screen != Screen.Media) return null
+        val site = state.site ?: return null
+        val posts = activeSession?.posts as? WordPressPosts ?: return null
+        val username = posts.selfHostedUsername ?: return null
+        val media = mediaLibrary.state
+        val item = media.selected ?: return null
+        val draft = media.detailDraft?.takeIf { it != item.metadata } ?: return null
+        return MediaDetailLocation(
+            site.id, username, posts.userId,
+            MediaDetailDraft(item, draft, media.query, media.filter),
+        )
+    }
+
+    private fun restorePendingMediaDetail(): Boolean {
+        val pending = pendingMediaDetail ?: return false
+        val posts = activeSession?.posts as? WordPressPosts ?: return false
+        if (!pending.belongsTo(posts)) return false
+        pendingMediaDetail = null
+        showMedia(posts.mediaRepository(), pending.draft, loadPostsOnExit = true)
+        return true
+    }
+
+    private fun showMedia(
+        media: MediaRepository,
+        detail: MediaDetailDraft? = null,
+        loadPostsOnExit: Boolean = false,
+    ) {
+        loadPostsOnMediaExit = loadPostsOnExit
         state = state.copy(screen = Screen.Media, error = null)
-        mediaLibrary.open(media)
+        mediaLibrary.open(media, detail)
     }
 
     fun reconnect() {
@@ -1097,6 +1146,11 @@ class PostingViewModel internal constructor(
             Screen.Media -> {
                 if (mediaLibrary.back()) state else {
                     mediaLibrary.close()
+                    if (loadPostsOnMediaExit) {
+                        loadPostsOnMediaExit = false
+                        showPosts()
+                        return
+                    }
                     state.copy(screen = Screen.Posts)
                 }
             }
