@@ -180,7 +180,6 @@ class PostingViewModel internal constructor(
     fun connect(site: String, username: String, password: String) = work(
         load = {
             val posts = connectToSite(site, username, password)
-            posts.list(1)
             val session = selfHostedSite(posts)
             selfHostedSession.save(posts.credentials(password))
             session

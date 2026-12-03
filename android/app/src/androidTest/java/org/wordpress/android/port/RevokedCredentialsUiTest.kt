@@ -32,11 +32,16 @@ class RevokedCredentialsUiTest {
     private val transport = OkHttpClient.Builder().addInterceptor { chain ->
         val request = chain.request()
         val oldPassword = request.header("Authorization") == Credentials.basic("writer", "oldpassword")
+        val subscriber = request.header("Authorization") == Credentials.basic("subscriber", "test-password")
         val rejected = revoked.get() && oldPassword
         val (status, body) = when (request.url.encodedPath) {
-            "/wp-json/wp/v2/users/me" -> 200 to """{"id":1}"""
-            "/wp-json/wp/v2/settings" -> 200 to """{"title":"Self-hosted site"}"""
-            "/wp-json/wp/v2/posts" -> if (rejected) {
+            "/wp-json/wp/v2/users/me" -> 200 to
+                """{"id":1,"username":"subscriber","name":"Subscriber","email":"subscriber@example.org"}"""
+            "/wp-json/wp/v2/settings" -> if (subscriber) 403 to "{}" else 200 to """{"title":"Self-hosted site"}"""
+            "/wp-json/" -> 200 to """{"name":"Self-hosted site"}"""
+            "/wp-json/wp/v2/posts" -> if (subscriber) {
+                400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":403}}}}}"""
+            } else if (rejected) {
                 400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
             } else {
                 val title = if (oldPassword) "Cached post" else "Fresh post"
@@ -52,7 +57,17 @@ class RevokedCredentialsUiTest {
     fun clearSelfHostedSession() = selfHostedSession.clear()
 
     @Test
-    fun refreshAfterRevocationShowsReconnectAndAcceptsAReplacementPassword() {
+    fun subscriberCanConnectAndOpenAccountSettingsWithoutPermissionToListAllPosts() {
+        showSelfHostedApp()
+        connect("test-password", username = "subscriber")
+        waitFor("My Site")
+        compose.onNodeWithText("Me").performClick()
+        compose.onNodeWithText("Account settings").performClick()
+        waitFor("Display name")
+        compose.onNodeWithText("subscriber@example.org").assertIsDisplayed()
+    }
+
+    private fun showSelfHostedApp() {
         val activity = compose.activity
         val factory = viewModelFactory {
             initializer {
@@ -63,7 +78,11 @@ class RevokedCredentialsUiTest {
         }
         val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
         compose.setContent { WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class], notifications) {} }
+    }
 
+    @Test
+    fun refreshAfterRevocationShowsReconnectAndAcceptsAReplacementPassword() {
+        showSelfHostedApp()
         connect("oldpassword")
         openPosts()
         waitFor("Cached post")
@@ -236,9 +255,9 @@ class RevokedCredentialsUiTest {
         }
     }
 
-    private fun connect(password: String) {
+    private fun connect(password: String, username: String = "writer") {
         field("Site address").performTextReplacement("https://example.org")
-        field("Username").performTextReplacement("writer")
+        field("Username").performTextReplacement(username)
         field("Application password").performTextReplacement(password)
         compose.onNodeWithText("Connect").performScrollTo().performClick()
     }
