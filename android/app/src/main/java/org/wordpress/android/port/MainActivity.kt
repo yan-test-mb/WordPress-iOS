@@ -167,6 +167,7 @@ internal fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () 
                         )
                         Screen.WordPressComSites -> WordPressComSitesScreen(state, posting)
                         Screen.Posts -> PostsScreen(state, posting)
+                        Screen.Stats -> StatsScreen(posting.statsSource, posting::back)
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                         Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
                             EditScreen(state.current, state.busy, posting::back, posting::save)
@@ -176,7 +177,7 @@ internal fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () 
             }
         }
     }
-    BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.busy && state.screen != Screen.Edit) {
+    BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.screen == Screen.Stats || state.busy && state.screen != Screen.Edit) {
         posting.back()
     }
 }
@@ -322,6 +323,7 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
                 }
             }
             Row {
+                TextButton({ posting.openStats() }, enabled = !state.busy) { Text(stringResource(R.string.stats_title)) }
                 TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
                 if (state.isWordPressCom) {
                     TextButton(posting::leavePosts, enabled = !state.busy) { Text("Sites") }
