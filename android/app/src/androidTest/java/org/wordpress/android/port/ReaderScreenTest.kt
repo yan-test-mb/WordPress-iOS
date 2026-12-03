@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Rect
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -49,6 +51,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -120,17 +123,28 @@ class ReaderScreenTest {
     fun reopeningArticleAfterLeavingItsRelatedChainStartsAtTheTop() {
         launchRelatedArticles()
         compose.onNodeWithText("Example site").performClick()
-        openRelatedFromBottomOfParent()
+        waitForSiteArticleFeed()
+        val previousScrollY = openRelatedFromBottomOfParent("Site parent article")
+        assertTrue(previousScrollY > 0)
 
         compose.onNodeWithText("Example site").performClick()
-        waitFor("Parent article")
-        compose.onNodeWithText("Parent article").performClick()
+        waitForSiteArticleFeed()
+        compose.onNodeWithText("Site parent article").performScrollTo().performClick()
 
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         compose.waitUntil(10_000) {
-            device.findObject(By.text("Long article"))?.visibleBounds?.height()?.let { it > 0 } == true
+            device.findObject(By.text("Long article"))?.visibleBounds?.height()?.let { it > 0 } == true &&
+                compose.runOnUiThread { currentWebView()?.canScrollVertically(1) == true }
         }
         assertEquals(0, compose.runOnUiThread { checkNotNull(currentWebView()).scrollY })
+    }
+
+    private fun waitForSiteArticleFeed() {
+        compose.waitUntil(10_000) {
+            compose.runOnIdle {
+                reader.state.feed is ReaderFeed.Site && reader.state.article == null && !reader.state.loading
+            }
+        }
     }
 
     private fun launchRelatedArticles() {
@@ -139,7 +153,7 @@ class ReaderScreenTest {
         launchReader { path ->
             when (path) {
                 "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$article}]}"""
-                "/rest/v1.2/read/sites/2/posts" -> """{"posts":[$article]}"""
+                "/rest/v1.2/read/sites/2/posts" -> """{"posts":[${article.replace("Parent article", "Site parent article")}]}"""
                 "/rest/v1.2/read/site/2/post/1/related" -> """{"posts":[$related]}"""
                 else -> """{"posts":[]}"""
             }
@@ -147,20 +161,45 @@ class ReaderScreenTest {
         waitFor("Parent article")
     }
 
-    private fun openRelatedFromBottomOfParent(): Int {
-        waitFor("Parent article")
-        compose.onNodeWithText("Parent article").performClick()
+    private fun openRelatedFromBottomOfParent(title: String = "Parent article"): Int {
+        waitFor(title)
+        compose.onNodeWithText(title).performScrollTo().performClick()
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         lateinit var relatedLink: UiObject2
+        var previousView: WebView? = null
+        var previousScrollY = 0
+        var previousLinkBounds: Rect? = null
         compose.waitUntil(10_000) {
-            compose.runOnUiThread { currentWebView()?.pageDown(true) }
-            val link = device.findObject(By.descContains("Related article")) ?: device.findObject(By.text("Related article"))
-            if (link != null && link.visibleBounds.height() > 0) relatedLink = link
-            link != null && link.visibleBounds.height() > 0
+            val settled = compose.runOnUiThread {
+                val webView = currentWebView() ?: return@runOnUiThread false
+                val y = webView.scrollY
+                val stable = webView === previousView && y == previousScrollY && y > 0
+                previousView = webView
+                previousScrollY = y
+                if (!stable) webView.pageDown(true)
+                stable
+            }
+            val link = if (settled) {
+                device.findObject(By.clickable(true).descContains("Related article"))
+                    ?: device.findObject(By.clickable(true).text("Related article"))
+            } else null
+            val bounds = link?.visibleBounds?.takeUnless { it.isEmpty }
+            val stableLink = bounds != null && bounds == previousLinkBounds
+            previousLinkBounds = bounds
+            if (link != null && stableLink) {
+                relatedLink = link
+                true
+            } else {
+                if (settled && bounds == null) compose.runOnUiThread { currentWebView()?.pageDown(true) }
+                false
+            }
         }
         val parentScrollY = compose.runOnUiThread { checkNotNull(currentWebView()).scrollY }
         relatedLink.click()
-        waitFor("Related article")
+        compose.waitUntil(10_000) {
+            compose.runOnIdle { reader.state.article?.id == 3L }
+        }
+        compose.onNodeWithText("Related article").assertIsDisplayed()
         return parentScrollY
     }
 
@@ -330,6 +369,7 @@ class ReaderScreenTest {
     @Test
     fun commentReplyKeepsItsTargetAcrossRestorationAndPostsToTheThread() {
         val restoration = StateRestorationTester(compose)
+        val postedToThread = AtomicBoolean(false)
         launchReader("test", restoration = restoration) { path ->
             when (path) {
                 "/wpcom/v2/read/streams/discover" ->
@@ -337,7 +377,11 @@ class ReaderScreenTest {
                         "discussion":{"comments_open":true,"comment_count":1}}}]}"""
                 "/rest/v1.1/sites/2/posts/1/replies" ->
                     """{"found":1,"comments":[{"ID":9,"author":{"name":"Alice"},"content":"First comment"}]}"""
-                "/rest/v1.1/sites/2/comments/9/replies/new", "/rest/v1.3/read/menu" -> "{}"
+                "/rest/v1.1/sites/2/comments/9/replies/new" -> {
+                    postedToThread.set(true)
+                    "{}"
+                }
+                "/rest/v1.3/read/menu" -> "{}"
                 "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
                 else -> error("Unexpected Reader request: $path")
             }
@@ -349,9 +393,13 @@ class ReaderScreenTest {
         compose.onNodeWithText("Cancel reply to Alice").assertIsDisplayed()
         restoration.emulateSavedInstanceStateRestore()
         waitFor("Cancel reply to Alice")
+        waitFor("First comment")
         compose.onNode(hasSetTextAction()).performTextInput("Thread reply")
-        compose.onNodeWithText("Post reply").performClick()
+        val submit = compose.onNode(hasText("Post reply") and isEnabled())
+        compose.waitUntil(5_000) { runCatching { submit.fetchSemanticsNode() }.isSuccess }
+        submit.performClick()
         waitFor("Write a comment")
+        assertTrue(postedToThread.get())
         compose.onNodeWithText("Cancel reply to Alice").assertDoesNotExist()
     }
 
