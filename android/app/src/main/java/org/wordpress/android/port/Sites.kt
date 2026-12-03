@@ -15,7 +15,18 @@ interface SitePreferences {
     fun saveAccount(previous: SiteAccount, updated: SiteAccount): SiteAccount
 }
 
-data class SiteSummary(val id: String, val label: String, val address: String? = null)
+data class SiteSummary(
+    val id: String,
+    val label: String,
+    val address: String? = null,
+    val wordpressComId: Long? = null,
+    val canCreatePost: Boolean = true,
+) {
+    companion object {
+        internal fun wordpressCom(id: Long, label: String, address: String, canEditPosts: Boolean): SiteSummary =
+            SiteSummary("wordpress.com:$id", label, address, id, canEditPosts)
+    }
+}
 
 internal data class SiteSession(
     val summary: SiteSummary,
@@ -34,6 +45,11 @@ internal class SiteSessions {
 
     fun put(session: SiteSession) {
         sessions[session.summary.id] = session
+    }
+
+    fun replaceWordPressCom(sites: List<SiteSession>) {
+        sessions.values.removeAll { it.summary.wordpressComId != null }
+        sites.forEach(::put)
     }
 
     fun remove(id: String): SiteSession? {

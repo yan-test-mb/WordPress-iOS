@@ -45,6 +45,28 @@ class SiteSessionsTest {
         assertNotEquals(first.connectionId, reconnected.connectionId)
     }
 
+    @Test
+    fun refreshingAndSigningOutOfWordPressComLeavesSelfHostedConnectionsAlone() {
+        val sessions = SiteSessions()
+        val address = "https://example.org/"
+        val selfHosted = session(address)
+        val hosted = session("wordpress.com:123").copy(
+            summary = SiteSummary.wordpressCom(123, "Hosted", address, canEditPosts = false),
+        )
+        val replacement = hosted.copy(summary = hosted.summary.copy(label = "Renamed"))
+        sessions.put(selfHosted)
+        sessions.replaceWordPressCom(listOf(hosted))
+
+        assertEquals(listOf(selfHosted.summary, hosted.summary), sessions.summaries)
+        assertSame(selfHosted.posts, sessions[address]?.posts)
+        assertSame(hosted.posts, sessions[hosted.summary.id]?.posts)
+        sessions.replaceWordPressCom(listOf(replacement))
+        assertEquals(listOf(selfHosted.summary, replacement.summary), sessions.summaries)
+        sessions.replaceWordPressCom(emptyList())
+        assertEquals(listOf(selfHosted.summary), sessions.summaries)
+        assertNull(sessions[hosted.summary.id])
+    }
+
     private fun session(id: String): SiteSession {
         val posts = object : Posts {
             override fun list(page: Int): PostPage = error("Unexpected list")

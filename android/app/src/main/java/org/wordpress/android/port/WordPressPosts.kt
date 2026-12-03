@@ -19,6 +19,8 @@ class WordPressPosts private constructor(
     private val root: HttpUrl,
     private val authorization: String,
     private val client: OkHttpClient,
+    private val wordpressComId: Long? = null,
+    private val listStatus: String = "any",
 ) : Posts, SitePreferences {
     private val readClient = client.newBuilder().retryOnConnectionFailure(true).build()
 
@@ -73,7 +75,7 @@ class WordPressPosts private constructor(
     }
 
     override fun list(page: Int): PostPage {
-        val response = request("posts", "context" to "view", "status" to "any", "per_page" to "20", "page" to page.toString())
+        val response = request("posts", "context" to "view", "status" to listStatus, "per_page" to "20", "page" to page.toString())
         val data = JSONArray(response.body)
         return PostPage(
             List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
@@ -109,7 +111,12 @@ class WordPressPosts private constructor(
     }
 
     private fun request(route: String?, vararg query: Pair<String, String>, body: JSONObject? = null): Reply {
-        val url = (route?.let { endpoint(root, it) } ?: root).newBuilder().apply {
+        val endpoint = when {
+            route == null -> root
+            wordpressComId != null -> root.resolve("wp/v2/sites/$wordpressComId/$route")!!
+            else -> endpoint(root, route)
+        }
+        val url = endpoint.newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
         val request = Request.Builder()
@@ -120,7 +127,7 @@ class WordPressPosts private constructor(
             .build()
         val requestClient = if (body == null) readClient else client
         requestClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw WordPressRequestException(response.code)
+            if (!response.isSuccessful) throw WordPressRequestException(response.code, wordpressComId != null)
             return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
         }
     }
@@ -129,6 +136,12 @@ class WordPressPosts private constructor(
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
+
+        internal fun forWordPressCom(site: SiteSummary, token: String, client: OkHttpClient): WordPressPosts =
+            WordPressPosts(
+                WordPressComOAuth.api, WordPressComOAuth.api, "Bearer $token", client, checkNotNull(site.wordpressComId),
+                listStatus = if (site.canCreatePost) "any" else "publish",
+            )
 
         fun connect(site: String, username: String, password: String, client: OkHttpClient = OkHttpClient()): WordPressPosts {
             val url = requireSiteUrl(site)
@@ -223,10 +236,12 @@ class WordPressPosts private constructor(
     }
 }
 
-class WordPressRequestException(val status: Int) : IOException(
+class WordPressRequestException(val status: Int, wordpressCom: Boolean = false) : IOException(
     when (status) {
-        in 300..399 -> "The site redirected the request. Enter its final HTTPS address."
-        401 -> "WordPress rejected the credentials. Check the username and application password."
+        in 300..399 -> if (wordpressCom) "WordPress.com unexpectedly redirected the request."
+            else "The site redirected the request. Enter its final HTTPS address."
+        401 -> if (wordpressCom) "WordPress.com rejected this session. Sign out and sign in again."
+            else "WordPress rejected the credentials. Check the username and application password."
         403 -> "Your WordPress account does not have permission for this action."
         404 -> "WordPress couldn't find the REST endpoint or post."
         429 -> "The site is receiving too many requests. Try again shortly."

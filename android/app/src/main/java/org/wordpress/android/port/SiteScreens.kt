@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
 internal fun SitesScreen(state: PostingState, posting: PostingViewModel) {
@@ -51,13 +52,21 @@ internal fun SitesScreen(state: PostingState, posting: PostingViewModel) {
             label = { Text("Search sites") },
             singleLine = true,
         )
-        if (results.isEmpty()) Text("No matching sites.")
-        results.forEach { site ->
-            val detail = listOfNotNull(site.address, "Current site".takeIf { site.id == state.site?.id })
-                .joinToString(" · ")
-            SettingsRow(site.label, detail) { posting.selectSite(site.id) }
+        if (results.isEmpty() && !state.busy) {
+            Text(if (query.isBlank()) "No sites available." else "No matching sites.")
         }
-        Button(posting::showConnect, Modifier.fillMaxWidth()) { Text("Add a site") }
+        results.forEach { site ->
+            val detail = listOfNotNull(
+                site.address,
+                "WordPress.com".takeIf { site.wordpressComId != null },
+                "Current site".takeIf { site.id == state.site?.id },
+            ).joinToString(" · ")
+            SettingsRow(site.label, detail, enabled = !state.busy) { posting.selectSite(site.id) }
+        }
+        if (state.signedInToWordPressCom) {
+            TextButton(posting::refreshWordPressComSites, enabled = !state.busy) { Text("Refresh WordPress.com sites") }
+        }
+        Button(posting::showConnect, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("Add a site") }
     }
 }
 
@@ -69,7 +78,11 @@ internal fun DashboardScreen(state: PostingState, posting: PostingViewModel) {
         site.address?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         TextButton(posting::showSites) { Text("Switch site") }
         HorizontalDivider()
-        SettingsRow("Posts", "View, write, and manage posts", onClick = posting::showPosts)
+        SettingsRow(
+            "Posts",
+            if (site.canCreatePost) "View, write, and manage posts" else "View published posts",
+            onClick = posting::showPosts,
+        )
         if (state.canManageSite) {
             SettingsRow("Site settings", "Edit your site title and tagline", onClick = posting::showSiteSettings)
         }
@@ -112,6 +125,7 @@ internal fun SiteSettingsScreen(state: PostingState, posting: PostingViewModel) 
 @Composable
 internal fun MeScreen(state: PostingState, posting: PostingViewModel) {
     var confirm by rememberSaveable(state.site?.id) { mutableStateOf(false) }
+    var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     SettingsPage("Me") {
         val site = state.site
         val account = state.account
@@ -121,15 +135,20 @@ internal fun MeScreen(state: PostingState, posting: PostingViewModel) {
                 style = MaterialTheme.typography.titleLarge,
             )
             SettingsRow("Account settings", account?.username, onClick = posting::showAccountSettings)
-        } else {
+        } else if (state.isDemo || !state.signedInToWordPressCom) {
             Text(if (state.isDemo) "You’re using the demo site." else "You’re not signed in to a site.")
         }
         SettingsRow("App settings", onClick = posting::showAppSettings)
         BrowserRow("Help & support", "https://wordpress.org/support/")
         BrowserRow("About WordPress", "https://wordpress.org/about/")
-        if (site != null) {
+        if (site != null && site.wordpressComId == null) {
             TextButton({ confirm = true }, enabled = !state.busy) {
                 Text(if (state.isDemo) "Exit demo" else "Disconnect site", color = MaterialTheme.colorScheme.error)
+            }
+        }
+        if (state.signedInToWordPressCom) {
+            TextButton({ confirmSignOut = true }, enabled = !state.busy) {
+                Text("Sign out of WordPress.com", color = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -151,6 +170,20 @@ internal fun MeScreen(state: PostingState, posting: PostingViewModel) {
                 }) { Text(if (demo) "Exit demo" else "Disconnect") }
             },
             dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
+        )
+    }
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text("Sign out of WordPress.com?") },
+            text = { Text("This removes WordPress.com sites from the app without affecting self-hosted connections.") },
+            confirmButton = {
+                TextButton({
+                    confirmSignOut = false
+                    posting.signOutWordPressCom()
+                }) { Text("Sign out") }
+            },
+            dismissButton = { TextButton({ confirmSignOut = false }) { Text("Cancel") } },
         )
     }
 }
@@ -223,10 +256,10 @@ private fun SettingsPage(title: String, content: @Composable ColumnScope.() -> U
 }
 
 @Composable
-private fun SettingsRow(title: String, detail: String? = null, onClick: () -> Unit) {
+private fun SettingsRow(title: String, detail: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
     Column {
         Column(
-            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 14.dp),
+            Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
@@ -241,9 +274,10 @@ private fun SettingsRow(title: String, detail: String? = null, onClick: () -> Un
 @Composable
 private fun BrowserRow(title: String, url: String) {
     val context = LocalContext.current
+    val address = url.toHttpUrlOrNull() ?: return
     SettingsRow(title) {
         try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+            context.startActivity(Intent(Intent.ACTION_VIEW, address.toString().toUri()))
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(context, "No browser is available.", Toast.LENGTH_SHORT).show()
         }
