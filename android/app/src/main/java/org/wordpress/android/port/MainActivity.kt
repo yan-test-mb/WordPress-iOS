@@ -234,6 +234,7 @@ internal fun WordPressApp(
         Screen.Connect -> state.sites.isNotEmpty() || state.busy || state.waitingForWordPressCom || state.signedInToWordPressCom
         Screen.Sites -> state.site != null || state.busy
         Screen.Reconnect -> state.sites.isNotEmpty()
+        Screen.Posts -> state.isDemo || state.site?.wordpressComId != null
         Screen.Dashboard, Screen.Edit -> false
         else -> true
     }

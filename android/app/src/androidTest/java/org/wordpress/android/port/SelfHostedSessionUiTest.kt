@@ -8,6 +8,10 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,12 +21,19 @@ class SelfHostedSessionUiTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test
-    fun restoredConnectionSurvivesRelaunchUntilDisconnected() {
-        val store = SelfHostedSessionStore(InstrumentationRegistry.getInstrumentation().targetContext)
+    fun backAndRelaunchKeepConnectionUntilDisconnected() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val device = UiDevice.getInstance(instrumentation)
+        val store = SelfHostedSessionStore(context)
         store.save(SelfHostedCredentials("https://127.0.0.1:1/wp-json/", "test-user", "test-app-password"))
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
                 assertConnected()
+                compose.onNodeWithText("Posts").performClick()
+                waitFor("Refresh")
+                device.pressBack()
+                assertTrue("Back should leave the app", device.wait(Until.gone(By.pkg(context.packageName).depth(0)), 5_000))
             }
             ActivityScenario.launch(MainActivity::class.java).use {
                 assertConnected()
