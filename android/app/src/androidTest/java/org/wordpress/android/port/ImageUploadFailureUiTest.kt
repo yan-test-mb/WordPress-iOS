@@ -16,7 +16,9 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -89,7 +91,7 @@ class ImageUploadFailureUiTest {
                 "/wp-json/" -> """{"name":"Photo blog","gmt_offset":"0","timezone_string":""}"""
                 "/wp-json/wp/v2/types" -> "{}"
                 "/wp-json/wp/v2/media" -> if (request.method == "POST") {
-                    """{"id":42,"source_url":"https://photos.example/wp-content/uploads/flowers.png","mime_type":"image/png",
+                    """{"id":42,"source_url":"$uploadedImageUrl","mime_type":"image/png",
                     "alt_text":"","title":{"raw":"flowers"},"caption":{"raw":""}}"""
                 } else "[]"
                 else -> "[]"
@@ -153,6 +155,7 @@ class ImageUploadFailureUiTest {
             node("From device").performScrollTo().performClick()
             waitFor("Uploading image…")
             compose.onNodeWithContentDescription("Image being uploaded").performScrollTo().assertIsDisplayed()
+            compose.waitUntil("the cancellable upload reaches the transport", 5_000) { uploads.get() == 2 }
             node("Stop upload").performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Uploading image…").fetchSemanticsNodes().isEmpty() }
             compose.waitUntil(5_000) { stopped.get() == 1 }
@@ -169,10 +172,18 @@ class ImageUploadFailureUiTest {
             node("From device").performScrollTo().performClick()
             waitFor("Image upload failed")
             offline.set(false)
+            val retryGate = CountDownLatch(1).also(hold::set)
             node("Retry upload").performScrollTo().performClick()
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("Image upload failed").fetchSemanticsNodes().isEmpty() }
+            waitFor("Uploading image…")
+            hold.set(null)
+            retryGate.countDown()
+            val completed = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(uploadedImageUrl))
+            compose.waitUntil("the enabled Image URL field contains the uploaded URL", 10_000) {
+                compose.onAllNodes(imageUrlField and isEnabled() and completed).fetchSemanticsNodes().size == 1
+            }
+            node("Image upload failed").assertDoesNotExist()
             compose.onAllNodesWithContentDescription("Image that failed to upload").assertCountIsZero()
-            assertImageUrl("https://photos.example/wp-content/uploads/flowers.png")
+            assertImageUrl(uploadedImageUrl)
             assertEquals(4, uploads.get())
             assertEquals(1, delivered.get())
         } finally {
@@ -194,7 +205,7 @@ class ImageUploadFailureUiTest {
     }
 
     private fun assertImageUrl(expected: String) {
-        compose.onNode(hasSetTextAction() and hasText("Image URL")).performScrollTo().assert(
+        compose.onNode(imageUrlField).performScrollTo().assert(
             SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(expected)),
         )
     }
@@ -206,12 +217,17 @@ class ImageUploadFailureUiTest {
     private fun node(text: String) = compose.onNodeWithText(text)
 
     private fun waitFor(text: String) {
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil("\"$text\" is present", 10_000) {
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun waitForDescription(description: String) {
-        compose.waitUntil(10_000) {
+        compose.waitUntil("content description \"$description\" is present", 10_000) {
             compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
         }
     }
+
+    private val imageUrlField = hasSetTextAction() and hasText("Image URL")
+    private val uploadedImageUrl = "https://photos.example/wp-content/uploads/flowers.png"
 }
