@@ -1161,20 +1161,35 @@ class WordPressPostsTest {
                     "/wp-json/wp/v2/users/me" ->
                         reply(request, 200, """{"id":1,"username":"writer","name":"Writer","email":"writer@example.org"}""")
                     "/wp-json/wp/v2/settings" -> {
-                        assertEquals("title", request.url.queryParameter("_fields"))
-                        reply(request, status, """{"title":"My site"}""")
+                        assertEquals("title,timezone", request.url.queryParameter("_fields"))
+                        reply(request, status, """{"title":"My site","timezone":"America/Los_Angeles"}""")
                     }
                     "/wp-json/" -> {
-                        assertEquals("name", request.url.queryParameter("_fields"))
-                        reply(request, 200, """{"name":"Alpha"}""")
+                        assertEquals("name,timezone_string,gmt_offset", request.url.queryParameter("_fields"))
+                        reply(request, 200, """{"name":"Alpha","gmt_offset":5.5}""")
                     }
                     else -> error("Unexpected route: ${request.url}")
                 }
             }
             val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
-            assertEquals(SiteMetadata(if (status == 200) "My site" else "Alpha", canManage), posts.siteMetadata())
+            val zone = java.time.ZoneId.of(if (status == 200) "America/Los_Angeles" else "+05:30")
+            assertEquals(SiteMetadata(if (status == 200) "My site" else "Alpha", canManage, zone), posts.siteMetadata())
             assertEquals("writer", posts.account().username)
         }
+    }
+
+    @Test
+    fun siteMetadataUsesFixedOffsetWhenSettingsHaveTitleButNoNamedZone() {
+        val transport = transport { request ->
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/wp-json/wp/v2/settings" -> reply(request, 200, """{"title":"Settings title","timezone":""}""")
+                "/wp-json/" -> reply(request, 200, """{"name":"Index title","timezone_string":"","gmt_offset":"-3.5"}""")
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+        assertEquals(SiteMetadata("Settings title", true, java.time.ZoneOffset.ofHoursMinutes(-3, -30)), posts.siteMetadata())
     }
 
     @Test

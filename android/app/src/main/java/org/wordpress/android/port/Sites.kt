@@ -1,12 +1,14 @@
 package org.wordpress.android.port
 
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.UUID
 
 data class SiteSettings(val title: String, val tagline: String)
 
 data class SiteSettingsDraft(val title: String? = null, val tagline: String? = null)
 
-internal data class SiteMetadata(val title: String, val canManageSite: Boolean)
+internal data class SiteMetadata(val title: String, val canManageSite: Boolean, val timeZone: ZoneId? = null)
 
 data class SiteAccount(val username: String, val displayName: String, val email: String)
 
@@ -23,12 +25,18 @@ data class SiteSummary(
     val address: String? = null,
     val wordpressComId: Long? = null,
     val canCreatePost: Boolean = true,
+    val timeZone: ZoneId? = null,
 ) {
     companion object {
-        internal fun wordpressCom(id: Long, label: String, address: String, canEditPosts: Boolean): SiteSummary =
-            SiteSummary("wordpress.com:$id", label, address, id, canEditPosts)
+        internal fun wordpressCom(
+            id: Long, label: String, address: String, canEditPosts: Boolean, timeZone: ZoneId? = null,
+        ): SiteSummary = SiteSummary("wordpress.com:$id", label, address, id, canEditPosts, timeZone)
     }
 }
+
+internal fun siteTimeZone(name: String, offsetHours: Double = Double.NaN): ZoneId? =
+    runCatching { ZoneId.of(name) }.getOrNull()
+        ?: offsetHours.takeIf { it in -18.0..18.0 }?.let { ZoneOffset.ofTotalSeconds((it * 3600).toInt()) }
 
 internal data class SiteSession(
     val summary: SiteSummary,

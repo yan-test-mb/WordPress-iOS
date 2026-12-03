@@ -103,6 +103,7 @@ class SelfHostedSessionUiTest {
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val response = when (request.url.encodedPath) {
+                "/wp-json/" -> """{"gmt_offset":"0","timezone_string":""}"""
                 "/wp-json/wp/v2/posts" -> "[]"
                 "/wp-json/wp/v2/types" -> "{}"
                 "/wp-json/wp/v2/settings" -> {

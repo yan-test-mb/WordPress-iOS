@@ -56,26 +56,31 @@ class WordPressPosts private constructor(
 
     internal fun siteMetadata(): SiteMetadata {
         var canManageSite = true
-        val settingsTitle = try {
-            JSONObject(request("settings", "_fields" to "title").body).optString("title")
+        val settings = try {
+            JSONObject(request("settings", "_fields" to "title,timezone").body)
         } catch (error: WordPressRequestException) {
             canManageSite = error.status !in setOf(401, 403, 404)
-            ""
+            null
         } catch (_: IOException) {
-            ""
+            null
         } catch (_: JSONException) {
-            ""
+            null
         }
-        val title = settingsTitle.ifBlank {
+        val settingsTitle = settings?.optString("title").orEmpty()
+        val settingsZone = siteTimeZone(settings?.optString("timezone").orEmpty())
+        val index = if (settingsTitle.isBlank() || settingsZone == null) {
             try {
-                JSONObject(request(null, "_fields" to "name").body).optString("name")
+                JSONObject(request(null, "_fields" to "name,timezone_string,gmt_offset").body)
             } catch (_: IOException) {
-                ""
+                null
             } catch (_: JSONException) {
-                ""
+                null
             }
-        }
-        return SiteMetadata(title.ifBlank { siteLabel }, canManageSite)
+        } else null
+        val title = settingsTitle.ifBlank { index?.optString("name").orEmpty().ifBlank { siteLabel } }
+        val timeZone = settingsZone
+            ?: index?.let { siteTimeZone(it.optString("timezone_string"), it.optDouble("gmt_offset")) }
+        return SiteMetadata(title, canManageSite, timeZone)
     }
 
     override fun settings(): SiteSettings = parseSettings(JSONObject(request("settings").body))
