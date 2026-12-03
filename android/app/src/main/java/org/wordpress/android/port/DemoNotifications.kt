@@ -8,6 +8,8 @@ internal class DemoNotifications : Notifications {
     private val question = "Can you use almond or rice flour instead of the whole wheat to make the peach scone recipe gluten free?"
     private val zone = ZoneId.systemDefault()
     private val today = LocalDate.now(zone)
+    @Volatile
+    var readOverrides: Map<String, Boolean> = emptyMap()
     private var notes = listOf(
         InboxNotification(
             "4937363649", "like", true, "Amechie Ajimobi and 5 others liked your post $recipe", null,
@@ -38,10 +40,15 @@ internal class DemoNotifications : Notifications {
         note.copy(timestamp = date.atTime(16 - index, 0).atZone(zone).toInstant())
     }
 
-    override fun list(): List<InboxNotification> = notes
+    override fun list(): List<InboxNotification> {
+        val overrides = readOverrides
+        return notes.map { note ->
+            overrides[note.id]?.let { note.copy(unread = !it) } ?: note
+        }
+    }
 
     override fun setRead(ids: List<String>, read: Boolean) {
-        notes = notes.map { if (it.id in ids) it.copy(unread = !read) else it }
+        readOverrides = readOverrides + ids.associateWith { read }
     }
 
     override fun setLiked(comment: NotificationComment, liked: Boolean) {

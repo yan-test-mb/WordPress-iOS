@@ -100,6 +100,49 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun unpinsSavedStickyPostBeforeWritingPasswordAndOtherEdits() {
+        val writes = mutableListOf<JSONObject>()
+        var unpinResponse = 403
+        val transport = transport { request ->
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/wp-json/wp/v2/posts/7" -> {
+                    assertEquals("POST", request.method)
+                    assertEquals("edit", request.url.queryParameter("context"))
+                    val body = JSONObject(Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8())
+                    writes.add(body)
+                    if (body.has("sticky")) reply(request, unpinResponse, "{}")
+                    else reply(request, 200, """{"id":7,"status":"publish","sticky":false,"password":"post-password","title":{"raw":"Edited title","rendered":"Edited title"},"content":{"raw":"","rendered":""}}""")
+                }
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val previous = Post(id = 7, title = "Sticky post", body = "", sticky = true)
+        val options = PostSaveOptions(sticky = false, password = "post-password")
+
+        val error = assertThrows(WordPressRequestException::class.java) {
+            posts.save(previous, "Edited title", previous.body, options)
+        }
+        assertEquals(403, error.status)
+        assertEquals(1, writes.size)
+        assertEquals(setOf("sticky"), writes.single().keys().asSequence().toSet())
+        assertFalse(writes.single().getBoolean("sticky"))
+
+        writes.clear()
+        unpinResponse = 200
+        val saved = posts.save(previous, "Edited title", previous.body, options)
+        assertEquals(2, writes.size)
+        assertEquals(setOf("sticky"), writes[0].keys().asSequence().toSet())
+        assertFalse(writes[0].getBoolean("sticky"))
+        assertEquals(setOf("title", "password"), writes[1].keys().asSequence().toSet())
+        assertEquals("Edited title", writes[1].getString("title"))
+        assertEquals("post-password", writes[1].getString("password"))
+        assertFalse(saved.sticky)
+        assertEquals("post-password", saved.password)
+    }
+
+    @Test
     fun showsPostWriteValidationMessageOnlyWhenWordPressProvidesOne() {
         val message = "A sticky post can not be password protected."
         var response = """{"code":"rest_invalid_field","message":"$message","data":{"status":400}}"""

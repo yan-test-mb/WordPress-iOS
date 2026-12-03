@@ -1,5 +1,7 @@
 package org.wordpress.android.port
 
+import android.content.res.Configuration
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -7,7 +9,9 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -17,10 +21,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +82,7 @@ class PostPreviewUiTest {
         val heading = compose.onNode(hasText("Formatting check") and hasAnyAncestor(preview))
         compose.onNodeWithContentDescription("Mobile preview").assertIsDisplayed()
         assertRichContent(preview)
+        heading.performScrollTo()
         for (device in listOf("Tablet", "Desktop", "Mobile")) {
             compose.onNodeWithText(device).performClick()
             compose.onNodeWithContentDescription("$device preview").assertIsDisplayed()
@@ -107,11 +114,109 @@ class PostPreviewUiTest {
         compose.onNode(hasSetTextAction() and hasText("Editor preview")).assertIsDisplayed()
     }
 
+    @Test
+    fun deviceLabelsStayOnOneLineOnANarrowScreenWithLargeText() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val previousConfig = Configuration(compose.activity.resources.configuration)
+        val previousSize = device.executeShellCommand("wm size").lineSequence()
+            .firstOrNull { it.startsWith("Override size: ") }
+            ?.substringAfter(": ") ?: "reset"
+        val previousFontScale = device.executeShellCommand("settings get system font_scale").trim()
+        try {
+            device.executeShellCommand("wm size 320dpx569dp")
+            device.executeShellCommand("settings put system font_scale 2.0")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp <= 320 && config.fontScale == 2f
+            }
+            compose.onNodeWithText("Try demo").performScrollTo().performClick()
+            compose.onNodeWithText("Posts").performScrollTo().performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            openPreview()
+            for (label in listOf("Mobile", "Tablet", "Desktop")) {
+                val option = compose.onNodeWithText(label).assertIsDisplayed()
+                val layouts = mutableListOf<TextLayoutResult>()
+                compose.onNodeWithText(label, useUnmergedTree = true)
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val layout = layouts.single()
+                assertEquals("$label should not wrap", 1, layout.lineCount)
+                assertTrue("$label should not clip vertically", !layout.didOverflowHeight)
+                assertTrue("$label should not be ellipsized", !layout.isLineEllipsized(0))
+                assertEquals("The entire $label label should render", label.length, layout.getLineEnd(0, visibleEnd = true))
+                option.performClick().assertIsSelected()
+                compose.onNodeWithContentDescription("$label preview").assertIsDisplayed()
+            }
+        } finally {
+            device.executeShellCommand("wm size $previousSize")
+            device.executeShellCommand(
+                if (previousFontScale == "null") "settings delete system font_scale"
+                else "settings put system font_scale $previousFontScale",
+            )
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp == previousConfig.screenWidthDp &&
+                    config.screenHeightDp == previousConfig.screenHeightDp &&
+                    config.fontScale == previousConfig.fontScale
+            }
+        }
+    }
+
     private fun openPreview() {
         hideKeyboard()
         compose.onNodeWithText("More").performScrollTo().assertIsDisplayed().performTouchInput { click() }
         waitFor("Preview")
         compose.onNodeWithText("Preview").performClick()
+    }
+
+    @Test
+    fun previewContentStaysVisibleInAShortNarrowWindowWithLargeText() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val previousConfig = Configuration(compose.activity.resources.configuration)
+        val previousSize = device.executeShellCommand("wm size").lineSequence()
+            .firstOrNull { it.startsWith("Override size: ") }
+            ?.substringAfter(": ") ?: "reset"
+        val previousFontScale = device.executeShellCommand("settings get system font_scale").trim()
+        try {
+            compose.onNodeWithText("Try demo").performScrollTo().performClick()
+            compose.onNodeWithText("Posts").performScrollTo().performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            field("Title").performTextReplacement("Long post title for the short preview")
+            field("Content").performTextReplacement("<p>First paragraph</p><p>Second paragraph</p>")
+            openPreview()
+            waitForDescription("Mobile preview")
+
+            device.executeShellCommand("wm size 320dpx300dp")
+            device.executeShellCommand("settings put system font_scale 2.0")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp <= 320 && config.screenHeightDp <= 300 && config.fontScale == 2f
+            }
+            waitForDescription("Mobile preview")
+            val viewport = compose.onNodeWithContentDescription("Mobile preview")
+            val bounds = viewport.getBoundsInRoot()
+            val height = (bounds.bottom - bounds.top).value
+            assertTrue("Preview should have room to read a paragraph; height was ${height}dp", height >= 80f)
+            compose.onNodeWithText("First paragraph").assertIsDisplayed()
+            compose.onNodeWithText("Mobile").performClick()
+            compose.onNodeWithText("Tablet").assertIsDisplayed().performClick()
+            compose.onNodeWithContentDescription("Tablet preview").assertIsDisplayed()
+            compose.onNodeWithText("First paragraph").assertIsDisplayed()
+            compose.onNodeWithText("Dismiss").assertIsDisplayed()
+        } finally {
+            device.executeShellCommand("wm size $previousSize")
+            device.executeShellCommand(
+                if (previousFontScale == "null") "settings delete system font_scale"
+                else "settings put system font_scale $previousFontScale",
+            )
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp == previousConfig.screenWidthDp &&
+                    config.screenHeightDp == previousConfig.screenHeightDp &&
+                    config.fontScale == previousConfig.fontScale
+            }
+        }
     }
 
     private fun waitForDescription(description: String) {

@@ -1,5 +1,7 @@
 package org.wordpress.android.port
 
+import android.app.Application
+import android.content.SharedPreferences
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -27,7 +29,13 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -93,6 +101,115 @@ class NotificationsUiTest {
         compose.onNodeWithText(subject).assertIsDisplayed()
         compose.onNodeWithText("Back to notifications").performClick()
         compose.onNodeWithText("Back to posts").assertIsDisplayed()
+    }
+
+    @Test
+    fun restoringWithAFreshViewModelKeepsTheInboxFilter() {
+        openDemoInbox()
+        val comments = compose.onNode(hasText("Comments") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+        comments.performClick().assertIsSelected()
+
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { it.viewModelStore.clear() }
+        scenario.recreate()
+
+        compose.waitUntil("filtered inbox reloads", 5_000) {
+            compose.onAllNodes(hasText("Reyansh Pawar commented on My Top 10 Pastry Recipes"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        comments.assertIsSelected()
+        compose.onNodeWithText("Reyansh Pawar commented on My Top 10 Pastry Recipes").assertIsDisplayed()
+    }
+
+    @Test
+    fun restoringSignedInDemoInboxWaitsForDemoPostsInsteadOfOpeningTheLiveInbox() {
+        openDemoInbox()
+        val comments = compose.onNode(hasText("Comments") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+        comments.performClick().assertIsSelected()
+        val demoPostsRead = CountDownLatch(1)
+        val resumeDemoPosts = CountDownLatch(1)
+        val liveInboxOpened = AtomicBoolean(false)
+        val viewModels = ViewModelStore()
+        val session = WordPressComSessionStore(compose.activity)
+        session.saveToken("test-token")
+        try {
+            compose.activityRule.scenario.onActivity { activity ->
+                val saved = ViewModelProvider(activity)[NotificationsViewModel::class].saveInboxState()
+                val demoApplication = object : Application() {
+                    init { attachBaseContext(activity.application) }
+
+                    override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                        val preferences = super.getSharedPreferences(name, mode)
+                        return if (name != "demo") preferences else object : SharedPreferences by preferences {
+                            override fun getString(key: String, defValue: String?): String? {
+                                if (key == "posts") {
+                                    demoPostsRead.countDown()
+                                    check(resumeDemoPosts.await(15, TimeUnit.SECONDS))
+                                }
+                                return preferences.getString(key, defValue)
+                            }
+                        }
+                    }
+                }
+                val transport = OkHttpClient.Builder().addInterceptor { chain ->
+                    Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                        .code(200).message("OK").body("""{"notes":[]}""".toResponseBody()).build()
+                }.build()
+                val factory = viewModelFactory {
+                    initializer { PostingViewModel(demoApplication, WordPressComOAuth("id", "secret", "https://example.org/callback")) }
+                    initializer {
+                        NotificationsViewModel { token ->
+                            liveInboxOpened.set(true)
+                            WordPressNotifications(token, client = transport)
+                        }
+                    }
+                }
+                val provider = ViewModelProvider(viewModels, factory)
+                val posting = provider[PostingViewModel::class]
+                val notifications = provider[NotificationsViewModel::class].also { it.restoreInboxState(saved) }
+                val reader = ViewModelProvider(activity)[ReaderViewModel::class]
+                posting.restoreDemo(Screen.Posts, null, null, null)
+                activity.setContentView(ComposeView(activity).apply {
+                    setContent { WordPressApp(posting, reader, notifications) {} }
+                })
+            }
+            assertTrue(demoPostsRead.await(5, TimeUnit.SECONDS))
+            compose.onNodeWithText("My Sites").assertIsDisplayed()
+            assertTrue("Must not open the live inbox for the saved demo route", !liveInboxOpened.get())
+            resumeDemoPosts.countDown()
+
+            compose.waitUntil("demo notifications load", 5_000) {
+                compose.onAllNodes(hasText("Reyansh Pawar commented on My Top 10 Pastry Recipes"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            comments.assertIsSelected()
+        } finally {
+            resumeDemoPosts.countDown()
+            compose.runOnUiThread { viewModels.clear() }
+            session.clearToken()
+        }
+    }
+
+    @Test
+    fun restoringWithAFreshViewModelKeepsDemoReadStatus() {
+        val subject = "Amechie Ajimobi and 5 others liked your post My Top 10 Pastry Recipes"
+        openDemoNotification(subject)
+        compose.onNodeWithText("Mark as unread").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Back to notifications").performClick()
+
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { it.viewModelStore.clear() }
+        scenario.recreate()
+
+        val markUnread = SemanticsMatcher("has Mark Unread action") {
+            it.config.getOrElse(SemanticsActions.CustomActions) { emptyList() }.any { action ->
+                action.label == "Mark Unread"
+            }
+        }
+        compose.waitUntil("inbox reloads", 5_000) {
+            compose.onAllNodes(hasText(subject)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasText(subject) and markUnread).assertIsDisplayed()
     }
 
     @Test
@@ -317,7 +434,10 @@ class NotificationsUiTest {
                 .body(body.toResponseBody()).build()
         }.build()
         val inbox = NotificationsViewModel { WordPressNotifications(it, client = client) }
-        compose.runOnIdle { inbox.enter(isDemo = false, accessToken = { "test-token" }) }
+        compose.runOnIdle {
+            inbox.openInbox = NotificationInboxSource.WordPressCom
+            inbox.enter(NotificationInboxSource.WordPressCom, accessToken = { "test-token" })
+        }
         compose.waitUntil(5_000) { !inbox.state.busy && inbox.state.notes.size == 1 }
         compose.runOnIdle {
             inbox.open(inbox.state.notes.single())

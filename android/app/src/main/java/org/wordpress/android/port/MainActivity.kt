@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.text.HtmlCompat
 import androidx.core.view.WindowCompat
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Date
 import kotlinx.coroutines.launch
@@ -122,6 +123,12 @@ private const val SITE_SETTINGS_ID = "siteSettingsId"
 private const val SITE_SETTINGS_TITLE = "siteSettingsTitle"
 private const val SITE_SETTINGS_TAGLINE = "siteSettingsTagline"
 private const val CUSTOM_POST_DRAFT = "customPostDraft"
+private const val SELF_HOSTED_MEDIA_SITE = "selfHostedMediaSite"
+private const val SELF_HOSTED_MEDIA_QUERY = "selfHostedMediaQuery"
+private const val MEDIA_DETAIL_DRAFT = "mediaDetailDraft"
+private const val NOTIFICATION_INBOX = "notificationInbox"
+private const val SELF_HOSTED_GATE_SITE = "selfHostedGateSite"
+private const val SELF_HOSTED_STATS_GATE = "selfHostedStatsGate"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
@@ -131,6 +138,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT))
+        val mediaDetail = savedInstanceState?.getBundle(MEDIA_DETAIL_DRAFT)?.let(MediaDetailLocation::fromBundle)
         savedInstanceState?.getString(DEMO_SCREEN)?.let { name ->
             Screen.entries.firstOrNull { it.name == name }?.let { screen ->
                 val postId = savedInstanceState.getLong(DEMO_POST_ID).takeIf { savedInstanceState.containsKey(DEMO_POST_ID) }
@@ -156,7 +164,15 @@ class MainActivity : ComponentActivity() {
                     site, username, fields.getOrNull(5)?.toLongOrNull(), token, type, CustomPostFilter.valueOf(filter),
                 )
             }
-        posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft)
+        val mediaSearch = savedInstanceState?.getString(SELF_HOSTED_MEDIA_SITE)?.let {
+            it to savedInstanceState.getString(SELF_HOSTED_MEDIA_QUERY).orEmpty()
+        }
+        notifications.restoreInboxState(savedInstanceState?.getBundle(NOTIFICATION_INBOX))
+        posting.restoreSavedConnections(
+            settingsSite, settingsDraft, customPostDraft, mediaDetail, mediaSearch,
+            gateSite = savedInstanceState?.getString(SELF_HOSTED_GATE_SITE),
+            statsGate = savedInstanceState?.getBoolean(SELF_HOSTED_STATS_GATE) == true,
+        )
         setContent {
             val dark = when (posting.appearance) {
                 AppAppearance.System -> isSystemInDarkTheme()
@@ -209,6 +225,14 @@ class MainActivity : ComponentActivity() {
             state.demoCreationToken?.let { outState.putString(DEMO_CREATION_TOKEN, it) }
             state.search?.let { outState.putString(DEMO_SEARCH_QUERY, it.query) }
         }
+        outState.putBundle(NOTIFICATION_INBOX, notifications.saveInboxState())
+        val site = state.site
+        if (!state.isDemo && site != null && site.wordpressComId == null &&
+            (state.screen == Screen.Stats || state.screen == Screen.Posts && notifications.openInbox == NotificationInboxSource.Gate)
+        ) {
+            outState.putString(SELF_HOSTED_GATE_SITE, site.id)
+            outState.putBoolean(SELF_HOSTED_STATS_GATE, state.screen == Screen.Stats)
+        }
         if (state.screen == Screen.SiteSettings) {
             outState.putString(SITE_SETTINGS_ID, state.site?.id)
             outState.putString(SITE_SETTINGS_TITLE, state.siteSettingsDraft.title)
@@ -220,6 +244,11 @@ class MainActivity : ComponentActivity() {
                 arrayListOf(draft.siteId, draft.username, draft.token, draft.typeSlug, draft.filter.name, draft.userId?.toString().orEmpty()),
             )
         }
+        posting.selfHostedMediaSearch()?.let { (site, query) ->
+            outState.putString(SELF_HOSTED_MEDIA_SITE, site)
+            outState.putString(SELF_HOSTED_MEDIA_QUERY, query)
+        }
+        posting.mediaDetailLocation()?.let { outState.putBundle(MEDIA_DETAIL_DRAFT, it.toBundle()) }
     }
 }
 
@@ -261,11 +290,11 @@ internal fun WordPressApp(
         key(state.connectionId) { rememberSaveable(saver = connectionFormSaver) { ConnectionForm() } }
     } else null
     val clockPreference = rememberClockPreference()
-    var showNotifications by rememberSaveable { mutableStateOf(false) }
+    val openInbox = notifications.openInbox
     var scheduledOnly by rememberSaveable(state.connectionId) { mutableStateOf(false) }
     var showPublishedActions by rememberSaveable { mutableStateOf(false) }
     val publishNotice = remember { SnackbarHostState() }
-    val publishedPost = state.publishedPost.takeIf { state.screen == Screen.Posts && !showNotifications }
+    val publishedPost = state.publishedPost.takeIf { state.screen == Screen.Posts && openInbox == null }
     LaunchedEffect(publishedPost, showPublishedActions) {
         if (publishedPost != null && !showPublishedActions) {
             val result = publishNotice.showSnackbar("Post published", actionLabel = "View", withDismissAction = true)
@@ -283,27 +312,31 @@ internal fun WordPressApp(
         ),
     ) { mutableStateOf<String?>(null) }
     val fromSites = state.screen == Screen.Sites
-    val inNotifications = showNotifications && (state.screen == Screen.Posts || fromSites && state.signedInToWordPressCom)
-    val demoNotifications = !fromSites && state.isDemo
-    val wordPressComNotifications = state.signedInToWordPressCom && (fromSites || state.site?.wordpressComId != null)
-    val openNotifications = { showNotifications = true }
+    val inboxSource = when {
+        fromSites && state.signedInToWordPressCom -> NotificationInboxSource.WordPressCom
+        state.screen != Screen.Posts -> null
+        state.isDemo -> NotificationInboxSource.Demo
+        state.signedInToWordPressCom && state.site?.wordpressComId != null -> NotificationInboxSource.WordPressCom
+        else -> NotificationInboxSource.Gate
+    }
+    val inNotifications = inboxSource != null && openInbox == inboxSource
+    val openNotifications = { notifications.openInbox = inboxSource }
     LaunchedEffect(state.signedInToWordPressCom) {
         if (!state.signedInToWordPressCom && reader.state.signedIn) reader.start(null)
     }
-    val waitingForNotificationHost = showNotifications && !inNotifications && state.busy
-    LaunchedEffect(inNotifications, demoNotifications, wordPressComNotifications, waitingForNotificationHost) {
-        if (inNotifications) {
-            val accessToken = if (wordPressComNotifications) posting::readWordPressComToken else null
-            notifications.enter(demoNotifications, accessToken, notificationDetail.value)
+    val waitingForNotificationHost = openInbox != null && !inNotifications && state.busy
+    LaunchedEffect(inNotifications, inboxSource, waitingForNotificationHost) {
+        if (inNotifications && inboxSource != null) {
+            notifications.enter(inboxSource, posting::readWordPressComToken, notificationDetail.value)
             notificationDetail.value = null
         } else if (!waitingForNotificationHost) {
-            showNotifications = false
+            notifications.openInbox = null
             notificationDetail.value = null
             notifications.close()
         }
     }
     fun backFromNotifications() {
-        if (notifications.state.selected != null) notifications.back() else showNotifications = false
+        if (notifications.state.selected != null) notifications.back() else notifications.openInbox = null
     }
     val handlesBack = when (state.screen) {
         Screen.Connect -> state.sites.isNotEmpty() || state.busy || state.waitingForWordPressCom || state.signedInToWordPressCom
@@ -439,7 +472,8 @@ internal fun WordPressApp(
                             }
                             Screen.Stats -> StatsScreen(posting.statsSource, posting::back, posting::reconnectFromStats)
                             Screen.Preview -> PostPreview(
-                                checkNotNull(state.current), posting::back, posting::edit, clockPreference, state.customPostType?.name,
+                                checkNotNull(state.current), posting::back, posting::edit, clockPreference,
+                                state.site?.timeZone, state.customPostType?.name,
                             )
                             Screen.Edit -> key(if (state.customPostType == null) state.current?.id ?: state.demoCreationToken else null) {
                                 BlockEditorScreen(
@@ -799,6 +833,10 @@ private fun PostsScreen(
     }
     val search = state.search
     val showResults = search?.active == true
+    val searchTerms = remember(search?.term) {
+        if (search?.active == true) search.term.split(Regex("\\s+")) else emptyList()
+    }
+    val locale = LocalConfiguration.current.locales[0]
     PullToRefreshBox(
         isRefreshing = state.refreshing,
         onRefresh = posting::refresh,
@@ -868,8 +906,27 @@ private fun PostsScreen(
                         Modifier.weight(1f).clickable(enabled = !state.busy) { posting.open(post.id) }.padding(vertical = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(post.titleForDisplay(), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(post.statusLabel(clockPreference), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        val title = post.titleForDisplay()
+                        Text(
+                            remember(title, searchTerms, locale) { title.withPostSearchHighlights(searchTerms, locale) },
+                            style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            post.statusLabel(clockPreference, state.site?.timeZone),
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (showResults) {
+                            val excerpt = post.excerpt.asText()
+                            if (excerpt.isNotBlank()) {
+                                Text(
+                                    remember(excerpt, searchTerms, locale) { excerpt.withPostSearchHighlights(searchTerms, locale) },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                         if (post.hasOfflineChanges && !conflicted) {
                             Text("Offline changes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         }
@@ -1013,7 +1070,14 @@ private fun PublishedPostNotice(post: Post, viewInApp: () -> Unit, dismiss: () -
 }
 
 @Composable
-private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit, clockPreference: String?, customTypeName: String?) {
+private fun PostPreview(
+    post: Post,
+    back: () -> Unit,
+    edit: () -> Unit,
+    clockPreference: String?,
+    siteZone: ZoneId?,
+    customTypeName: String?,
+) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -1032,7 +1096,7 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit, clockPre
                 Text("Read-only", style = MaterialTheme.typography.labelMedium)
             }
         }
-        Text(post.statusLabel(clockPreference), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text(post.statusLabel(clockPreference, siteZone), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         if (post.hasOfflineChanges) {
             Text("Offline changes", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
@@ -1066,22 +1130,27 @@ private fun String.asText(): String = HtmlCompat.fromHtml(this, HtmlCompat.FROM_
 internal fun Post.titleForDisplay(): String = displayTitle.asText().ifBlank { "(Untitled)" }
 
 @Composable
-private fun Post.statusLabel(clockPreference: String?): String = when (status) {
+private fun Post.statusLabel(clockPreference: String?, siteZone: ZoneId?): String = when (status) {
     "publish" -> "Published"
     "draft" -> "Draft"
     "pending" -> "Pending review"
-    "future" -> scheduledDateLabel(clockPreference)?.let { "Scheduled · $it" } ?: "Scheduled"
+    "future" -> scheduledDateLabel(clockPreference, siteZone)?.let { "Scheduled · $it" } ?: "Scheduled"
     "private" -> "Private"
     else -> status
 }
 
 @Composable
-private fun Post.scheduledDateLabel(clockPreference: String?): String? {
-    val localAsUtc = siteDate?.toInstant(ZoneOffset.UTC)
-    val date = dateGmt ?: localAsUtc ?: return null
-    val offset = siteDateOffset ?: ZoneOffset.UTC
+private fun Post.scheduledDateLabel(clockPreference: String?, siteZone: ZoneId?): String? {
+    val zoneId = siteZone ?: siteDateOffset ?: ZoneOffset.UTC
+    val date = dateGmt ?: siteDate?.atZone(zoneId)?.toInstant() ?: return null
     val locale = LocalConfiguration.current.locales[0]
-    val zone = TimeZone.getTimeZone(if (offset == ZoneOffset.UTC) "GMT" else "GMT${offset.id}")
+    val zone = TimeZone.getTimeZone(
+        when (zoneId) {
+            ZoneOffset.UTC -> "GMT"
+            is ZoneOffset -> "GMT${zoneId.id}"
+            else -> zoneId.id
+        },
+    )
     val value = Date.from(date)
     val skeleton = when (clockPreference) {
         "12" -> "hm"
