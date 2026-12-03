@@ -30,11 +30,15 @@ class SelfHostedSessionUiTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
                 assertConnected()
+                compose.onNodeWithText("Posts").performClick()
+                waitFor("Refresh")
                 device.pressBack()
                 assertTrue("Back should leave the app", device.wait(Until.gone(By.pkg(context.packageName).depth(0)), 5_000))
             }
             ActivityScenario.launch(MainActivity::class.java).use {
                 assertConnected()
+                compose.onNodeWithText("Me").performClick()
+                compose.onNodeWithText("Disconnect site").performClick()
                 compose.onNodeWithText("Disconnect").performClick()
                 waitFor("Connect your site")
             }
@@ -48,8 +52,8 @@ class SelfHostedSessionUiTest {
     }
 
     private fun assertConnected() {
-        waitFor("Disconnect")
-        compose.onNodeWithText("127.0.0.1").assertIsDisplayed()
+        waitFor("My Site")
+        compose.onAllNodesWithText("127.0.0.1")[0].assertIsDisplayed()
         compose.onNodeWithText("Posts").assertIsDisplayed()
         compose.onNodeWithText("Connect your site").assertDoesNotExist()
     }

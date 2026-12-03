@@ -39,6 +39,7 @@ class PostPreviewUiTest {
     @Test
     fun previewRendersInlineFormattingQuotesListsAndImagesInsteadOfPlainText() {
         compose.onNodeWithText("Try demo").performScrollTo().performClick()
+        compose.onNodeWithText("Posts").performScrollTo().performClick()
         waitFor("New post")
         compose.onNodeWithText("New post").performClick()
         field("Title").performTextReplacement("Formatting preview")
@@ -54,8 +55,8 @@ class PostPreviewUiTest {
         compose.onNodeWithText("Save draft").performScrollTo().performClick()
         waitFor("Back to posts")
 
-        compose.onNodeWithText("Formatting check").assertIsDisplayed()
-        val paragraph = compose.onNodeWithText("This has bold, italic, inline code and a link.").assertIsDisplayed()
+        compose.onNodeWithText("Formatting check").performScrollTo().assertIsDisplayed()
+        val paragraph = compose.onNodeWithText("This has bold, italic, inline code and a link.").performScrollTo().assertIsDisplayed()
         val text = paragraph.annotatedText()
         fun styleOf(word: String) = text.spanStyles.first { it.start == text.text.indexOf(word) }.item
         assertEquals(FontWeight.Bold, styleOf("bold").fontWeight)
@@ -63,10 +64,10 @@ class PostPreviewUiTest {
         assertEquals(FontFamily.Monospace, styleOf("inline code").fontFamily)
         assertEquals("link", text.getLinkAnnotations(0, text.length).single().let { text.text.substring(it.start, it.end) })
 
-        compose.onNodeWithText("A quoted line.").assertIsDisplayed()
-        compose.onNodeWithText("Someone").assertIsDisplayed()
-        compose.onNodeWithText("First item").assertIsDisplayed()
-        compose.onNodeWithText("Second item").assertIsDisplayed()
+        compose.onNodeWithText("A quoted line.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Someone").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("First item").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Second item").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("Sample image").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Image caption").performScrollTo().assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("\uFFFC", substring = true).fetchSemanticsNodes().isEmpty())
