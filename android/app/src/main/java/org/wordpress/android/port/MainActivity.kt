@@ -122,6 +122,8 @@ private const val SITE_SETTINGS_ID = "siteSettingsId"
 private const val SITE_SETTINGS_TITLE = "siteSettingsTitle"
 private const val SITE_SETTINGS_TAGLINE = "siteSettingsTagline"
 private const val CUSTOM_POST_DRAFT = "customPostDraft"
+private const val SELF_HOSTED_MEDIA_SITE = "selfHostedMediaSite"
+private const val SELF_HOSTED_MEDIA_QUERY = "selfHostedMediaQuery"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
@@ -156,7 +158,10 @@ class MainActivity : ComponentActivity() {
                     site, username, fields.getOrNull(5)?.toLongOrNull(), token, type, CustomPostFilter.valueOf(filter),
                 )
             }
-        posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft)
+        val mediaSearch = savedInstanceState?.getString(SELF_HOSTED_MEDIA_SITE)?.let {
+            it to savedInstanceState.getString(SELF_HOSTED_MEDIA_QUERY).orEmpty()
+        }
+        posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft, mediaSearch)
         setContent {
             val dark = when (posting.appearance) {
                 AppAppearance.System -> isSystemInDarkTheme()
@@ -219,6 +224,10 @@ class MainActivity : ComponentActivity() {
                 CUSTOM_POST_DRAFT,
                 arrayListOf(draft.siteId, draft.username, draft.token, draft.typeSlug, draft.filter.name, draft.userId?.toString().orEmpty()),
             )
+        }
+        posting.selfHostedMediaSearch()?.let { (site, query) ->
+            outState.putString(SELF_HOSTED_MEDIA_SITE, site)
+            outState.putString(SELF_HOSTED_MEDIA_QUERY, query)
         }
     }
 }

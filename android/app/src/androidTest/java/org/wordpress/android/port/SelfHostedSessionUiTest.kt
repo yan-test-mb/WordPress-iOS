@@ -102,6 +102,26 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun restoringWithoutAViewModelReopensMediaWithItsSearch() {
+        withRestoredSession(customPostTransport()) { scenario ->
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("Media library")
+            compose.onNodeWithText("Media library").performClick()
+            waitFor("Search media")
+            compose.onNode(hasText("Search media") and hasSetTextAction()).performTextReplacement("portrait")
+            waitFor("No Results for “portrait”")
+
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor("No Results for “portrait”")
+            compose.onNode(hasText("portrait") and hasSetTextAction()).assertExists()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun restoringWithoutAViewModelKeepsAnUnsavedCustomPost() {
         withRestoredSession(customPostTransport()) { scenario ->
             openNewBook()
@@ -293,6 +313,7 @@ class SelfHostedSessionUiTest {
             val status = if (request.url.encodedPath == "/wp-json/wp/v2/posts" && rejectPassword()) 401 else 200
             val body = when (request.url.encodedPath) {
                 "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/media" -> "[]"
                 "/wp-json/wp/v2/books", "/wp-json/wp/v2/books/42" -> bookRequest(request.method, request.url.encodedPath)
                 "/wp-json/wp/v2/settings" -> """{"title":"Bookstore","timezone":"UTC"}"""
                 "/wp-json/wp/v2/types" -> if (hasBooks()) """

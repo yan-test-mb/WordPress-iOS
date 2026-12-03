@@ -60,9 +60,10 @@ internal class MediaLibraryViewModel(
 
     val canLeaveGrid: Boolean get() = !state.busy || read != null
 
-    fun open(repository: MediaRepository) {
+    fun open(repository: MediaRepository, query: String = "") {
         close()
         this.repository = repository
+        state = MediaLibraryState(query = query)
         load()
     }
 

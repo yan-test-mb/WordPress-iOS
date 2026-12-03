@@ -214,6 +214,7 @@ class PostingViewModel internal constructor(
         settingsSite: String? = null,
         settingsDraft: SiteSettingsDraft = SiteSettingsDraft(),
         customPostDraft: CustomPostDraftLocation? = null,
+        mediaSearch: Pair<String, String>? = null,
     ) {
         if (restoredConnections) return
         restoredConnections = true
@@ -223,7 +224,7 @@ class PostingViewModel internal constructor(
         viewModelScope.launch {
             startupWork?.join()
             if (selfHostedSession.hasCredentials()) {
-                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft)
+                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft, mediaSearch)
                 activeWork?.join()
                 if (state.screen == Screen.SiteSettings) loadSiteSettings()
             }
@@ -435,7 +436,12 @@ class PostingViewModel internal constructor(
         )
     }
 
-    private fun restoreSelfHosted(select: Boolean, settingsSite: String?, settingsDraft: SiteSettingsDraft) = work(
+    private fun restoreSelfHosted(
+        select: Boolean,
+        settingsSite: String?,
+        settingsDraft: SiteSettingsDraft,
+        mediaSearch: Pair<String, String>?,
+    ) = work(
         reconnectOnRejection = select,
         load = {
             selfHostedSession.read()?.let { credentials ->
@@ -458,6 +464,18 @@ class PostingViewModel internal constructor(
                         state = state.copy(screen = Screen.SiteSettings, siteSettingsDraft = settingsDraft)
                     }
                     firstPage?.getOrThrow()
+                    if (mediaSearch != null && session.summary.id == mediaSearch.first) {
+                        val result = firstPage?.getOrNull()
+                        val media = currentMediaRepository()
+                        if (result != null && media != null) {
+                            state = state.copy(
+                                posts = result.page.posts,
+                                hasMore = result.page.hasMore,
+                                postConflicts = result.conflicts.associateBy { it.local.id },
+                            )
+                            showMedia(media, mediaSearch.second)
+                        }
+                    }
                 } else {
                     sessions.put(session)
                     state = state.copy(sites = sessions.summaries)
@@ -701,9 +719,16 @@ class PostingViewModel internal constructor(
         showMedia(media)
     }
 
-    private fun showMedia(media: MediaRepository) {
+    internal fun selfHostedMediaSearch(): Pair<String, String>? {
+        val posts = activeSession?.posts as? WordPressPosts ?: return null
+        val site = state.site ?: return null
+        if (posts.selfHostedUsername == null || state.screen != Screen.Media) return null
+        return site.id to mediaLibrary.state.query
+    }
+
+    private fun showMedia(media: MediaRepository, query: String = "") {
         state = state.copy(screen = Screen.Media, error = null)
-        mediaLibrary.open(media)
+        mediaLibrary.open(media, query)
     }
 
     fun reconnect() {
