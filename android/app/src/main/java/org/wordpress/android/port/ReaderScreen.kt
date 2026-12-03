@@ -661,7 +661,7 @@ private fun ReaderArticleBody(
     openRelated: (ReaderPost) -> Unit,
 ) {
     var savedScrollY by rememberSaveable(post.key) { mutableIntStateOf(initialScrollY) }
-    var selectedPhoto by remember(post.key, post.url, content) { mutableStateOf<ReaderPhotoSelection?>(null) }
+    var selectedPhotoIndex by rememberSaveable(post.key, post.url, content) { mutableIntStateOf(-1) }
     val markup = remember(content, post.url) {
         ReaderArticleMarkup(content.ifBlank { "<p>No article content is available.</p>" }, post.url)
     }
@@ -704,11 +704,10 @@ private fun ReaderArticleBody(
                                 val target = request.url.toString()
                                 val tag = extras.tags[target]
                                 val relatedPost = extras.posts[target]
-                                val photo = markup.photos[target]
                                 when {
                                     tag != null -> currentOpenTag(tag)
                                     relatedPost != null -> currentOpenRelated(relatedPost)
-                                    photo != null -> selectedPhoto = photo
+                                    target in markup.photos -> selectedPhotoIndex = markup.photos.keys.indexOf(target)
                                     else -> openReaderLink(context, target)
                                 }
                             }
@@ -739,7 +738,11 @@ private fun ReaderArticleBody(
             onRelease = { it.destroy() },
         )
     }
-    selectedPhoto?.let { selection -> ReaderPhotoViewer(selection) { selectedPhoto = null } }
+    if (selectedPhotoIndex >= 0) {
+        markup.photos.values.elementAtOrNull(selectedPhotoIndex)?.let { selection ->
+            ReaderPhotoViewer(selection) { selectedPhotoIndex = -1 }
+        }
+    }
 }
 
 @Composable

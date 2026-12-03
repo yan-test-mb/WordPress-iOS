@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,6 +28,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -59,9 +63,10 @@ class ReaderScreenTest {
 
     @Test
     fun tappingAnArticlePhotoOpensTheGalleryAtThatPhotoAndCanDismissIt() {
+        val restoration = StateRestorationTester(compose)
         val article = """{"ID":1,"site_ID":2,"title":"Photo article","URL":"https://example.org/article/",
             "content":"<figure class='wp-block-gallery'><img src='/first.jpg' alt='First photo' width='120' height='70'><br><img src='/second.jpg' alt='Second photo' width='120' height='70'></figure>"}"""
-        launchReader { path ->
+        launchReader(restoration = restoration) { path ->
             when (path) {
                 "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$article}]}"""
                 "/rest/v1.2/read/sites/2/posts/1/" -> article
@@ -71,26 +76,30 @@ class ReaderScreenTest {
         waitFor("Photo article")
         compose.onNodeWithText("Photo article").performClick()
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        lateinit var photo: UiObject2
-        compose.waitUntil(10_000) {
-            val image = device.findObject(By.desc("Second photo")) ?: device.findObject(By.text("Second photo"))
-            if (image != null) photo = image
-            image != null
+        fun tapSecondPhoto() {
+            lateinit var photo: UiObject2
+            compose.waitUntil(10_000) {
+                val image = device.findObject(By.desc("Second photo")) ?: device.findObject(By.text("Second photo"))
+                if (image != null) photo = image
+                image != null
+            }
+            photo.click()
         }
-        photo.click()
+        tapSecondPhoto()
         val close = compose.onNodeWithContentDescription("Close viewer")
         close.assertIsDisplayed()
         compose.onNodeWithText("2 / 2").assertIsDisplayed()
         device.swipe(device.displayWidth / 5, device.displayHeight / 2, device.displayWidth * 4 / 5, device.displayHeight / 2, 30)
         waitFor("1 / 2")
-        val x = device.displayWidth / 2
-        val y = device.displayHeight / 3
-        device.swipe(x, y, x, y + device.displayHeight / 20, 60)
+        restoration.emulateSavedInstanceStateRestore()
+        waitFor("1 / 2")
+        val dialog = compose.onNode(isDialog())
+        dialog.performTouchInput { swipe(center, center + Offset(0f, height * 0.05f), durationMillis = 400) }
         close.assertIsDisplayed()
-        device.swipe(x, y, x, y * 2, 20)
+        dialog.performTouchInput { swipe(center, center + Offset(0f, height * 0.3f), durationMillis = 120) }
         close.assertDoesNotExist()
         compose.onNodeWithText("Photo article").assertIsDisplayed()
-        photo.click()
+        tapSecondPhoto()
         close.performClick()
         close.assertDoesNotExist()
         compose.onNodeWithText("Photo article").assertIsDisplayed()
