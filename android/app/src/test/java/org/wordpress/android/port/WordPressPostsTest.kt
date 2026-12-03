@@ -26,6 +26,36 @@ import org.junit.Test
 
 class WordPressPostsTest {
     @Test
+    fun showsPostWriteValidationMessageOnlyWhenWordPressProvidesOne() {
+        val message = "A sticky post can not be password protected."
+        var response = """{"code":"rest_invalid_field","message":"$message","data":{"status":400}}"""
+        val transport = transport { request ->
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                else -> reply(request, 400, response)
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val options = PostSaveOptions(sticky = false, password = "post-password")
+        val previous = Post(id = 7, title = "Sticky post", body = "", sticky = true)
+
+        val error = assertThrows(WordPressRequestException::class.java) {
+            posts.save(previous, previous.title, previous.body, options)
+        }
+        assertEquals(400, error.status)
+        assertEquals(message, error.message)
+
+        val readError = assertThrows(WordPressRequestException::class.java) { posts.list(1) }
+        assertEquals("WordPress couldn't complete the request (HTTP 400).", readError.message)
+
+        response = """{"code":"rest_invalid_field","message":null}"""
+        val invalidError = assertThrows(WordPressRequestException::class.java) {
+            posts.save(previous, previous.title, previous.body, options)
+        }
+        assertEquals("WordPress couldn't complete the request (HTTP 400).", invalidError.message)
+    }
+
+    @Test
     fun retainsUtcAndSiteLocalScheduledDatesForListAndPreview() {
         val future = JSONObject(draft)
             .put("status", "future")

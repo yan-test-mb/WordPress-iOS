@@ -209,6 +209,7 @@ class WordPressPosts private constructor(
                     !wordpressCom && legacyStatusError(response.code, error),
                     wordpressCom,
                     restCode = error?.optString("code").orEmpty(),
+                    validationMessage = if (body != null && response.code == 400) error?.opt("message") as? String else null,
                 )
             }
             return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
@@ -377,6 +378,7 @@ class WordPressRequestException(
     internal val legacyStatusError: Boolean = false,
     wordpressCom: Boolean = false,
     internal val restCode: String = "",
+    validationMessage: String? = null,
 ) : IOException(
     when {
         credentialsRejected -> if (wordpressCom) "WordPress.com rejected this session. Sign out and sign in again."
@@ -386,6 +388,7 @@ class WordPressRequestException(
         status == 403 -> "Your WordPress account does not have permission for this action."
         status == 404 -> "WordPress couldn't find the REST endpoint or post."
         status == 429 -> "The site is receiving too many requests. Try again shortly."
+        !validationMessage.isNullOrBlank() -> validationMessage
         else -> "WordPress couldn't complete the request (HTTP $status)."
     },
 )

@@ -507,6 +507,36 @@ class PostingUiTest {
     }
 
     @Test
+    fun postSettingsCancelConfirmsOnlyUnappliedChanges() {
+        openDemo()
+        click("New post")
+        val settingsCancel = compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog() and hasAnyDescendant(hasText("Post settings"))))
+        val confirmationCancel = compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog() and hasAnyDescendant(hasText("Discard Changes?"))))
+        val excerpt = field("Excerpt")
+
+        click("Draft · Public")
+        settingsCancel.performClick()
+        node("Post settings").assertDoesNotExist()
+        node("Discard Changes?").assertDoesNotExist()
+
+        click("Draft · Public")
+        excerpt.performScrollTo().performTextReplacement("Unapplied excerpt")
+        settingsCancel.performClick()
+        node("Discard Changes?").assertIsDisplayed()
+        node("You have unsaved changes. Are you sure you want to discard them?").assertIsDisplayed()
+        capturePostSettingsScreenshot("android-post-settings-discard")
+        confirmationCancel.performClick()
+        excerpt.assertTextContains("Unapplied excerpt")
+
+        settingsCancel.performClick()
+        click("Discard Changes")
+        node("Post settings").assertDoesNotExist()
+        click("Draft · Public")
+        field("Excerpt").performScrollTo()
+        compose.onNode(hasSetTextAction() and hasText("Unapplied excerpt")).assertDoesNotExist()
+    }
+
+    @Test
     fun recreationKeepsUnappliedSchedulingSettings() {
         openDemo()
         click("New post")
@@ -710,6 +740,13 @@ class PostingUiTest {
 
 internal fun captureSignInScreenshot(name: String) {
     if (InstrumentationRegistry.getArguments().getString("captureSignInScreenshots") != "true") return
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+    check(UiDevice.getInstance(instrumentation).takeScreenshot(File(directory, "$name.png")))
+}
+
+internal fun capturePostSettingsScreenshot(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("capturePostSettingsScreenshots") != "true") return
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
     check(UiDevice.getInstance(instrumentation).takeScreenshot(File(directory, "$name.png")))
