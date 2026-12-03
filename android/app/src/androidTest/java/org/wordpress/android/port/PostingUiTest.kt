@@ -678,7 +678,7 @@ class PostingUiTest {
         click("Publish…", scroll = true)
         click("Publish date: Immediately")
         val selectedDate = chooseTomorrow()
-        click("Edit post settings", scroll = true)
+        node("Edit post settings").performScrollTo().performClick()
         waitFor("Post settings")
         compose.onNode(selectedDate and hasAnyAncestor(isDialog())).performScrollTo().assertIsDisplayed()
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
