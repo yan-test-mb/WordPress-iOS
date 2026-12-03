@@ -1,8 +1,6 @@
 package org.wordpress.android.port
 
 import android.content.res.Configuration
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -84,7 +82,7 @@ class OfflinePostingUiTest {
     @Test
     fun returningConnectivityUploadsPendingChangesFromMySite() = verifyReturningConnectivity(fromDashboard = true)
 
-    private fun verifyReturningConnectivity(fromDashboard: Boolean) = withNetworkDisabled { reconnect ->
+    private fun verifyReturningConnectivity(fromDashboard: Boolean) = compose.withNetworkDisabled { reconnect ->
         saveOffline()
         click("Back to posts")
         node("Offline changes").assertIsDisplayed()
@@ -104,7 +102,7 @@ class OfflinePostingUiTest {
     }
 
     @Test
-    fun reconnectMarksConflictWithoutOpeningResolver() = withNetworkDisabled { reconnect ->
+    fun reconnectMarksConflictWithoutOpeningResolver() = compose.withNetworkDisabled { reconnect ->
         saveOffline()
         click("Back to posts")
         reconnectWithRemoteChanges()
@@ -114,7 +112,7 @@ class OfflinePostingUiTest {
     }
 
     @Test
-    fun reconnectFromPreviewDoesNotOpenResolver() = withNetworkDisabled { reconnect ->
+    fun reconnectFromPreviewDoesNotOpenResolver() = compose.withNetworkDisabled { reconnect ->
         saveOffline()
         val posting = compose.runOnIdle { ViewModelProvider(compose.activity)[PostingViewModel::class.java] }
         reconnectWithRemoteChanges()
@@ -124,27 +122,6 @@ class OfflinePostingUiTest {
         node("Resolve Conflict").assertDoesNotExist()
         click("Back to posts")
         assertConflictInList()
-    }
-
-    private fun withNetworkDisabled(block: (reconnect: () -> Unit) -> Unit) {
-        val device = UiDevice.getInstance(instrumentation)
-        val connectivity = checkNotNull(instrumentation.targetContext.getSystemService(ConnectivityManager::class.java))
-        fun reconnect() {
-            device.executeShellCommand("svc wifi enable")
-            device.executeShellCommand("svc data enable")
-            compose.waitUntil("default network is validated", 25_000) {
-                connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-                    ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-            }
-        }
-        try {
-            device.executeShellCommand("svc data disable")
-            device.executeShellCommand("svc wifi disable")
-            compose.waitUntil(15_000) { connectivity.activeNetwork == null }
-            block(::reconnect)
-        } finally {
-            reconnect()
-        }
     }
 
     @Test
