@@ -113,6 +113,7 @@ private const val DEMO_CREATION_TOKEN = "demoCreationToken"
 private const val SITE_SETTINGS_ID = "siteSettingsId"
 private const val SITE_SETTINGS_TITLE = "siteSettingsTitle"
 private const val SITE_SETTINGS_TAGLINE = "siteSettingsTagline"
+private const val CUSTOM_POST_DRAFT = "customPostDraft"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
@@ -134,7 +135,12 @@ class MainActivity : ComponentActivity() {
             title = savedInstanceState?.getString(SITE_SETTINGS_TITLE),
             tagline = savedInstanceState?.getString(SITE_SETTINGS_TAGLINE),
         )
-        posting.restoreSavedConnections(settingsSite, settingsDraft)
+        val customPostDraft = savedInstanceState?.getStringArrayList(CUSTOM_POST_DRAFT)
+            ?.takeIf { it.size == 4 }
+            ?.let { (site, connection, type, filter) ->
+                CustomPostDraftLocation(site, connection, type, CustomPostFilter.valueOf(filter))
+            }
+        posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft)
         setContent {
             val dark = when (posting.appearance) {
                 AppAppearance.System -> isSystemInDarkTheme()
@@ -190,6 +196,14 @@ class MainActivity : ComponentActivity() {
             outState.putString(SITE_SETTINGS_ID, state.site?.id)
             outState.putString(SITE_SETTINGS_TITLE, state.siteSettingsDraft.title)
             outState.putString(SITE_SETTINGS_TAGLINE, state.siteSettingsDraft.tagline)
+        }
+        if (state.screen == Screen.Edit && state.current == null && state.site?.wordpressComId == null) {
+            val site = state.site?.id
+            val connection = state.connectionId
+            val type = state.customPostType?.slug
+            if (site != null && connection != null && type != null) {
+                outState.putStringArrayList(CUSTOM_POST_DRAFT, arrayListOf(site, connection, type, state.customPostFilter.name))
+            }
         }
     }
 }

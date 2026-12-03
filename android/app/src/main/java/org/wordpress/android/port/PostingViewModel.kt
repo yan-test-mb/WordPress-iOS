@@ -76,6 +76,13 @@ data class PostingState(
         get() = if (customPostType == null) site?.canCreatePost == true else canCreateCustomPost
 }
 
+internal data class CustomPostDraftLocation(
+    val siteId: String,
+    val connectionId: String,
+    val typeSlug: String,
+    val filter: CustomPostFilter,
+)
+
 class PostingViewModel internal constructor(
     application: Application,
     private val wordPressCom: WordPressComOAuth,
@@ -186,6 +193,7 @@ class PostingViewModel internal constructor(
     internal fun restoreSavedConnections(
         settingsSite: String? = null,
         settingsDraft: SiteSettingsDraft = SiteSettingsDraft(),
+        customPostDraft: CustomPostDraftLocation? = null,
     ) {
         if (restoredConnections) return
         restoredConnections = true
@@ -194,9 +202,19 @@ class PostingViewModel internal constructor(
         viewModelScope.launch {
             startupWork?.join()
             if (selfHostedSession.hasCredentials()) {
-                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft)
+                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft, customPostDraft)
                 activeWork?.join()
                 if (state.screen == Screen.SiteSettings) loadSiteSettings()
+                if (customPostDraft != null && state.connectionId == customPostDraft.connectionId) {
+                    customTypeDiscovery?.join()
+                    val type = state.customPostTypes.firstOrNull { it.slug == customPostDraft.typeSlug }
+                    if (type != null && state.screen == Screen.Dashboard && !state.busy) {
+                        navigate(Screen.Posts)
+                        changePostList(type, customPostDraft.filter)
+                        activeWork?.join()
+                        create()
+                    }
+                }
             }
             restoreWordPressCom()
         }
@@ -345,7 +363,12 @@ class PostingViewModel internal constructor(
         )
     }
 
-    private fun restoreSelfHosted(select: Boolean, settingsSite: String?, settingsDraft: SiteSettingsDraft) = work(
+    private fun restoreSelfHosted(
+        select: Boolean,
+        settingsSite: String?,
+        settingsDraft: SiteSettingsDraft,
+        customPostDraft: CustomPostDraftLocation?,
+    ) = work(
         reconnectOnRejection = select,
         load = {
             selfHostedSession.read()?.let { credentials ->
@@ -363,7 +386,8 @@ class PostingViewModel internal constructor(
                 val (session, firstPage) = restored
                 savedSelfHostedId = session.summary.id
                 if (select) {
-                    addSite(session)
+                    val location = customPostDraft?.takeIf { it.siteId == session.summary.id }
+                    addSite(if (location == null) session else session.copy(connectionId = location.connectionId))
                     if (session.summary.id == settingsSite && session.canManageSite) {
                         state = state.copy(screen = Screen.SiteSettings, siteSettingsDraft = settingsDraft)
                     }

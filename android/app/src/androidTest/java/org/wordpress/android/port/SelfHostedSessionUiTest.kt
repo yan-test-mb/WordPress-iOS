@@ -95,9 +95,41 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun restoringWithoutAViewModelKeepsAnUnsavedCustomPost() {
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = when (request.url.encodedPath) {
+                "/wp-json/wp/v2/posts", "/wp-json/wp/v2/books" -> "[]"
+                "/wp-json/wp/v2/settings" -> """{"title":"Bookstore"}"""
+                "/wp-json/wp/v2/types" -> """
+                    {"book":{"name":"Books","rest_base":"books","viewable":true,
+                    "supports":{"title":true,"editor":true}}}
+                """.trimIndent()
+                else -> error("Unexpected route: ${request.url.encodedPath}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .header("Allow", "GET, POST").code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        withRestoredSession(transport) { scenario ->
+            waitFor("Books")
+            compose.onNodeWithText("Books").performClick()
+            waitFor("Add new")
+            compose.onNodeWithText("Add new").performClick()
+            waitFor("New item in Books")
+            compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Unsaved manuscript")
+
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor("New item in Books")
+            compose.onNodeWithText("Unsaved manuscript").assertIsDisplayed()
+            compose.onNodeWithText("Save draft").performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun restoringDraftDoesNotOverwriteSiteTitleChangedOnTheServer() {
-        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
-        val store = SelfHostedSessionStore(application)
         val serverTitle = AtomicReference("Original title")
         val savedSettings = AtomicReference<String>()
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
@@ -122,6 +154,30 @@ class SelfHostedSessionUiTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                 .code(200).message("OK").body(response.toResponseBody()).build()
         }.build()
+        withRestoredSession(transport) { scenario ->
+            waitFor("My Site")
+            compose.onNodeWithText("Site settings").performClick()
+            waitFor("Tagline")
+            val tagline = compose.onNode(hasSetTextAction() and hasText("Tagline"))
+            tagline.performScrollTo().performTextReplacement("Edited tagline")
+
+            serverTitle.set("Renamed elsewhere")
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor("Edited tagline")
+            compose.onNodeWithText("Save changes").performScrollTo().performClick()
+            waitFor("My Site")
+            val submitted = JSONObject(checkNotNull(savedSettings.get()))
+            assertEquals("Edited tagline", submitted.getString("description"))
+            assertEquals(setOf("description"), submitted.keys().asSequence().toSet())
+            compose.onAllNodesWithText("Renamed elsewhere")[0].assertIsDisplayed()
+        }
+    }
+
+    private fun withRestoredSession(transport: OkHttpClient, test: (ActivityScenario<MainActivity>) -> Unit) {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val store = SelfHostedSessionStore(application)
         val factory = viewModelFactory {
             initializer {
                 PostingViewModel(application, WordPressComOAuth("", "", ""), restoreSite = {
@@ -145,25 +201,7 @@ class SelfHostedSessionUiTest {
         store.save(SelfHostedCredentials("https://example.org/wp-json/", "test-user", "test-app-password", userId = 1))
         application.registerActivityLifecycleCallbacks(callbacks)
         try {
-            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                waitFor("My Site")
-                compose.onNodeWithText("Site settings").performClick()
-                waitFor("Tagline")
-                val tagline = compose.onNode(hasSetTextAction() and hasText("Tagline"))
-                tagline.performScrollTo().performTextReplacement("Edited tagline")
-
-                serverTitle.set("Renamed elsewhere")
-                scenario.onActivity { it.viewModelStore.clear() }
-                scenario.recreate()
-
-                waitFor("Edited tagline")
-                compose.onNodeWithText("Save changes").performScrollTo().performClick()
-                waitFor("My Site")
-                val submitted = JSONObject(checkNotNull(savedSettings.get()))
-                assertEquals("Edited tagline", submitted.getString("description"))
-                assertEquals(setOf("description"), submitted.keys().asSequence().toSet())
-                compose.onAllNodesWithText("Renamed elsewhere")[0].assertIsDisplayed()
-            }
+            ActivityScenario.launch(MainActivity::class.java).use(test)
         } finally {
             application.unregisterActivityLifecycleCallbacks(callbacks)
             store.clear()
