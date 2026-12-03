@@ -194,6 +194,30 @@ class ReaderScreenTest {
     }
 
     @Test
+    fun articleSiteHeadingReturnsToTheCurrentlyOpenSiteStream() {
+        launchReader { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" ->
+                    """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Discover article","site_name":"Find Site"}}]}"""
+                "/rest/v1.2/read/sites/2/posts" ->
+                    """{"posts":[{"ID":2,"site_ID":2,"title":"Site article","site_name":"Example Site","content":"Body"}]}"""
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Find Site")
+        compose.onNodeWithText("Find Site").performClick()
+        waitFor("Site article")
+        compose.onNodeWithText("Site article").performClick()
+        compose.runOnIdle { assertEquals(2L, reader.state.article?.id) }
+        compose.onNodeWithText("Example Site").performClick()
+        compose.runOnIdle {
+            assertEquals(null, reader.state.article)
+            assertEquals("rest/v1.2/read/sites/2/posts", (reader.state.feed as ReaderFeed.Site).site.path)
+            assertEquals(listOf(2L), reader.state.posts.map { it.id })
+        }
+    }
+
+    @Test
     fun disconnectedFeedShowsOfflineStatus() {
         launchReader(networkAvailable = { false }) { throw IOException("No network") }
         waitFor("No internet connection. Some content may be unavailable while offline.")

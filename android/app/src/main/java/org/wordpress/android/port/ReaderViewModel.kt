@@ -92,7 +92,12 @@ internal class ReaderViewModel(
     }
 
     fun openStream(feed: ReaderFeed) {
-        if (state.updating || state.feed == feed) return
+        if (state.updating) return
+        val current = state.feed
+        if (current == feed || current is ReaderFeed.Site && feed is ReaderFeed.Site && current.site.path == feed.site.path) {
+            if (state.article != null) back()
+            return
+        }
         previousStreams.addLast(state)
         showFeed(feed)
     }
