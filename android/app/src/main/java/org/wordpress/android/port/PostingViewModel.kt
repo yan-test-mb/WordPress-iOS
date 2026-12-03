@@ -338,7 +338,7 @@ class PostingViewModel internal constructor(
     private fun selfHostedSite(posts: WordPressPosts): SiteSession {
         val metadata = posts.siteMetadata()
         return SiteSession(
-            SiteSummary(posts.siteAddress, metadata.title, posts.siteAddress),
+            SiteSummary(posts.siteAddress, metadata.title, posts.siteAddress, timeZone = metadata.timeZone),
             posts,
             preferences = posts,
             canManageSite = metadata.canManageSite,

@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -73,6 +74,7 @@ import org.wordpress.android.port.supports
 @Composable
 internal fun BlockEditorScreen(
     post: Post?,
+    siteTimeZone: ZoneId? = null,
     busy: Boolean,
     back: () -> Unit,
     save: (String, String, PostSaveOptions) -> Unit,
@@ -81,6 +83,7 @@ internal fun BlockEditorScreen(
     initialTitle: String = post?.title.orEmpty(),
     initialBody: String = post?.body.orEmpty(),
 ) {
+    val scheduleZone = siteTimeZone ?: post?.siteDateOffset ?: ZoneId.systemDefault()
     val customTypeName = customType?.name
     val hasTitle = customType.supports("title")
     val initialSettings = remember(post) { PostSettingsDraft.fromPost(post) }
@@ -530,6 +533,7 @@ internal fun BlockEditorScreen(
 
     if (showSettings) {
         PostSettingsDialog(
+            zone = scheduleZone,
             initial = publishOverrideDate?.let {
                 draft.settings.copy(status = "future", scheduledDateGmt = it)
             } ?: draft.settings,
@@ -715,6 +719,7 @@ internal fun BlockEditorScreen(
             scheduledDateGmt = publishOverrideDate ?: draft.settings.scheduledDateGmt,
         )
         PrepublishingDialog(
+            zone = scheduleZone,
             settings = confirmSettings,
             onScheduleDate = {
                 publishOverrideStatus = "future"

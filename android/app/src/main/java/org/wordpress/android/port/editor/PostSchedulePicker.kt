@@ -28,7 +28,7 @@ import java.util.TimeZone
 internal fun scheduleDateLabel(instant: Instant, zone: ZoneId): String {
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
-    val timeZone = TimeZone.getTimeZone(zone.id)
+    val timeZone = TimeZone.getTimeZone(if (zone is ZoneOffset) "GMT${zone.id.takeUnless { it == "Z" }.orEmpty()}" else zone.id)
     val date = Date.from(instant)
     val day = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, locale)
         .apply { this.timeZone = timeZone }.format(date)

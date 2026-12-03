@@ -315,6 +315,7 @@ internal fun WordPressApp(
                                 },
                                 initialTitle = draft.title,
                                 initialBody = draft.body,
+                                siteTimeZone = state.sites.firstOrNull { it.id == draft.siteId }?.timeZone,
                             )
                             return@Column
                         }
@@ -404,6 +405,7 @@ internal fun WordPressApp(
                             Screen.Edit -> key(if (state.customPostType == null) state.current?.id ?: state.demoCreationToken else null) {
                                 BlockEditorScreen(
                                     post = state.current,
+                                    siteTimeZone = state.site?.timeZone,
                                     busy = state.busy,
                                     back = posting::back,
                                     save = posting::save,
@@ -987,9 +989,7 @@ private fun Post.statusLabel(clockPreference: String?): String = when (status) {
 private fun Post.scheduledDateLabel(clockPreference: String?): String? {
     val localAsUtc = siteDate?.toInstant(ZoneOffset.UTC)
     val date = dateGmt ?: localAsUtc ?: return null
-    val offsetSeconds = localAsUtc?.let { it.epochSecond - date.epochSecond }
-        ?.takeIf { it in -64_800L..64_800L } ?: 0
-    val offset = ZoneOffset.ofTotalSeconds(offsetSeconds.toInt())
+    val offset = siteDateOffset ?: ZoneOffset.UTC
     val locale = LocalConfiguration.current.locales[0]
     val zone = TimeZone.getTimeZone(if (offset == ZoneOffset.UTC) "GMT" else "GMT${offset.id}")
     val value = Date.from(date)

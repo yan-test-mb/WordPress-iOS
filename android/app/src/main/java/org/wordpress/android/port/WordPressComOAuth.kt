@@ -75,11 +75,13 @@ internal class WordPressComOAuth(
                 val item = sites.getJSONObject(index)
                 if (item.optBoolean("is_deleted") || item.optInt("is_deleted") != 0) continue
                 val address = item.getString("URL")
+                val options = item.optJSONObject("options")
                 add(SiteSummary.wordpressCom(
                     item.getLong("ID"),
                     item.optString("name").ifBlank { address },
                     address,
                     item.optJSONObject("capabilities")?.optBoolean("edit_posts") == true,
+                    options?.let { siteTimeZone(it.optString("timezone"), it.optDouble("gmt_offset")) },
                 ))
             }
         }

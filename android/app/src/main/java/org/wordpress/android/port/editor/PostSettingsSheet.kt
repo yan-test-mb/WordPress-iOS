@@ -43,6 +43,7 @@ import org.wordpress.android.port.supports
 @Composable
 internal fun PostSettingsDialog(
     initial: PostSettingsDraft,
+    zone: ZoneId,
     customType: CustomPostType?,
     mediaRepository: MediaRepository? = null,
     onApply: (PostSettingsDraft) -> Unit,
@@ -50,7 +51,6 @@ internal fun PostSettingsDialog(
 ) {
     var draft by rememberSaveable(initial, stateSaver = postSettingsDraftSaver) { mutableStateOf(initial) }
     var pickingDate by rememberSaveable(initial) { mutableStateOf(false) }
-    val zone = ZoneId.systemDefault()
     val validationError = draft.validate()
 
     AlertDialog(
@@ -252,6 +252,7 @@ internal fun PostSettingsDialog(
 @Composable
 internal fun PrepublishingDialog(
     settings: PostSettingsDraft,
+    zone: ZoneId,
     onScheduleDate: (Instant) -> Unit,
     customType: CustomPostType?,
     mediaRepository: MediaRepository? = null,
@@ -260,7 +261,6 @@ internal fun PrepublishingDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val zone = ZoneId.systemDefault()
     var pickingDate by rememberSaveable { mutableStateOf(false) }
     val validationError = settings.validate()
     val heading = when (settings.status) {
