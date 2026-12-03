@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import org.json.JSONException
 
 internal data class MediaLibraryState(
@@ -71,6 +72,8 @@ internal class MediaLibraryViewModel(
         uploadInputs.clear()
         state = MediaLibraryState()
     }
+
+    fun mediaAuthorization(url: HttpUrl): String? = repository?.mediaAuthorization(url)
 
     fun refresh() = load(refreshing = true)
 
