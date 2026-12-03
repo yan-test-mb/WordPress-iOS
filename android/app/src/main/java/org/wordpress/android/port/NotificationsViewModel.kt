@@ -45,7 +45,7 @@ internal class NotificationsViewModel(
     var state by mutableStateOf(NotificationsState())
         private set
 
-    fun enter(isDemo: Boolean, accessToken: (() -> String)?) {
+    fun enter(isDemo: Boolean, accessToken: (() -> String)?, selectedId: String? = null) {
         val source = when {
             isDemo -> demo
             accessToken == null -> null
@@ -56,7 +56,7 @@ internal class NotificationsViewModel(
             loadGeneration++
             repository = source
             resyncAfterModeration = false
-            state = NotificationsState(available = source != null)
+            state = NotificationsState(available = source != null, selectedId = selectedId)
         }
         refresh()
     }
@@ -74,7 +74,7 @@ internal class NotificationsViewModel(
             { listWithCommentStatuses() },
             clearRecentlyRead = true,
         ) { notes ->
-            state = state.copy(notes = notes)
+            state = state.copy(notes = notes, selectedId = state.selectedId?.takeIf { id -> notes.any { it.id == id } })
         }
     }
 
