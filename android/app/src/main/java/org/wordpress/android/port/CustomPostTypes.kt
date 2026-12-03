@@ -13,6 +13,9 @@ data class CustomPostType internal constructor(
 
 internal fun CustomPostType?.supports(feature: String): Boolean = this == null || feature in features
 
+internal fun Post.matchesCustomAuthor(authorId: Long?): Boolean =
+    authorId == null || this.authorId == authorId || (id < 0 && this.authorId == null)
+
 enum class CustomPostFilter(internal val label: Int, internal val statuses: String) {
     All(R.string.custom_posts_filter_all, "any"),
     Published(R.string.custom_posts_filter_published, "publish,private"),

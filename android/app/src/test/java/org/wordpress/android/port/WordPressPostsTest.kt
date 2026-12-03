@@ -287,6 +287,36 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun customSearchUsesAllStatusesAndAuthorsWithoutChangingTheFilteredList() {
+        val queries = mutableListOf<List<String?>>()
+        val transport = transport { request ->
+            val url = request.url
+            when (url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":42}""")
+                "/wp-json/library/v1/books" -> {
+                    queries += listOf("status", "orderby", "order", "author", "search", "page").map(url::queryParameter)
+                    reply(request, 200, "[$draft]", pages = "3")
+                }
+                else -> error("Unexpected request: $url")
+            }
+        }
+        val site = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val type = CustomPostType("book", "Books", "books", "library/v1", setOf("title", "editor", "author"))
+        val mine = site.forType(type, CustomPostFilter.Drafts, authorId = site.userId)
+        assertTrue(mine.list(2, "  mystery & adventure ").hasMore)
+        mine.list(1)
+        site.forType(type, CustomPostFilter.Drafts).list(1)
+        assertEquals(
+            listOf(
+                listOf("any", "date", "desc", null, "mystery & adventure", "2"),
+                listOf("draft,pending", "modified", "desc", "42", null, "1"),
+                listOf("draft,pending", "modified", "desc", null, null, "1"),
+            ),
+            queries,
+        )
+    }
+
+    @Test
     fun titlelessCustomPostsCanBeListedOpenedAndSaved() {
         val data = JSONObject(draft).apply { remove("title") }.toString()
         val transport = transport { request ->
