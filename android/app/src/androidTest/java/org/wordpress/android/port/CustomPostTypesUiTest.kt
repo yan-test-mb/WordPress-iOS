@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -195,7 +196,7 @@ class CustomPostTypesUiTest {
         waitFor("Back to Books")
         node("An updated book").assertIsDisplayed()
         node("Back to Books").performClick()
-        node("Published").assertIsSelected()
+        compose.onNode(hasText("Published") and isSelected()).assertIsDisplayed()
         node("My Site").performClick()
         waitFor("Books")
         node("Posts").performClick()
