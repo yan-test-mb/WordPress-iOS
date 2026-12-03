@@ -782,6 +782,24 @@ class PostingUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 33)
+    fun tomorrowScheduleShortcutUsesArabicDigits() {
+        val locales = checkNotNull(instrumentation.targetContext.getSystemService(LocaleManager::class.java))
+        val previous = locales.applicationLocales
+        try {
+            openDemo()
+            click("New post")
+            locales.applicationLocales = LocaleList.forLanguageTags("ar")
+            waitFor("Draft · Public")
+            click("Draft · Public")
+            waitFor("+١ hour")
+            node("Tomorrow ٠٩:٠٠").performScrollTo().assertIsDisplayed()
+        } finally {
+            locales.applicationLocales = previous
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 33)
     fun postSettingsStatusChoicesFollowArabicLayoutDirection() {
         val locales = checkNotNull(instrumentation.targetContext.getSystemService(LocaleManager::class.java))
         val previous = locales.applicationLocales
