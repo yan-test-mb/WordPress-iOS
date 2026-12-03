@@ -22,6 +22,7 @@ data class PostingState(
     val siteLabel: String = "",
     val isDemo: Boolean = false,
     val isWordPressCom: Boolean = false,
+    val canCreatePost: Boolean = true,
     val wordPressComSites: List<WordPressComSite> = emptyList(),
     val waitingForWordPressCom: Boolean = false,
     val posts: List<Post> = emptyList(),
@@ -106,7 +107,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
             posts to posts.list(1)
         },
         update = { (posts, firstPage) ->
-            enter(posts, site.name, firstPage, demo = false, wordpressCom = true)
+            enter(posts, site.name, firstPage, demo = false, wordpressComSite = site)
         },
         onFailure = ::resetIfSignedOut,
     )
@@ -150,14 +151,21 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    private fun enter(posts: Posts, label: String, firstPage: PostPage, demo: Boolean, wordpressCom: Boolean = false) {
+    private fun enter(
+        posts: Posts,
+        label: String,
+        firstPage: PostPage,
+        demo: Boolean,
+        wordpressComSite: WordPressComSite? = null,
+    ) {
         repository = posts
         state = PostingState(
             screen = Screen.Posts,
             siteLabel = label,
             isDemo = demo,
-            isWordPressCom = wordpressCom,
-            wordPressComSites = if (wordpressCom) state.wordPressComSites else emptyList(),
+            isWordPressCom = wordpressComSite != null,
+            canCreatePost = wordpressComSite?.canEditPosts != false,
+            wordPressComSites = if (wordpressComSite != null) state.wordPressComSites else emptyList(),
             posts = firstPage.posts,
             hasMore = firstPage.hasMore,
         )
@@ -201,7 +209,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun create() {
-        if (!state.busy && state.screen == Screen.Posts) {
+        if (!state.busy && state.screen == Screen.Posts && state.canCreatePost) {
             state = state.copy(
                 screen = Screen.Edit,
                 current = null,
@@ -221,6 +229,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         val posts = repository ?: return
         if (state.busy) return
         val previous = state.current
+        if (previous == null && !state.canCreatePost) return
         val creationToken = state.demoCreationToken
         val status = when {
             publish -> "publish"

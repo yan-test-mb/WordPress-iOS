@@ -288,7 +288,9 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
             Spacer(Modifier.height(24.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Posts", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Button(posting::create, enabled = !state.busy) { Text("New post") }
+                if (state.canCreatePost) {
+                    Button(posting::create, enabled = !state.busy) { Text("New post") }
+                }
             }
             Row {
                 TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
