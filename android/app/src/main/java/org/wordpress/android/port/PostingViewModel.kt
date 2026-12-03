@@ -34,6 +34,7 @@ data class PostingState(
     val waitingForWordPressCom: Boolean = false,
     val reconnectWordPressCom: Boolean = false,
     val siteSettings: SiteSettings? = null,
+    val siteSettingsDraft: SiteSettingsDraft = SiteSettingsDraft(),
     val account: SiteAccount? = null,
     val accountEmailError: String? = null,
     val posts: List<Post> = emptyList(),
@@ -53,6 +54,7 @@ class PostingViewModel internal constructor(
     application: Application,
     private val wordPressCom: WordPressComOAuth,
     private val discoverSelfHosted: (String) -> String = { WordPressPosts.discoverSite(it) },
+    private val restoreSite: (SelfHostedCredentials) -> WordPressPosts = { WordPressPosts.restore(it) },
     private val connectToSite: (String, String, String) -> WordPressPosts = { site, username, password ->
         WordPressPosts.connect(site, username, password)
     },
@@ -117,7 +119,10 @@ class PostingViewModel internal constructor(
     var appearance by mutableStateOf(AppAppearance.fromPreference(appPreferences.getString("appearance", null)))
         private set
 
-    internal fun restoreSavedConnections() {
+    internal fun restoreSavedConnections(
+        settingsSite: String? = null,
+        settingsDraft: SiteSettingsDraft = SiteSettingsDraft(),
+    ) {
         if (restoredConnections) return
         restoredConnections = true
         val startupWork = activeWork
@@ -125,8 +130,9 @@ class PostingViewModel internal constructor(
         viewModelScope.launch {
             startupWork?.join()
             if (selfHostedSession.hasCredentials()) {
-                restoreSelfHosted(selectSelfHosted)
+                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft)
                 activeWork?.join()
+                if (state.screen == Screen.SiteSettings) loadSiteSettings()
             }
             restoreWordPressCom()
         }
@@ -155,7 +161,7 @@ class PostingViewModel internal constructor(
         }
         when (state.screen) {
             Screen.Posts -> if (state.posts.any(Post::hasOfflineChanges)) loadPosts()
-            Screen.Preview -> state.current?.takeIf(Post::hasOfflineChanges)?.let { open(it.id) }
+            Screen.Preview -> state.current?.takeIf(Post::hasOfflineChanges)?.let { open(it.id, openResolver = false) }
             Screen.Dashboard -> {
                 val posts = activeSession?.posts ?: return
                 if (posts.offlineEditsKey != null) work(load = {
@@ -275,11 +281,11 @@ class PostingViewModel internal constructor(
         )
     }
 
-    private fun restoreSelfHosted(select: Boolean) = work(
+    private fun restoreSelfHosted(select: Boolean, settingsSite: String?, settingsDraft: SiteSettingsDraft) = work(
         reconnectOnRejection = select,
         load = {
             selfHostedSession.read()?.let { credentials ->
-                val restored = WordPressPosts.restore(credentials)
+                val restored = restoreSite(credentials)
                 var posts = restored
                 val firstPage = if (select) runCatching {
                     posts = credentials.verifyAccount(restored, selfHostedSession::save)
@@ -294,6 +300,9 @@ class PostingViewModel internal constructor(
                 savedSelfHostedId = session.summary.id
                 if (select) {
                     addSite(session)
+                    if (session.summary.id == settingsSite && session.canManageSite) {
+                        state = state.copy(screen = Screen.SiteSettings, siteSettingsDraft = settingsDraft)
+                    }
                     firstPage?.getOrThrow()
                 } else {
                     sessions.put(session)
@@ -420,13 +429,17 @@ class PostingViewModel internal constructor(
         work(preferences::settings) { updateSiteSettings(session, it) }
     }
 
+    fun editSiteSettings(draft: SiteSettingsDraft) {
+        state = state.copy(siteSettingsDraft = draft)
+    }
+
     fun saveSiteSettings(updated: SiteSettings) {
         val session = activeSession ?: return
         val preferences = session.preferences ?: return
         val previous = state.siteSettings ?: return
         work({ preferences.saveSettings(previous, updated) }) {
             updateSiteSettings(session, it)
-            state = state.copy(screen = Screen.Dashboard, siteSettings = null)
+            state = state.copy(screen = Screen.Dashboard, siteSettings = null, siteSettingsDraft = SiteSettingsDraft())
         }
     }
 
@@ -467,13 +480,15 @@ class PostingViewModel internal constructor(
         loadPosts()
     }
 
+    internal fun currentMediaRepository(): MediaRepository? = when (val posts = activeSession?.posts) {
+        is WordPressPosts -> posts.mediaRepository()
+        is DemoPosts -> demoMedia
+        else -> null
+    }
+
     fun openMedia() {
         if (state.screen != Screen.Posts || state.busy) return
-        val media = when (val posts = activeSession?.posts) {
-            is WordPressPosts -> posts.mediaRepository()
-            is DemoPosts -> demoMedia
-            else -> return
-        }
+        val media = currentMediaRepository() ?: return
         showMedia(media)
     }
 
@@ -556,7 +571,6 @@ class PostingViewModel internal constructor(
                     page = loadedPage,
                     posts = listed,
                     hasMore = result.hasMore,
-                    conflict = conflicts.firstOrNull(),
                     postConflicts = state.postConflicts.filterKeys { id ->
                         listed.any { it.id == id && it.hasOfflineChanges }
                     } + conflicts.associateBy { it.local.id },
@@ -565,13 +579,19 @@ class PostingViewModel internal constructor(
         )
     }
 
-    fun open(id: Long) {
+    fun open(id: Long) = open(id, openResolver = true)
+
+    private fun open(id: Long, openResolver: Boolean) {
         val posts = activeSession?.posts ?: return
         work(
             load = { offline.open(posts, id) },
             update = { (post, conflict) ->
-                showPost(post, id)
-                updateConflict(id, post, conflict)
+                if (conflict != null && openResolver) {
+                    state = state.copy(posts = updatedPosts(post, id))
+                } else {
+                    showPost(post, id)
+                }
+                updateConflict(id, post, conflict, openResolver)
             },
         )
     }
@@ -619,7 +639,7 @@ class PostingViewModel internal constructor(
             },
             update = { (saved, conflict) ->
                 showPost(saved, previous?.id ?: saved.id)
-                updateConflict(previous?.id ?: saved.id, saved, conflict)
+                updateConflict(previous?.id ?: saved.id, saved, conflict, openResolver = false)
             },
         )
     }
@@ -636,13 +656,13 @@ class PostingViewModel internal constructor(
         }
     }
 
-    private fun updateConflict(id: Long, post: Post, conflict: PostConflict?) {
+    private fun updateConflict(id: Long, post: Post, conflict: PostConflict?, openResolver: Boolean) {
         val conflicts = when {
             conflict != null -> state.postConflicts + (id to conflict)
             !post.hasOfflineChanges -> state.postConflicts - id
             else -> state.postConflicts
         }
-        state = state.copy(conflict = conflict, postConflicts = conflicts)
+        state = state.copy(conflict = conflict.takeIf { openResolver }, postConflicts = conflicts)
     }
 
     fun retryPost(id: Long) {
@@ -651,13 +671,13 @@ class PostingViewModel internal constructor(
             load = { offline.open(posts, id) },
             update = { (post, conflict) ->
                 state = state.copy(posts = updatedPosts(post, id))
-                updateConflict(id, post, conflict)
+                updateConflict(id, post, conflict, openResolver = true)
             },
         )
     }
 
     fun cancelConflict() {
-        if (!state.busy) state = state.copy(conflict = null, error = null)
+        if (!state.busy) state = state.copy(screen = Screen.Posts, current = null, conflict = null, error = null)
     }
 
     fun resolveConflict(keepLocal: Boolean) {
@@ -666,8 +686,14 @@ class PostingViewModel internal constructor(
         work(
             load = { offline.resolve(posts, conflict, keepLocal) },
             update = { result ->
-                if (result.conflict == null) showPost(result.post, conflict.local.id)
-                updateConflict(conflict.local.id, result.post, result.conflict)
+                if (result.conflict == null) {
+                    state = state.copy(
+                        screen = Screen.Posts,
+                        current = null,
+                        posts = updatedPosts(result.post, conflict.local.id),
+                    )
+                }
+                updateConflict(conflict.local.id, result.post, result.conflict, openResolver = true)
             },
         )
     }
@@ -705,6 +731,7 @@ class PostingViewModel internal constructor(
                 page = 1,
                 hasMore = false,
                 siteSettings = null,
+                siteSettingsDraft = SiteSettingsDraft(),
                 error = null,
             )
             Screen.Reconnect -> if (state.sites.isNotEmpty()) PostingState(

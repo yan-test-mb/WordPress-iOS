@@ -13,6 +13,7 @@ internal fun Post.offlineSettings() = PostSaveOptions(
     commentStatus = commentStatus,
     pingStatus = pingStatus,
     password = password,
+    featuredMediaId = featuredMediaId,
 )
 
 internal fun PostSaveOptions.changesFrom(previous: PostSaveOptions): PostSaveOptions {
@@ -29,6 +30,7 @@ internal fun PostSaveOptions.changesFrom(previous: PostSaveOptions): PostSaveOpt
         commentStatus = commentStatus.takeUnless { it == previous.commentStatus },
         pingStatus = pingStatus.takeUnless { it == previous.pingStatus },
         password = password.takeUnless { it == previous.password },
+        featuredMediaId = featuredMediaId.takeUnless { it == (previous.featuredMediaId ?: 0L) },
     )
 }
 
@@ -43,6 +45,7 @@ internal fun PostSaveOptions.overlay(newer: PostSaveOptions) = PostSaveOptions(
     commentStatus = newer.commentStatus ?: commentStatus,
     pingStatus = newer.pingStatus ?: pingStatus,
     password = newer.password ?: password,
+    featuredMediaId = newer.featuredMediaId ?: featuredMediaId,
 )
 
 internal fun PostSaveOptions.encode(): JSONObject = JSONObject()
@@ -56,6 +59,7 @@ internal fun PostSaveOptions.encode(): JSONObject = JSONObject()
     .put("commentStatus", commentStatus)
     .put("pingStatus", pingStatus)
     .put("password", password)
+    .put("featuredMediaId", featuredMediaId)
 
 internal fun JSONObject.decodePostOptions() = PostSaveOptions(
     status = optionalString("status"),
@@ -68,6 +72,7 @@ internal fun JSONObject.decodePostOptions() = PostSaveOptions(
     commentStatus = optionalString("commentStatus"),
     pingStatus = optionalString("pingStatus"),
     password = optionalString("password"),
+    featuredMediaId = if (isNull("featuredMediaId") || !has("featuredMediaId")) null else getLong("featuredMediaId"),
 )
 
 internal fun JSONObject.optionalString(key: String): String? = if (isNull(key)) null else getString(key)

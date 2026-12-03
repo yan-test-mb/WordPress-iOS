@@ -99,6 +99,9 @@ import org.wordpress.android.port.editor.BlockEditorScreen
 private const val DEMO_SCREEN = "demoScreen"
 private const val DEMO_POST_ID = "demoPostId"
 private const val DEMO_CREATION_TOKEN = "demoCreationToken"
+private const val SITE_SETTINGS_ID = "siteSettingsId"
+private const val SITE_SETTINGS_TITLE = "siteSettingsTitle"
+private const val SITE_SETTINGS_TAGLINE = "siteSettingsTagline"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
@@ -115,7 +118,12 @@ class MainActivity : ComponentActivity() {
             }
         }
         handleWordPressComCallback(intent)
-        posting.restoreSavedConnections()
+        val settingsSite = savedInstanceState?.getString(SITE_SETTINGS_ID)
+        val settingsDraft = SiteSettingsDraft(
+            title = savedInstanceState?.getString(SITE_SETTINGS_TITLE),
+            tagline = savedInstanceState?.getString(SITE_SETTINGS_TAGLINE),
+        )
+        posting.restoreSavedConnections(settingsSite, settingsDraft)
         setContent {
             val dark = when (posting.appearance) {
                 AppAppearance.System -> isSystemInDarkTheme()
@@ -166,6 +174,11 @@ class MainActivity : ComponentActivity() {
             outState.putString(DEMO_SCREEN, state.screen.name)
             state.current?.let { outState.putLong(DEMO_POST_ID, it.id) }
             state.demoCreationToken?.let { outState.putString(DEMO_CREATION_TOKEN, it) }
+        }
+        if (state.screen == Screen.SiteSettings) {
+            outState.putString(SITE_SETTINGS_ID, state.site?.id)
+            outState.putString(SITE_SETTINGS_TITLE, state.siteSettingsDraft.title)
+            outState.putString(SITE_SETTINGS_TAGLINE, state.siteSettingsDraft.tagline)
         }
     }
 }
@@ -294,7 +307,13 @@ internal fun WordPressApp(
                             Screen.Stats -> StatsScreen(posting.statsSource, posting::back, posting::reconnectFromStats)
                             Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit, clockPreference)
                             Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
-                                BlockEditorScreen(state.current, state.busy, posting::back, posting::save)
+                                BlockEditorScreen(
+                                    post = state.current,
+                                    busy = state.busy,
+                                    back = posting::back,
+                                    save = posting::save,
+                                    mediaRepository = posting.currentMediaRepository(),
+                                )
                             }
                         }
                     }
