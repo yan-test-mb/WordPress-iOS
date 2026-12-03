@@ -298,14 +298,10 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                 val items = state.items.filter { it.id in state.selection }
                 val count = items.size
                 val enabled = count > 0 && !state.busy && !sharing
-                Row(
+                Column(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    TextButton(onClick = { confirmBulkDelete = true }, enabled = enabled) {
-                        Text(stringResource(R.string.media_delete))
-                    }
                     Text(
                         if (count == 0) stringResource(R.string.media_select_items)
                         else pluralStringResource(
@@ -313,25 +309,27 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                             else R.plurals.media_selected_count,
                             count, count,
                         ),
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
-                    TextButton(onClick = {
-                        sharing = true
-                        shareFailed = false
-                        scope.launch {
-                            try {
-                                context.startActivity(Intent.createChooser(MediaShare.prepare(context, items, library::mediaAuthorization), null))
-                            } catch (error: CancellationException) {
-                                throw error
-                            } catch (_: Exception) {
-                                shareFailed = true
-                            } finally {
-                                sharing = false
-                            }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = { confirmBulkDelete = true }, enabled = enabled) {
+                            Text(stringResource(R.string.media_delete))
                         }
-                    }, enabled = enabled) { Text(stringResource(R.string.media_share)) }
+                        TextButton(onClick = {
+                            sharing = true
+                            shareFailed = false
+                            scope.launch {
+                                try {
+                                    context.startActivity(Intent.createChooser(MediaShare.prepare(context, items, library::mediaAuthorization), null))
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (_: Exception) {
+                                    shareFailed = true
+                                } finally {
+                                    sharing = false
+                                }
+                            }
+                        }, enabled = enabled) { Text(stringResource(R.string.media_share)) }
+                    }
                 }
             }
         } else {
