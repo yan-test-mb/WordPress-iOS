@@ -936,6 +936,32 @@ class PostingUiTest {
     }
 
     @Test
+    fun searchHighlightsMatchingTermsInTitleAndExcerpt() {
+        check(instrumentation.targetContext.getSharedPreferences("demo", 0).edit().putString(
+            "posts",
+            """[{"id":1,"title":"Café &amp; bakery","body":"","status":"publish","excerpt":"<p>Visit the cafe bakery.</p>"}]""",
+        ).commit())
+        openDemo()
+        click("Search")
+        compose.onNode(hasSetTextAction()).performTextReplacement("CAFE BAKERY")
+        waitFor("Café & bakery")
+        hideKeyboard()
+        capturePostRegressionScreenshot("post-search-highlights")
+
+        fun highlightedWords(text: String): List<String> {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text, useUnmergedTree = true)
+                .assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val rendered = layouts.single().layoutInput.text
+            return rendered.spanStyles.filter { it.item.background != androidx.compose.ui.graphics.Color.Unspecified }
+                .map { rendered.substring(it.start, it.end) }
+        }
+        assertEquals(listOf("Café", "bakery"), highlightedWords("Café & bakery"))
+        assertEquals(listOf("cafe bakery"), highlightedWords("Visit the cafe bakery."))
+    }
+
+    @Test
     fun searchFiltersPostsSurvivesOpeningAResultAndCancelRestoresTheList() {
         openDemo()
         click("Search")
@@ -1259,6 +1285,13 @@ class PostingUiTest {
             throw AssertionError("Timed out waiting for \"$text\".\n${compose.onRoot().printToString(maxDepth = 4)}", failure)
         }
     }
+}
+
+internal fun capturePostRegressionScreenshot(name: String) {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    if (InstrumentationRegistry.getArguments().getString("capturePostRegressionScreenshots") != "true") return
+    val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+    check(UiDevice.getInstance(instrumentation).takeScreenshot(File(directory, "$name.png")))
 }
 
 internal fun captureSignInScreenshot(name: String) {

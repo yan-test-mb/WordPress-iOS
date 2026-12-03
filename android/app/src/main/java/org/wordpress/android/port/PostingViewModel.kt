@@ -1042,11 +1042,16 @@ class PostingViewModel internal constructor(
             load = { offline.resolve(posts, conflict, keepLocal) },
             update = { result ->
                 if (result.conflict == null) {
+                    val search = state.search
                     state = state.copy(
                         screen = Screen.Posts,
                         current = null,
                         posts = updatedPosts(result.post, conflict.local.id),
+                        search = search?.copy(results = search.results.map { post ->
+                            if (post.id == conflict.local.id) result.post else post
+                        }),
                     )
+                    search?.takeIf(PostSearch::active)?.let { runSearch(it.term, page = 1, delayMs = 0) }
                 }
                 updateConflict(conflict.local.id, result.post, result.conflict, openResolver = true)
             },

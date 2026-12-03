@@ -213,6 +213,26 @@ class OfflinePostingUiTest {
     }
 
     @Test
+    fun resolvingConflictFromSearchUpdatesTitleAndClearsOfflineBadge() {
+        refreshConflict()
+        click("Search")
+        val searchField = compose.onNode(hasSetTextAction())
+        searchField.performTextReplacement("edit")
+        waitFor(localTitle)
+        hideKeyboard()
+        assertConflictInList()
+        click(localTitle)
+        waitFor("Resolve Conflict")
+        node("Another device").performScrollTo().performClick()
+        click("Save")
+        waitForNode("enabled New post", hasText("New post") and isEnabled())
+        compose.onNode(hasSetTextAction() and hasText("edit")).assertExists()
+        capturePostRegressionScreenshot("post-search-resolved-conflict")
+        assertResolvedInList("Web edit")
+        node(localTitle).assertDoesNotExist()
+    }
+
+    @Test
     fun cancelLeavesOfflineChangesAndCanResolveLater() {
         openConflictFromRefresh()
         click("Cancel")
@@ -398,7 +418,7 @@ class OfflinePostingUiTest {
         @Volatile var uploads = 0
         @Volatile var server = Post(7, "Original title", "Original body", modifiedGmt = Instant.parse("2025-06-01T09:00:00Z"))
 
-        override fun list(page: Int, search: String) = PostPage(listOf(online { server }))
+        override fun list(page: Int, search: String) = PostPage(listOf(online { server }).filter { it.matchesSearch(search) })
         override fun open(id: Long) = online { server.also { check(it.id == id) } }
         override fun save(previous: Post?, title: String, body: String, status: String?) = online {
             uploads++

@@ -5,6 +5,9 @@ import android.app.Application
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -25,6 +28,9 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.IOException
+import java.time.Instant
+import java.util.Date
+import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -45,6 +51,62 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SelfHostedSessionUiTest {
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun scheduledPostShowsTheSiteTimeInListPreviewAndSettings() {
+        val post = """{"id":42,"status":"future","date_gmt":"2099-06-01T16:30:00",
+            "title":{"raw":"Site time example","rendered":"Site time example"},"content":{"raw":"","rendered":""}}"""
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = when (request.url.encodedPath) {
+                "/wp-json/wp/v2/posts" -> "[$post]"
+                "/wp-json/wp/v2/posts/42" -> post
+                "/wp-json/wp/v2/settings" -> """{"title":"Sydney site","timezone":"Australia/Sydney"}"""
+                "/wp-json/wp/v2/types" -> "{}"
+                "/wp-json/wp/v2/users/me" -> """{"id":1,"capabilities":{}}"""
+                else -> error("Unexpected route: ${request.url.encodedPath}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        withRestoredSession(transport) {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val locale = context.resources.configuration.locales[0]
+            val date = Date.from(Instant.parse("2099-06-01T16:30:00Z"))
+            val zone = TimeZone.getTimeZone("Australia/Sydney")
+            val time = android.text.format.DateFormat.getTimeFormat(context)
+                .apply { timeZone = zone }.format(date)
+            val day = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, locale)
+                .apply { timeZone = zone }.format(date)
+            val label = android.icu.text.RelativeDateTimeFormatter.getInstance(locale).combineDateAndTime(day, time)
+            fun String.withNormalizedSpaces() = map { if (it.isWhitespace()) ' ' else it }.joinToString("")
+            val scheduled = SemanticsMatcher("Scheduled label showing $label") { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any {
+                    it.text.withNormalizedSpaces() == "Scheduled · $label".withNormalizedSpaces()
+                } == true
+            }
+
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("Site time example")
+            capturePostRegressionScreenshot("post-site-time-list")
+            val listShowsSiteTime = compose.onAllNodes(scheduled).fetchSemanticsNodes().isNotEmpty()
+            compose.onNodeWithText("Site time example").performClick()
+            waitFor("Edit post")
+            capturePostRegressionScreenshot("post-site-time-preview")
+            val previewShowsSiteTime = compose.onAllNodes(scheduled).fetchSemanticsNodes().isNotEmpty()
+            compose.onNodeWithText("Edit post").performClick()
+            compose.onNodeWithText("More").performScrollTo().performClick()
+            compose.onNodeWithText("Post Settings").performClick()
+            waitFor(label)
+            compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+            capturePostRegressionScreenshot("post-site-time-settings")
+
+            assertTrue("The post list should show the site time $time", listShowsSiteTime)
+            assertTrue("The preview should show the site time $time", previewShowsSiteTime)
+        }
+    }
 
     @Test
     fun backAndRelaunchKeepConnectionUntilDisconnected() {
