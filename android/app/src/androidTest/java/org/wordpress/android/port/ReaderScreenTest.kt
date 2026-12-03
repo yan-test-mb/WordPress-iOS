@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -35,6 +36,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -192,6 +194,14 @@ class ReaderScreenTest {
         compose.runOnIdle {
             val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
             assertEquals(url, clipboard?.primaryClip?.getItemAt(0)?.text)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val clipboardPreview = By.res("com.android.systemui", "clipboard_preview")
+            device.wait(Until.findObject(clipboardPreview), 2_000)?.let {
+                device.findObject(By.text("Example article")).click()
+                check(device.wait(Until.gone(clipboardPreview), 2_000))
+            }
         }
     }
 
