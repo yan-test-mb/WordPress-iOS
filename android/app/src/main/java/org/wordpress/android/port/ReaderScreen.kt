@@ -1,0 +1,299 @@
+package org.wordpress.android.port
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.text.HtmlCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+@Composable
+internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToken: String? = null) {
+    LaunchedEffect(reader, accessToken) { reader.start(accessToken) }
+    val state = reader.state
+    val back = { if (state.article == null) close() else if (!state.updating) reader.back() }
+    BackHandler(onBack = back)
+    val feedScroll = key(state.feed) { rememberLazyListState() }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(back, enabled = !state.updating) { Text("Back") }
+            Text(
+                "Reader",
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            if (state.article == null && (state.feed != ReaderFeed.Saved || state.signedIn)) {
+                TextButton({ reader.load() }, enabled = !state.loading) { Text("Refresh") }
+            }
+        }
+        HorizontalDivider()
+        val article = state.article
+        if (article != null) {
+            ReaderArticle(article, state, reader)
+        } else {
+            ReaderFeedPicker(state.feed, reader::select)
+            if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            LazyColumn(state = feedScroll, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (state.error != null) {
+                    item { Text(state.error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+                } else if (!state.loading && state.posts.isEmpty()) {
+                    item {
+                        Text(
+                            when (state.feed) {
+                                ReaderFeed.Saved -> if (state.signedIn) "No saved articles."
+                                    else "No saved articles. Save an article to read it on this device."
+                                ReaderFeed.Liked -> "You haven’t liked any articles yet."
+                                ReaderFeed.Following -> "No articles from followed sites yet."
+                                else -> "No articles found."
+                            },
+                            Modifier.padding(16.dp),
+                        )
+                    }
+                }
+                items(state.posts, key = ReaderPost::key) { post ->
+                    ReaderCard(post) { reader.open(post) }
+                }
+                if (state.next != null) {
+                    item {
+                        TextButton({ reader.load(more = true) }, Modifier.padding(horizontal = 8.dp), enabled = !state.loading) {
+                            Text("Load more")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderFeedPicker(feed: ReaderFeed, select: (ReaderFeed) -> Unit) {
+    var showTags by rememberSaveable { mutableStateOf(feed is ReaderFeed.Tag) }
+    var tag by rememberSaveable { mutableStateOf((feed as? ReaderFeed.Tag)?.slug.orEmpty()) }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for ((label, stream) in listOf(
+            "Discover" to ReaderFeed.Discover, "Following" to ReaderFeed.Following,
+            "Liked" to ReaderFeed.Liked, "Saved" to ReaderFeed.Saved,
+        )) {
+            FilterChip(!showTags && feed == stream, { showTags = false; select(stream) }, { Text(label) })
+        }
+        FilterChip(showTags, { showTags = !showTags }, { Text("Tags") })
+    }
+    if (showTags) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                tag, { tag = it }, Modifier.weight(1f),
+                label = { Text("Tag (e.g. photography)") }, singleLine = true,
+            )
+            TextButton(
+                { select(ReaderFeed.Tag(tag.trim().lowercase().replace(Regex("\\s+"), "-"))) },
+                enabled = tag.isNotBlank(),
+            ) { Text("Browse") }
+        }
+    }
+}
+
+@Composable
+private fun ReaderCard(post: ReaderPost, open: () -> Unit) {
+    Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clickable(role = Role.Button, onClick = open)) {
+        ReaderImage(post.image)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(readerText(post.siteNameHtml), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text(
+                readerText(post.titleHtml).ifBlank { "Untitled article" },
+                style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis,
+            )
+            if (post.excerptHtml.isNotBlank()) {
+                Text(readerText(post.excerptHtml), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            ReaderByline(post)
+        }
+    }
+}
+
+@Composable
+private fun ReaderByline(post: ReaderPost) {
+    if (post.authorNameHtml.isNotBlank()) {
+        Text("By ${readerText(post.authorNameHtml)}", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderViewModel) {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(readerText(post.siteNameHtml), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text(readerText(post.titleHtml).ifBlank { "Untitled article" }, style = MaterialTheme.typography.headlineSmall,
+                maxLines = 4, overflow = TextOverflow.Ellipsis)
+            ReaderByline(post)
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
+            val canUpdate = state.signedIn && !state.updating && !state.loadingArticle
+            if (post.canLike) TextButton({ reader.toggleLike(post) }, enabled = canUpdate) {
+                Text(if (post.liked) "Unlike (${post.likeCount})" else "Like (${post.likeCount})")
+            }
+            if (post.canFollow) TextButton({ reader.toggleFollow(post) }, enabled = canUpdate) {
+                Text(if (post.following) "Unfollow site" else "Follow site")
+            }
+            if (state.signedIn || !post.isPrivate) TextButton(
+                { reader.toggleSave(post) },
+                enabled = !state.updating && !state.loadingArticle && (!state.signedIn || state.accountKeys != null),
+            ) {
+                Text(if (state.isSaved(post)) "Remove save" else "Save")
+            }
+            if (webUrl(post.url)) TextButton({ openReaderLink(context, post.url) }) { Text("Open original") }
+        }
+        if (!state.signedIn && (post.canLike || post.canFollow)) {
+            Text("Sign in to WordPress.com to like or follow.", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                style = MaterialTheme.typography.bodySmall)
+        }
+        if (state.loadingArticle || state.updating) LinearProgressIndicator(Modifier.fillMaxWidth())
+        state.articleError?.let {
+            Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+        }
+        val content = post.contentHtml.ifBlank { post.excerptHtml }
+        if (content.isNotBlank()) ReaderArticleBody(post, content, Modifier.fillMaxWidth().weight(1f))
+        else if (!state.loadingArticle) Text("No article content is available.", Modifier.padding(16.dp))
+    }
+}
+
+@Composable
+private fun ReaderArticleBody(post: ReaderPost, content: String, modifier: Modifier) {
+    key(post.key, content) {
+        AndroidView(
+            modifier = modifier,
+            factory = { context ->
+                WebView(context).apply {
+                    settings.javaScriptEnabled = false
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                            if (request.isForMainFrame && request.hasGesture()) openReaderLink(context, request.url.toString())
+                            return true
+                        }
+                    }
+                    loadDataWithBaseURL(
+                        post.url.takeIf(::webUrl),
+                        """<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+                        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+                        <style>body { overflow-wrap: anywhere; margin: 16px; font: 18px/1.55 serif; color: #162332; }
+                        img, video { max-width: 100%; height: auto; } figure { margin: 16px 0; }
+                        pre, table { max-width: 100%; overflow: auto; } a { color: #145da0; }</style>
+                        </head><body>$content</body></html>""",
+                        "text/html", "UTF-8", null,
+                    )
+                }
+            },
+            onRelease = { it.destroy() },
+        )
+    }
+}
+
+@Composable
+private fun ReaderImage(url: String) {
+    val image by produceState<ImageBitmap?>(null, url) {
+        value = null
+        val source = url.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return@produceState
+        value = withContext(Dispatchers.IO) {
+            try {
+                readerImages.newCall(Request.Builder().url(source).build()).execute().use { response ->
+                    val body = response.body ?: return@use null
+                    if (!response.isSuccessful || body.source().request(4L * 1024 * 1024 + 1)) return@use null
+                    val bytes = body.source().readByteArray()
+                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                    if (options.outWidth <= 0 || options.outHeight <= 0) return@use null
+                    options.inJustDecodeBounds = false
+                    options.inSampleSize = 1
+                    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 1024) options.inSampleSize *= 2
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+    image?.let {
+        Image(it, contentDescription = null, Modifier.fillMaxWidth().height(164.dp), contentScale = ContentScale.Crop)
+    }
+}
+
+private val readerImages = OkHttpClient.Builder().followSslRedirects(false).build()
+
+private fun readerText(html: String): String = HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+
+private fun webUrl(url: String): Boolean = url.toHttpUrlOrNull()?.let { it.username.isEmpty() && it.password.isEmpty() } == true
+
+private fun openReaderLink(context: Context, url: String) {
+    if (!webUrl(url)) return
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+    } catch (_: ActivityNotFoundException) {
+        return
+    }
+}

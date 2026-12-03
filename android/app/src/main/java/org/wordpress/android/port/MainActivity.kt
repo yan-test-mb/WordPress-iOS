@@ -60,11 +60,12 @@ import androidx.core.text.HtmlCompat
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
+    private val reader by viewModels<ReaderViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { WordPressApp(posting) }
+        setContent { WordPressApp(posting, reader) }
     }
 }
 
@@ -80,8 +81,9 @@ private val WordPressColors = lightColorScheme(
 )
 
 @Composable
-private fun WordPressApp(posting: PostingViewModel) {
+private fun WordPressApp(posting: PostingViewModel, reader: ReaderViewModel) {
     val state = posting.state
+    var showReader by rememberSaveable { mutableStateOf(false) }
     MaterialTheme(colorScheme = WordPressColors) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(
@@ -89,7 +91,12 @@ private fun WordPressApp(posting: PostingViewModel) {
                 contentAlignment = Alignment.TopCenter,
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
-                    AppHeader(state)
+                    if (showReader) {
+                        ReaderScreen(reader, close = { showReader = false })
+                        return@Column
+                    }
+                    val canOpenReader = !state.busy && (state.screen == Screen.Connect || state.screen == Screen.Posts)
+                    AppHeader(state, onReader = if (canOpenReader) ({ showReader = true }) else null)
                     if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     state.error?.let {
                         Text(
@@ -111,13 +118,13 @@ private fun WordPressApp(posting: PostingViewModel) {
             }
         }
     }
-    BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.busy && state.screen != Screen.Edit) {
+    BackHandler(!showReader && (state.screen == Screen.Posts || state.screen == Screen.Preview || state.busy && state.screen != Screen.Edit)) {
         posting.back()
     }
 }
 
 @Composable
-private fun AppHeader(state: PostingState) {
+private fun AppHeader(state: PostingState, onReader: (() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -140,6 +147,7 @@ private fun AppHeader(state: PostingState) {
                 Text("Demo", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
             }
         }
+        if (onReader != null) TextButton(onReader) { Text("Reader") }
     }
     HorizontalDivider()
 }

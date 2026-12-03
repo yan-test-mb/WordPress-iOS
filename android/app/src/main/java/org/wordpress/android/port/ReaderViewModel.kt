@@ -1,0 +1,223 @@
+package org.wordpress.android.port
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+
+internal data class ReaderState(
+    val feed: ReaderFeed = ReaderFeed.Discover,
+    val posts: List<ReaderPost> = emptyList(),
+    val next: String? = null,
+    val article: ReaderPost? = null,
+    val loading: Boolean = false,
+    val loadingArticle: Boolean = false,
+    val updating: Boolean = false,
+    val signedIn: Boolean = false,
+    val error: String? = null,
+    val articleError: String? = null,
+    val savedKeys: Set<String> = emptySet(),
+    val accountKeys: Set<ReaderSaveKey>? = null,
+) {
+    fun accountSaveKey(post: ReaderPost): ReaderSaveKey? {
+        val keys = accountKeys.orEmpty()
+        return listOf(post.saveKey, ReaderSaveKey.Item(post.feedItemId), ReaderSaveKey.Url(post.url))
+            .firstOrNull { it in keys }
+    }
+
+    fun isSaved(post: ReaderPost): Boolean = if (signedIn) {
+        accountSaveKey(post) != null
+    } else {
+        post.key in savedKeys
+    }
+}
+
+internal class ReaderViewModel(application: Application) : AndroidViewModel(application) {
+    private val api = ReaderApi()
+    private val preferences = application.getSharedPreferences("reader_saved_posts", 0)
+    private var saved = runCatching {
+        JSONArray(preferences.getString("posts", "[]")).objects().mapNotNull(ReaderPost::fromJson)
+    }.getOrDefault(emptyList())
+    private var token: String? = null
+    private var initialized = false
+    private var feedJob: Job? = null
+    private var articleJob: Job? = null
+    private var actionJob: Job? = null
+
+    var state by mutableStateOf(ReaderState(savedKeys = saved.map(ReaderPost::key).toSet()))
+        private set
+
+    fun start(accessToken: String?) {
+        val nextToken = accessToken?.takeIf(String::isNotBlank)
+        if (initialized && token == nextToken) return
+        initialized = true
+        token = nextToken
+        actionJob?.cancel()
+        state = state.copy(updating = false, signedIn = token != null, accountKeys = null)
+        select(state.feed)
+    }
+
+    fun select(feed: ReaderFeed) {
+        articleJob?.cancel()
+        state = state.copy(feed = feed, posts = emptyList(), next = null, article = null, loadingArticle = false)
+        load()
+    }
+
+    fun load(more: Boolean = false) {
+        if (more && (state.next == null || state.loading)) return
+        feedJob?.cancel()
+        val feed = state.feed
+        if (feed == ReaderFeed.Saved && token == null) {
+            state = state.copy(posts = saved, next = null, loading = false, error = null)
+            return
+        }
+        if (feed.requiresAccount && token == null) {
+            state = state.copy(loading = false, error = ReaderSignInRequired().message)
+            return
+        }
+        val accessToken = token
+        val cursor = if (more) state.next else null
+        state = state.copy(loading = true, error = null)
+        feedJob = viewModelScope.launch {
+            try {
+                val page = withContext(Dispatchers.IO) { api.page(feed, accessToken, cursor) }
+                val posts = if (more) state.posts + page.posts else page.posts
+                state = state.copy(loading = false, posts = posts.distinctBy(ReaderPost::key), next = page.next)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                state = state.copy(loading = false, error = error.readerMessage("Couldn’t load this feed. Try again."))
+            }
+        }
+    }
+
+    fun open(post: ReaderPost) {
+        articleJob?.cancel()
+        val accessToken = token
+        state = state.copy(article = post, articleError = null, loadingArticle = false)
+        val needsArticle = post.contentHtml.isBlank() || post.useExcerpt ||
+            (state.feed == ReaderFeed.Saved && accessToken != null)
+        val needsKeys = accessToken != null && state.accountKeys == null
+        if (!needsArticle && !needsKeys) return
+        state = state.copy(loadingArticle = true)
+        articleJob = viewModelScope.launch {
+            try {
+                if (needsKeys) {
+                    val keys = withContext(Dispatchers.IO) { api.savedKeys(accessToken) }
+                    state = state.copy(accountKeys = keys)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                state = state.copy(articleError = error.readerMessage("Couldn’t load your saved articles."))
+            }
+            try {
+                if (needsArticle) {
+                    val article = withContext(Dispatchers.IO) { api.detail(post, accessToken) }
+                    state = state.copy(article = article.copy(contentHtml = article.contentHtml.ifBlank { post.contentHtml }))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                state = state.copy(articleError =
+                    error.readerMessage("Couldn’t load the full article. You can try opening the original."))
+            }
+            state = state.copy(loadingArticle = false)
+        }
+    }
+
+    fun back() {
+        articleJob?.cancel()
+        state = state.copy(article = null, loadingArticle = false, articleError = null)
+    }
+
+    fun toggleSave(post: ReaderPost) {
+        if (state.signedIn) {
+            if (state.accountKeys == null) return
+            updateArticle { accessToken ->
+                val savedKey = state.accountSaveKey(post)
+                val save = savedKey == null
+                val key = withContext(Dispatchers.IO) { api.setSaved(savedKey ?: post.saveKey, save, accessToken) }
+                val keys = state.accountKeys.orEmpty()
+                state = state.copy(
+                    accountKeys = if (save) keys + key else keys - setOfNotNull(key, savedKey),
+                    posts = if (!save && state.feed == ReaderFeed.Saved) {
+                        state.posts.filterNot { it.key == post.key }
+                    } else state.posts,
+                )
+            }
+            return
+        }
+        if (post.isPrivate) return
+        saved = if (post.key in state.savedKeys) saved.filterNot { it.key == post.key }
+        else listOf(post.copy(liked = false, following = false)) + saved
+        preferences.edit().putString("posts", JSONArray(saved.map(ReaderPost::toJson)).toString()).apply()
+        state = state.copy(
+            savedKeys = saved.map(ReaderPost::key).toSet(),
+            posts = if (state.feed == ReaderFeed.Saved) saved else state.posts,
+        )
+    }
+
+    fun toggleLike(post: ReaderPost) = updateArticle { accessToken ->
+        val liked = !post.liked
+        withContext(Dispatchers.IO) { api.setLiked(post, liked, accessToken) }
+        state = state.copy(
+            article = state.article?.copy(liked = liked, likeCount = (post.likeCount + if (liked) 1 else -1).coerceAtLeast(0)),
+            posts = state.posts.mapNotNull {
+                when {
+                    it.key != post.key -> it
+                    !liked && state.feed == ReaderFeed.Liked -> null
+                    else -> it.copy(liked = liked, likeCount = (post.likeCount + if (liked) 1 else -1).coerceAtLeast(0))
+                }
+            },
+        )
+    }
+
+    fun toggleFollow(post: ReaderPost) = updateArticle { accessToken ->
+        val following = !post.following
+        withContext(Dispatchers.IO) { api.setFollowing(post, following, accessToken) }
+        state = state.copy(
+            article = state.article?.copy(following = following),
+            posts = state.posts.mapNotNull {
+                val sameSite = if (post.isExternal) it.isExternal && it.feedUrl == post.feedUrl
+                else !it.isExternal && it.siteId == post.siteId
+                when {
+                    !sameSite -> it
+                    !following && state.feed == ReaderFeed.Following -> null
+                    else -> it.copy(following = following)
+                }
+            },
+        )
+    }
+
+    private fun updateArticle(action: suspend (String) -> Unit) {
+        if (state.updating || state.loadingArticle) return
+        val accessToken = token ?: run {
+            state = state.copy(articleError = ReaderSignInRequired().message)
+            return
+        }
+        state = state.copy(updating = true, articleError = null)
+        actionJob = viewModelScope.launch {
+            try {
+                action(accessToken)
+                state = state.copy(updating = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                state = state.copy(updating = false, articleError =
+                    error.readerMessage("Couldn’t update this article. Try again."))
+            }
+        }
+    }
+}
+
+private fun Exception.readerMessage(fallback: String): String =
+    if (this is ReaderSignInRequired) message ?: fallback else fallback

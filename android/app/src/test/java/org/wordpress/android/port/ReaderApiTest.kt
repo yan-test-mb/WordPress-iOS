@@ -1,0 +1,181 @@
+package org.wordpress.android.port
+
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class ReaderApiTest {
+    private val server = MockWebServer()
+    private lateinit var api: ReaderApi
+
+    @Before
+    fun startServer() {
+        server.start()
+        api = ReaderApi(root = server.url("/"))
+    }
+
+    @After
+    fun stopServer() = server.shutdown()
+
+    @Test
+    fun discoverParsesPostCardsAndPassesOpaqueCursorWithoutAuthentication() {
+        respond("""{"cards":[{"type":"recommended_blogs","data":[]},{"type":"post","data":$article}],
+            "next_page_handle":"a+/="}""")
+        val page = api.page(ReaderFeed.Discover, token = null, cursor = "a +/=")
+        val request = server.takeRequest()
+
+        assertEquals("/wpcom/v2/read/streams/discover", request.requestUrl!!.encodedPath)
+        assertEquals("a +/=", request.requestUrl!!.queryParameter("page_handle"))
+        assertNull(request.getHeader("Authorization"))
+        assertEquals("a+/=", page.next)
+        val post = page.posts.single()
+        assertEquals("site:70135762:125073", post.key)
+        assertEquals("Optimizing Meat 2.0", post.titleHtml)
+        assertEquals("Longreads", post.siteNameHtml)
+        assertEquals("Aaron Gilbreath", post.authorNameHtml)
+        assertEquals("<p>Full article.</p>", post.contentHtml)
+        assertTrue(post.canLike)
+        assertEquals(34, post.likeCount)
+    }
+
+    @Test
+    fun tagPaginationUsesTagTimestampAndStopsOnShortPage() {
+        val posts = (1..20).joinToString(",") { id ->
+            JSONObject(article).put("ID", id).put("tagged_on", "2026-05-20T07:30:00Z").toString()
+        }
+        respond("""{"posts":[$posts]}""")
+        respond("""{"posts":[$article]}""")
+
+        val feed = ReaderFeed.Tag("café-au-lait")
+        val page = api.page(feed, token = null)
+        val next = api.page(feed, token = null, cursor = page.next)
+
+        assertEquals("2026-05-20T07:30:00Z", page.next)
+        assertEquals("/rest/v1.2/read/tags/caf%C3%A9-au-lait/posts", server.takeRequest().requestUrl!!.encodedPath)
+        assertEquals(page.next, server.takeRequest().requestUrl!!.queryParameter("before"))
+        assertNull(next.next)
+    }
+
+    @Test
+    fun accountStreamsRequireTokenAndUseTheReaderEndpoints() {
+        assertThrows(ReaderSignInRequired::class.java) { api.page(ReaderFeed.Following, token = null) }
+        assertThrows(ReaderSignInRequired::class.java) { api.page(ReaderFeed.Liked, token = " ") }
+        assertEquals(0, server.requestCount)
+
+        respond("""{"posts":[]}""")
+        respond("""{"posts":[]}""")
+        assertTrue(api.page(ReaderFeed.Following, token = "test").posts.isEmpty())
+        assertTrue(api.page(ReaderFeed.Liked, token = "test", cursor = "20").posts.isEmpty())
+
+        val following = server.takeRequest()
+        assertEquals("/rest/v1.2/read/following", following.requestUrl!!.encodedPath)
+        assertEquals("Bearer test", following.getHeader("Authorization"))
+        val liked = server.takeRequest()
+        assertEquals("/rest/v1.2/read/liked", liked.requestUrl!!.encodedPath)
+        assertEquals("20", liked.requestUrl!!.queryParameter("offset"))
+    }
+
+    @Test
+    fun detailAndActionsUseThePostsSiteRatherThanTheManagedSite() {
+        val post = ReaderPost.fromJson(JSONObject(article))!!
+        respond(article)
+        repeat(4) { respond("{}") }
+
+        assertEquals(post, api.detail(post, token = null))
+        api.setLiked(post, true, "test")
+        api.setLiked(post, false, "test")
+        api.setFollowing(post, true, "test")
+        api.setFollowing(post, false, "test")
+
+        assertEquals("/rest/v1.2/read/sites/70135762/posts/125073/?meta=site", server.takeRequest().path)
+        for (path in listOf(
+            "/rest/v1.1/sites/70135762/posts/125073/likes/new",
+            "/rest/v1.1/sites/70135762/posts/125073/likes/mine/delete",
+            "/rest/v1.1/sites/70135762/follows/new",
+            "/rest/v1.1/sites/70135762/follows/mine/delete",
+        )) {
+            val request = server.takeRequest()
+            assertEquals(path, request.path)
+            assertEquals("POST", request.method)
+            assertEquals("Bearer test", request.getHeader("Authorization"))
+        }
+    }
+
+    @Test
+    fun externalArticleUsesFeedIdentityAndSubscriptionUrl() {
+        val external = JSONObject(article).put("is_external", true).put("feed_ID", 28523)
+            .put("feed_URL", "https://example.org/feed")
+        val post = ReaderPost.fromJson(external)!!
+        respond(external.toString())
+        respond("""{"subscribed":true}""")
+        respond("""{"subscribed":false}""")
+
+        assertEquals("feed:125073", api.detail(post, null).key)
+        api.setFollowing(post, true, "test")
+        api.setFollowing(post, false, "test")
+        assertFalse(post.canLike)
+        assertEquals("/rest/v1.2/read/feed/28523/posts/125073/?meta=site", server.takeRequest().path)
+        val follow = server.takeRequest()
+        assertEquals("/rest/v1.1/read/following/mine/new", follow.path)
+        assertEquals("url=https%3A%2F%2Fexample.org%2Ffeed", follow.body.readUtf8())
+        assertEquals("/rest/v1.1/read/following/mine/delete", server.takeRequest().path)
+    }
+
+    @Test
+    fun bookmarkJsonRoundTripPreservesArticleContentAndIdentity() {
+        val post = ReaderPost.fromJson(JSONObject(article))!!
+        assertEquals(post, ReaderPost.fromJson(JSONObject(post.toJson().toString())))
+    }
+
+    @Test
+    fun savedArticlesUseServerKeysAndCursor() {
+        val key = ReaderSaveKey.Site(70135762, 125073)
+        val responseKey = """{"blog_id":70135762,"post_id":125073}"""
+        respond("""{"posts":[$article],"next_page_handle":"saved=="}""")
+        respond("""{"keys":[$responseKey,{"feed_item_id":42},{"url":"https://example.org/page"}]}""")
+        respond("""{"saved":true,"key":$responseKey}""")
+        respond("""{"saved":false,"key":$responseKey}""")
+
+        val saved = api.page(ReaderFeed.Saved, "test", "first==")
+        val savedKeys = api.savedKeys("test")
+        assertEquals(key, saved.posts.single().saveKey)
+        assertEquals("saved==", saved.next)
+        assertEquals(setOf(key, ReaderSaveKey.Item(42), ReaderSaveKey.Url("https://example.org/page")), savedKeys)
+        assertEquals(key, api.setSaved(key, true, "test"))
+        assertEquals(key, api.setSaved(key, false, "test"))
+
+        val list = server.takeRequest()
+        assertEquals("/rest/v1.2/read/saved", list.requestUrl!!.encodedPath)
+        assertEquals("first==", list.requestUrl!!.queryParameter("page_handle"))
+        assertEquals("/wpcom/v2/read/saved/keys", server.takeRequest().path)
+        for (action in listOf("new", "delete")) {
+            val request = server.takeRequest()
+            assertEquals("/wpcom/v2/read/saved/$action", request.path)
+            assertEquals("POST", request.method)
+            val body = JSONObject(request.body.readUtf8())
+            assertEquals(key, ReaderSaveKey.fromJson(body))
+            assertEquals("android", body.getString("source"))
+        }
+    }
+
+    @Test
+    fun anExpiredSessionIsReportedAsSignInRequired() {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"authorization_required"}"""))
+        assertThrows(ReaderSignInRequired::class.java) { api.page(ReaderFeed.Liked, token = "expired") }
+    }
+
+    private fun respond(body: String) = server.enqueue(MockResponse().setBody(body))
+
+    private val article = """{"ID":125073,"site_ID":70135762,"site_name":"Longreads",
+        "title":"Optimizing Meat 2.0","author":{"name":"Aaron Gilbreath"},
+        "excerpt":"An excerpt.","content":"<p>Full article.</p>","URL":"https://longreads.com/article/",
+        "likes_enabled":true,"like_count":34,"i_like":false,"is_following":true}"""
+}

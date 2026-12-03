@@ -1,0 +1,271 @@
+package org.wordpress.android.port
+
+import java.io.IOException
+import okhttp3.FormBody
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal sealed interface ReaderFeed {
+    data object Discover : ReaderFeed
+    data object Following : ReaderFeed
+    data object Liked : ReaderFeed
+    data object Saved : ReaderFeed
+    data class Tag(val slug: String) : ReaderFeed
+
+    val requiresAccount: Boolean get() = this == Following || this == Liked || this == Saved
+}
+
+internal sealed interface ReaderSaveKey {
+    data class Site(val siteId: Long, val postId: Long) : ReaderSaveKey
+    data class Item(val id: Long) : ReaderSaveKey
+    data class Url(val url: String) : ReaderSaveKey
+
+    fun toJson(): JSONObject = when (this) {
+        is Site -> JSONObject().put("blog_id", siteId).put("post_id", postId)
+        is Item -> JSONObject().put("feed_item_id", id)
+        is Url -> JSONObject().put("url", url)
+    }
+
+    companion object {
+        fun fromJson(json: JSONObject): ReaderSaveKey? {
+            val site = json.optLong("blog_id")
+            val post = json.optLong("post_id")
+            val item = json.optLong("feed_item_id")
+            return when {
+                item > 0 -> Item(item)
+                site > 0 && post > 0 -> Site(site, post)
+                else -> json.string("url").takeIf(String::isNotBlank)?.let(::Url)
+            }
+        }
+    }
+}
+
+internal data class ReaderPost(
+    val id: Long,
+    val siteId: Long,
+    val feedId: Long,
+    val feedItemId: Long,
+    val titleHtml: String,
+    val siteNameHtml: String,
+    val authorNameHtml: String,
+    val excerptHtml: String,
+    val contentHtml: String,
+    val image: String,
+    val url: String,
+    val feedUrl: String,
+    val isExternal: Boolean,
+    val isPrivate: Boolean,
+    val useExcerpt: Boolean,
+    val likesEnabled: Boolean,
+    val liked: Boolean,
+    val likeCount: Int,
+    val following: Boolean,
+) {
+    val key: String get() = when (val save = saveKey) {
+        is ReaderSaveKey.Site -> "site:${save.siteId}:${save.postId}"
+        is ReaderSaveKey.Item -> "feed:${save.id}"
+        is ReaderSaveKey.Url -> "url:${save.url}"
+    }
+    val saveKey: ReaderSaveKey get() = when {
+        !isExternal -> ReaderSaveKey.Site(siteId, id)
+        feedItemId > 0 -> ReaderSaveKey.Item(feedItemId)
+        feedId > 0 -> ReaderSaveKey.Item(id)
+        else -> ReaderSaveKey.Url(url)
+    }
+    val canLike: Boolean get() = !isExternal && siteId > 0 && likesEnabled
+    val canFollow: Boolean get() = if (isExternal) feedUrl.isNotBlank() else siteId > 0
+
+    fun toJson() = JSONObject()
+        .put("ID", id)
+        .put("site_ID", siteId)
+        .put("feed_ID", feedId)
+        .put("feed_item_ID", feedItemId)
+        .put("title", titleHtml)
+        .put("site_name", siteNameHtml)
+        .put("author", JSONObject().put("name", authorNameHtml))
+        .put("excerpt", excerptHtml)
+        .put("content", contentHtml)
+        .put("featured_image", image)
+        .put("URL", url)
+        .put("feed_URL", feedUrl)
+        .put("is_external", isExternal)
+        .put("site_is_private", isPrivate)
+        .put("use_excerpt", useExcerpt)
+        .put("likes_enabled", likesEnabled)
+        .put("i_like", liked)
+        .put("like_count", likeCount)
+        .put("is_following", following)
+
+    companion object {
+        fun fromJson(post: JSONObject): ReaderPost? {
+            val id = post.optLong("ID")
+            val siteId = post.optLong("site_ID")
+            val feedId = post.optLong("feed_ID")
+            val feedItemId = post.optLong("feed_item_ID")
+            val url = post.string("URL")
+            if (id <= 0 || (siteId <= 0 && feedId <= 0 && feedItemId <= 0 && url.isBlank())) return null
+            return ReaderPost(
+                id = id,
+                siteId = siteId,
+                feedId = feedId,
+                feedItemId = feedItemId,
+                titleHtml = post.string("title"),
+                siteNameHtml = post.string("site_name").ifBlank { url.toHttpUrlOrNull()?.host.orEmpty() },
+                authorNameHtml = post.optJSONObject("author")?.string("name").orEmpty(),
+                excerptHtml = post.string("excerpt"),
+                contentHtml = post.string("content"),
+                image = post.string("featured_image").ifBlank {
+                    post.optJSONObject("post_thumbnail")?.string("URL").orEmpty()
+                },
+                url = url,
+                feedUrl = post.string("feed_URL").ifBlank { post.string("site_URL") },
+                isExternal = post.flag("is_external") || siteId <= 0,
+                isPrivate = post.flag("site_is_private") || post.flag("has_password"),
+                useExcerpt = post.flag("use_excerpt"),
+                likesEnabled = post.flag("likes_enabled"),
+                liked = post.flag("i_like"),
+                likeCount = post.optInt("like_count").coerceAtLeast(0),
+                following = post.flag("is_following"),
+            )
+        }
+    }
+}
+
+internal data class ReaderPage(val posts: List<ReaderPost>, val next: String?)
+
+internal class ReaderApi(
+    client: OkHttpClient = OkHttpClient(),
+    private val root: HttpUrl = "https://public-api.wordpress.com/".toHttpUrl(),
+) {
+    private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+
+    fun page(feed: ReaderFeed, token: String?, cursor: String? = null): ReaderPage {
+        if (feed.requiresAccount && token.isNullOrBlank()) throw ReaderSignInRequired()
+        val (path, tag) = when (feed) {
+            ReaderFeed.Discover -> "wpcom/v2/read/streams/discover" to null
+            ReaderFeed.Following -> "rest/v1.2/read/following" to null
+            ReaderFeed.Liked -> "rest/v1.2/read/liked" to null
+            is ReaderFeed.Tag -> "rest/v1.2/read/tags" to feed.slug
+            ReaderFeed.Saved -> "rest/v1.2/read/saved" to null
+        }
+        val url = root.newBuilder().addPathSegments(path).apply {
+            if (tag != null) addPathSegment(tag).addPathSegment("posts")
+            if (feed == ReaderFeed.Discover) {
+                addQueryParameter("count", PAGE_SIZE.toString())
+                if (cursor != null) addQueryParameter("page_handle", cursor)
+            } else {
+                addQueryParameter("number", PAGE_SIZE.toString())
+                if (feed is ReaderFeed.Tag) {
+                    if (cursor != null) addQueryParameter("before", cursor)
+                } else if (feed == ReaderFeed.Saved) {
+                    if (cursor != null) addQueryParameter("page_handle", cursor)
+                } else {
+                    addQueryParameter("offset", cursor ?: "0")
+                }
+            }
+        }.build()
+        val response = call(url, token)
+        if (feed == ReaderFeed.Discover) {
+            val cards = response.getJSONArray("cards").objects()
+            val posts = cards.filter { it.string("type") == "post" }
+                .mapNotNull { it.optJSONObject("data")?.let(ReaderPost::fromJson) }
+            return ReaderPage(posts, response.string("next_page_handle").takeIf { it.isNotBlank() && it != cursor })
+        }
+        val raw = if (feed == ReaderFeed.Saved && response.isNull("posts")) emptyList()
+            else response.getJSONArray("posts").objects()
+        val next = if (feed == ReaderFeed.Saved) {
+            response.string("next_page_handle").takeIf { it.isNotBlank() && it != cursor }
+        } else if (raw.size < PAGE_SIZE) null else if (feed is ReaderFeed.Tag) {
+            raw.last().string("tagged_on").ifBlank { raw.last().string("date") }
+                .takeIf { it.isNotBlank() && it != cursor }
+        } else {
+            ((cursor?.toIntOrNull() ?: 0) + raw.size).toString()
+        }
+        return ReaderPage(raw.mapNotNull(ReaderPost::fromJson), next)
+    }
+
+    fun detail(post: ReaderPost, token: String?): ReaderPost {
+        val source = if (post.isExternal) "feed" else "sites"
+        val id = if (post.isExternal) post.feedId else post.siteId
+        val postId = if (post.isExternal && post.feedItemId > 0) post.feedItemId else post.id
+        if (id <= 0) return post
+        val url = root.newBuilder()
+            .addPathSegments("rest/v1.2/read/$source/$id/posts/$postId/")
+            .addQueryParameter("meta", "site")
+            .build()
+        return ReaderPost.fromJson(call(url, token)) ?: throw IOException("Invalid Reader article")
+    }
+
+    fun setLiked(post: ReaderPost, liked: Boolean, token: String) {
+        require(post.canLike)
+        val suffix = if (liked) "new" else "mine/delete"
+        call(root.newBuilder().addPathSegments("rest/v1.1/sites/${post.siteId}/posts/${post.id}/likes/$suffix").build(), token, "")
+    }
+
+    fun setFollowing(post: ReaderPost, following: Boolean, token: String) {
+        require(post.canFollow)
+        val suffix = if (following) "new" else "mine/delete"
+        if (post.isExternal) {
+            val path = if (following) "new" else "delete"
+            val response = call(root.newBuilder().addPathSegments("rest/v1.1/read/following/mine/$path").build(), token,
+                FormBody.Builder().add("url", post.feedUrl).build())
+            if (response.optBoolean("subscribed", !following) != following) throw IOException("Reader subscription failed")
+        } else {
+            call(root.newBuilder().addPathSegments("rest/v1.1/sites/${post.siteId}/follows/$suffix").build(), token, "")
+        }
+    }
+
+    fun savedKeys(token: String): Set<ReaderSaveKey> =
+        call(root.newBuilder().addPathSegments("wpcom/v2/read/saved/keys").build(), token)
+            .getJSONArray("keys").objects().mapNotNull(ReaderSaveKey::fromJson).toSet()
+
+    fun setSaved(key: ReaderSaveKey, saved: Boolean, token: String): ReaderSaveKey {
+        val action = if (saved) "new" else "delete"
+        val body = key.toJson().put("source", "android").toString().toRequestBody(JSON)
+        val result = call(root.newBuilder().addPathSegments("wpcom/v2/read/saved/$action").build(), token, body)
+        if (result.optBoolean("saved", !saved) != saved) throw IOException("Reader save failed")
+        return ReaderSaveKey.fromJson(result.getJSONObject("key")) ?: throw IOException("Invalid Reader save key")
+    }
+
+    private fun call(url: HttpUrl, token: String?, body: String): JSONObject = call(url, token, body.toRequestBody())
+
+    private fun call(url: HttpUrl, token: String?, body: RequestBody? = null): JSONObject {
+        val request = Request.Builder().url(url).header("Accept", "application/json").apply {
+            if (!token.isNullOrBlank()) header("Authorization", "Bearer $token")
+            if (body != null) post(body)
+        }.build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                if (response.code == 401 || response.code == 403 &&
+                    response.peekBody(2048).string().contains("authorization_required")
+                ) throw ReaderSignInRequired()
+                throw IOException("Reader request failed (${response.code})")
+            }
+            return JSONObject(response.body?.string().orEmpty())
+        }
+    }
+
+    companion object {
+        private const val PAGE_SIZE = 20
+        private val JSON = "application/json; charset=utf-8".toMediaType()
+    }
+}
+
+internal class ReaderSignInRequired : IOException("Sign in to WordPress.com to use this feature.")
+
+internal fun JSONObject.string(key: String): String = if (isNull(key)) "" else optString(key)
+
+internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull(::optJSONObject)
+
+private fun JSONObject.flag(key: String): Boolean = when (val value = opt(key)) {
+    is Number -> value.toInt() != 0
+    else -> optBoolean(key)
+}
