@@ -648,6 +648,27 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun anUnvalidatedNetworkDoesNotBypassPostingPermissionsWhenTheSiteResponds() {
+        val restricted = AtomicBoolean(false)
+        val transport = customPostTransport(restrictPosts = restricted::get)
+        withRestoredSession(transport, networkValidated = { false }) { scenario ->
+            openNewArticle()
+            restricted.set(true)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("No published posts yet.")
+            compose.onNodeWithText("New post").assertDoesNotExist()
+            compose.onNodeWithText("Unsaved article").assertDoesNotExist()
+
+            restricted.set(false)
+            compose.onNodeWithText("Refresh").performClick()
+            waitFor("Unsaved article")
+            compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun coldSyncDoesNotReuploadTheRecordedPostIfTheQueueWasNotCleared() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val queued = LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))

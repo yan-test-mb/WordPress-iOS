@@ -278,11 +278,11 @@ class PostingViewModel internal constructor(
         val draft = pendingSelfHostedPostDraft ?: return
         activeWork?.join()
         if (pendingSelfHostedPostDraft != draft || !canResumeSelfHostedPostDraft(draft) || state.busy) return
-        val offlineLaunch = draft.typeSlug == null && draft.queuedEditorId == null &&
+        val allowOfflineDraftRecovery = draft.typeSlug == null && draft.queuedEditorId == null &&
             !defaultNetworkValidated(connectivity)
         if (state.screen == Screen.Posts || draft.typeSlug == null) {
             navigate(Screen.Posts)
-            if (!offlineLaunch) loadPosts(pulled = pulled)
+            loadPosts(pulled = pulled, allowOfflineDraftRecovery = allowOfflineDraftRecovery)
         } else {
             val type = types?.firstOrNull { it.slug == draft.typeSlug }
             if (type == null) {
@@ -501,7 +501,11 @@ class PostingViewModel internal constructor(
         },
         update = { restored ->
             if (restored != null) {
-                val (session, firstPage) = restored
+                val (restoredSession, firstPage) = restored
+                val canCreate = firstPage?.getOrNull()?.page?.canCreatePost
+                val session = if (canCreate == null) restoredSession else {
+                    restoredSession.copy(summary = restoredSession.summary.copy(canCreatePost = canCreate))
+                }
                 savedSelfHostedId = session.summary.id
                 if (select) {
                     val restoreError = firstPage?.exceptionOrNull()
@@ -904,7 +908,7 @@ class PostingViewModel internal constructor(
         }
     }
 
-    fun loadPosts(more: Boolean = false, pulled: Boolean = false) {
+    fun loadPosts(more: Boolean = false, pulled: Boolean = false, allowOfflineDraftRecovery: Boolean = false) {
         val session = activeSession ?: return
         if (state.busy) return
         val posts = session.posts
@@ -927,7 +931,7 @@ class PostingViewModel internal constructor(
                     else -> posts
                 }
                 val collection = verified.forCurrentType(type, filter)
-                val listed = offline.list(collection, page, cached)
+                val listed = offline.list(collection, page, cached, allowEmptyOfflineFallback = allowOfflineDraftRecovery)
                 val canCreatePost = listed.page.canCreatePost
                 val (loadedPage, loaded) = if (type == null && more && canCreatePost != null &&
                     canCreatePost != session.summary.canCreatePost
