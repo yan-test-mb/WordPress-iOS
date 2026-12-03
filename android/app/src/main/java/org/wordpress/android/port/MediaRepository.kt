@@ -198,7 +198,7 @@ internal class DemoMedia : MediaRepository {
         MediaItem(3, MediaMetadata("Audio introduction"), "intro.mp3", "audio/mpeg"),
         MediaItem(4, MediaMetadata("Site guide"), "site-guide.pdf", "application/pdf"),
     )
-    private var nextId = 5L
+    private var nextId = maxOf(5L, System.currentTimeMillis())
 
     override fun get(id: Long): MediaItem? = items.firstOrNull { it.id == id }
 
