@@ -490,6 +490,20 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun surfacesAProtectedRestIndexAsADiscoveryFailureLikeIos() {
+        val message = "You must be logged in to use the REST API."
+        val transport = transport { request ->
+            assertEquals(null, request.header("Authorization"))
+            if (request.url.encodedPath == "/wp-json/") {
+                reply(request, 401, """{"code":"rest_login_required","message":"$message"}""")
+            } else reply(request, 200, """<link rel="https://api.w.org/" href="/wp-json/">""")
+        }
+        assertEquals(message, assertThrows(SiteSignInException::class.java) {
+            WordPressPosts.discoverSite("https://example.org", transport)
+        }.message)
+    }
+
+    @Test
     fun distinguishesSiteDiscoveryErrors() {
         val unavailable = "The site's REST API is disabled. Please update your site settings to enable REST API."
         val advertised = """<link rel="https://api.w.org/" href="/wp-json/">"""
