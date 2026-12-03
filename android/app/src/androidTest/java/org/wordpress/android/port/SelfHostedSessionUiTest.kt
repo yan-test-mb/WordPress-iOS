@@ -102,6 +102,27 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun backingOutOfRestoredMediaDoesNotOfferPostCreationToASubscriber() {
+        withRestoredSession(customPostTransport(restrictPosts = { true })) { scenario ->
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("Media library")
+            compose.onNodeWithText("New post").assertDoesNotExist()
+            compose.onNodeWithText("Media library").performClick()
+            waitFor("Back to posts")
+
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor("Back to posts")
+            compose.onNodeWithText("Back to posts").performClick()
+            waitFor("Media library")
+            compose.onNodeWithText("New post").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun restoringWithoutAViewModelReopensMediaWithItsSearch() {
         withRestoredSession(customPostTransport()) { scenario ->
             waitFor("My Site")
@@ -307,10 +328,16 @@ class SelfHostedSessionUiTest {
         bookRequest: (String, String) -> String = { _, _ -> "[]" },
         rejectPassword: () -> Boolean = { false },
         hasBooks: () -> Boolean = { true },
+        restrictPosts: () -> Boolean = { false },
     ) =
         OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
-            val status = if (request.url.encodedPath == "/wp-json/wp/v2/posts" && rejectPassword()) 401 else 200
+            val status = when {
+                request.url.encodedPath != "/wp-json/wp/v2/posts" -> 200
+                rejectPassword() -> 401
+                restrictPosts() && request.url.queryParameter("status") == "any" -> 403
+                else -> 200
+            }
             val body = when (request.url.encodedPath) {
                 "/wp-json/wp/v2/posts" -> "[]"
                 "/wp-json/wp/v2/media" -> "[]"

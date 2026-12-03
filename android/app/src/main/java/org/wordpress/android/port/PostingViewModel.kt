@@ -468,7 +468,12 @@ class PostingViewModel internal constructor(
                         val result = firstPage?.getOrNull()
                         val media = currentMediaRepository()
                         if (result != null && media != null) {
+                            val site = result.page.canCreatePost?.let { session.summary.copy(canCreatePost = it) }
+                                ?: session.summary
+                            sessions.put(session.copy(summary = site))
                             state = state.copy(
+                                site = site,
+                                sites = sessions.summaries,
                                 posts = result.page.posts,
                                 hasMore = result.page.hasMore,
                                 postConflicts = result.conflicts.associateBy { it.local.id },
