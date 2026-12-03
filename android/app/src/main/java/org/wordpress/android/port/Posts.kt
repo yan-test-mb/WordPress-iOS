@@ -14,6 +14,26 @@ data class Post(
     val displayTitle: String = title,
     val isEditable: Boolean = true,
     val dateGmt: Instant? = null,
+    val excerpt: String = "",
+    val slug: String = "",
+    val sticky: Boolean = false,
+    val format: String = "standard",
+    val commentStatus: String = "open",
+    val pingStatus: String = "open",
+    val password: String = "",
+)
+
+data class PostSaveOptions(
+    val status: String? = null,
+    val dateGmt: Instant? = null,
+    val clearDateGmt: Boolean = false,
+    val excerpt: String? = null,
+    val slug: String? = null,
+    val sticky: Boolean? = null,
+    val format: String? = null,
+    val commentStatus: String? = null,
+    val pingStatus: String? = null,
+    val password: String? = null,
 )
 
 data class PostPage(val posts: List<Post>, val hasMore: Boolean = false)
@@ -22,23 +42,53 @@ interface Posts {
     fun list(page: Int): PostPage
     fun open(id: Long): Post
     fun save(previous: Post?, title: String, body: String, status: String?): Post
+    fun save(previous: Post?, title: String, body: String, options: PostSaveOptions): Post =
+        save(previous, title, body, options.status)
 }
 
 class DemoPosts(private val storage: SharedPreferences) : Posts {
     private fun all(): List<Post> {
         val saved = storage.getString("posts", null) ?: return listOf(
-            Post(2, "Your first draft", "<p>This draft is ready to edit.</p>"),
             Post(
-                1,
-                "Hello, WordPress!",
-                "<p>This is a sample post. Open it, or create a draft of your own.</p>",
-                "publish",
+                id = 2,
+                title = "Your first draft",
+                body = "<!-- wp:paragraph -->\n<p>This draft is ready to edit with Gutenberg blocks.</p>\n<!-- /wp:paragraph -->\n\n" +
+                    "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Try adding a block</h2>\n<!-- /wp:heading -->\n\n" +
+                    "<!-- wp:list -->\n<ul class=\"wp-block-list\"><!-- wp:list-item -->\n<li>Reorder or transform blocks</li>\n<!-- /wp:list-item -->" +
+                    "<!-- wp:list-item -->\n<li>Switch between Visual and Code Editor</li>\n<!-- /wp:list-item --></ul>\n<!-- /wp:list -->",
+                excerpt = "A starter draft showcasing the Android block editor.",
+                slug = "your-first-draft",
+            ),
+            Post(
+                id = 1,
+                title = "Hello, WordPress!",
+                body = "<!-- wp:paragraph -->\n<p>This is a sample post. Open it, or create a draft of your own.</p>\n<!-- /wp:paragraph -->\n\n" +
+                    "<!-- wp:quote -->\n<blockquote class=\"wp-block-quote\"><p>Code is poetry.</p><cite>WordPress</cite></blockquote>\n<!-- /wp:quote -->",
+                status = "publish",
+                excerpt = "Welcome to WordPress on Android.",
+                slug = "hello-wordpress",
             ),
         )
         val posts = JSONArray(saved)
         return List(posts.length()) { index ->
             val post = posts.getJSONObject(index)
-            Post(post.getLong("id"), post.getString("title"), post.getString("body"), post.getString("status"))
+            val dateGmt = post.optString("date_gmt", "").takeIf { it.isNotBlank() }?.let {
+                runCatching { Instant.parse(it) }.getOrNull()
+            }
+            Post(
+                id = post.getLong("id"),
+                title = post.getString("title"),
+                body = post.getString("body"),
+                status = post.getString("status"),
+                dateGmt = dateGmt,
+                excerpt = post.optString("excerpt", ""),
+                slug = post.optString("slug", ""),
+                sticky = post.optBoolean("sticky", false),
+                format = post.optString("format", "standard"),
+                commentStatus = post.optString("comment_status", "open"),
+                pingStatus = post.optString("ping_status", "open"),
+                password = post.optString("password", ""),
+            )
         }
     }
 
@@ -46,18 +96,50 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
 
     override fun open(id: Long): Post = all().first { it.id == id }
 
-    override fun save(previous: Post?, title: String, body: String, status: String?): Post {
+    override fun save(previous: Post?, title: String, body: String, status: String?): Post =
+        save(previous, title, body, PostSaveOptions(status = status))
+
+    override fun save(previous: Post?, title: String, body: String, options: PostSaveOptions): Post {
         val posts = all()
         val current = previous?.let { original -> posts.first { it.id == original.id } }
+        val resolvedStatus = options.status ?: current?.status ?: "draft"
+        val resolvedDateGmt = when {
+            options.clearDateGmt -> null
+            options.dateGmt != null -> options.dateGmt
+            resolvedStatus == "publish" && current?.dateGmt?.isAfter(Instant.now()) == true -> null
+            else -> current?.dateGmt
+        }
         val post = Post(
             id = previous?.id ?: ((posts.maxOfOrNull { it.id } ?: 0) + 1),
             title = if (current != null && title == previous?.title) current.title else title,
             body = if (current != null && body == previous?.body) current.body else body,
-            status = status ?: current?.status ?: "draft",
+            status = resolvedStatus,
+            dateGmt = resolvedDateGmt,
+            excerpt = options.excerpt ?: current?.excerpt ?: "",
+            slug = options.slug ?: current?.slug ?: "",
+            sticky = options.sticky ?: current?.sticky ?: false,
+            format = options.format ?: current?.format ?: "standard",
+            commentStatus = options.commentStatus ?: current?.commentStatus ?: "open",
+            pingStatus = options.pingStatus ?: current?.pingStatus ?: "open",
+            password = options.password ?: current?.password ?: "",
         )
         val saved = JSONArray()
         (listOf(post) + posts.filterNot { it.id == post.id }).forEach {
-            saved.put(JSONObject().put("id", it.id).put("title", it.title).put("body", it.body).put("status", it.status))
+            saved.put(
+                JSONObject()
+                    .put("id", it.id)
+                    .put("title", it.title)
+                    .put("body", it.body)
+                    .put("status", it.status)
+                    .put("date_gmt", it.dateGmt?.toString().orEmpty())
+                    .put("excerpt", it.excerpt)
+                    .put("slug", it.slug)
+                    .put("sticky", it.sticky)
+                    .put("format", it.format)
+                    .put("comment_status", it.commentStatus)
+                    .put("ping_status", it.pingStatus)
+                    .put("password", it.password),
+            )
         }
         check(storage.edit().putString("posts", saved.toString()).commit()) { "Could not save the demo post." }
         return post

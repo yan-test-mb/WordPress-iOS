@@ -98,15 +98,20 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun save(title: String, body: String, publish: Boolean = false) {
-        val posts = repository ?: return
         val previous = state.current
         val status = when {
             publish -> "publish"
             previous == null -> "draft"
             else -> null
         }
+        save(title, body, PostSaveOptions(status = status))
+    }
+
+    fun save(title: String, body: String, options: PostSaveOptions) {
+        val posts = repository ?: return
+        val previous = state.current
         work(
-            load = { posts.save(previous, title, body, status) },
+            load = { posts.save(previous, title, body, options) },
             update = { saved ->
                 val updated = if (state.posts.any { it.id == saved.id }) {
                     state.posts.map { if (it.id == saved.id) saved else it }
