@@ -27,6 +27,11 @@
     <string name="editor_format_strikethrough">Strikethrough</string>
     <string name="editor_format_code">Inline code</string>
     <string name="clear_site_address">Clear site address</string>
+    <string name="clear_post_search">Clear post search</string>
+    <string name="schedule_hour">Hour</string>
+    <string name="schedule_minute">Minute</string>
+    <string name="schedule_period">AM or PM</string>
+    <string name="schedule_time_value">%1$s: %2$s</string>
     <string name="site_row_view">View</string>
     <string name="site_row_share">Share</string>
     <string name="site_row_copy_link">Copy Link</string>

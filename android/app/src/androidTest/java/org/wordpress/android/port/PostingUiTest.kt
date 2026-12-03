@@ -13,6 +13,7 @@ import android.icu.util.TimeZone
 import android.os.Bundle
 import android.os.LocaleList
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -32,12 +33,12 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -58,13 +59,13 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.swipeDown
 import org.json.JSONArray
 import org.json.JSONObject
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationCompat
@@ -653,6 +654,42 @@ class PostingUiTest {
     }
 
     @Test
+    fun accessibleScheduleHourSelectionSetsExactlyTheRequestedHourAtMaximumFontSize() = withNarrowLargeFontDisplay {
+        val previousClock = device.executeShellCommand("settings get system time_12_24").trim()
+        try {
+            device.executeShellCommand("settings put system time_12_24 24")
+            openDemo()
+            click("New post")
+            click("Draft · Public")
+            node("Choose date and time").performScrollTo().performClick()
+            openTimePickerForTomorrow()
+
+            val currentHour = compose.onNode(hasText("Hour:", substring = true))
+            currentHour.performScrollTo().assertIsDisplayed().performClick()
+            node("08").performScrollTo().assertIsDisplayed()
+            assertSingleLine("08")
+            capturePostRegressionScreenshot("schedule-hour-large-text")
+            val root = checkNotNull(instrumentation.uiAutomation.rootInActiveWindow)
+            val hour = root.accessibilitySubtree().single { it.text?.toString() == "08" }
+            val option = generateSequence(hour) { it.parent }.first { it.isClickable }
+            assertTrue("Accessibility click on hour 08", option.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+
+            waitFor("Hour: 08")
+            assertSingleLine("Hour: 08")
+            val minute = compose.onNode(hasText("Minute:", substring = true)).performScrollTo().assertIsDisplayed()
+                .fetchSemanticsNode().config[SemanticsProperties.Text].single().text.substringAfter(": ")
+            capturePostRegressionScreenshot("schedule-time-large-text")
+            click("Set date and time")
+            compose.onNode(hasText("08:$minute", substring = true)).performScrollTo().assertIsDisplayed()
+        } finally {
+            device.executeShellCommand(
+                if (previousClock == "null") "settings delete system time_12_24"
+                else "settings put system time_12_24 $previousClock",
+            )
+        }
+    }
+
+    @Test
     fun scheduleTimeCanBeEditedInLandscapeOnANarrowScreenWithLargeText() {
         val previousConfig = Configuration(compose.activity.resources.configuration)
         val previousSize = device.executeShellCommand("wm size").lineSequence()
@@ -678,15 +715,10 @@ class PostingUiTest {
                     config.screenHeightDp <= 320 && config.fontScale == 2f
             }
             val timeDialog = isDialog() and hasAnyDescendant(hasText("Select time"))
-            val scrollArea = compose.onNode(hasScrollAction() and hasAnyAncestor(timeDialog), useUnmergedTree = true)
-            val hour = compose.onNodeWithContentDescription("6 o'clock", useUnmergedTree = true)
-            repeat(3) {
-                scrollArea.performTouchInput {
-                    val x = right - 8f
-                    swipe(Offset(x, bottom - 5f), Offset(x, top + 5f))
-                }
-            }
-            hour.assertIsDisplayed().performTouchInput { click() }
+            val minute = compose.onNode(hasText("Minute:", substring = true) and hasAnyAncestor(timeDialog))
+            minute.performScrollTo().assertIsDisplayed().performTouchInput { click() }
+            node("05").performScrollTo().assertIsDisplayed().performTouchInput { click() }
+            node("Minute: 05").performScrollTo().assertIsDisplayed()
             node("Set date and time").assertIsDisplayed()
         } finally {
             device.executeShellCommand("wm size $previousSize")
@@ -768,7 +800,7 @@ class PostingUiTest {
         node("Publish date: Immediately").assertIsDisplayed()
     }
 
-    private fun chooseTomorrow(capture: Boolean = false): SemanticsMatcher {
+    private fun openTimePickerForTomorrow(capture: Boolean = false): String {
         waitFor("Next")
         val tomorrow = LocalDate.now().plusDays(1)
         val formatter = java.text.DateFormat.getDateInstance(
@@ -784,6 +816,11 @@ class PostingUiTest {
         compose.onNode(hasClickAction() and day).performClick()
         click("Next")
         waitFor("Select time")
+        return date
+    }
+
+    private fun chooseTomorrow(capture: Boolean = false): SemanticsMatcher {
+        val date = openTimePickerForTomorrow(capture)
         if (capture) captureScheduleScreenshot("android-schedule-time-picker")
         click("Set date and time")
         return hasText(date, substring = true)
@@ -1107,6 +1144,26 @@ class PostingUiTest {
         }
         assertEquals(listOf("Café", "bakery"), highlightedWords("Café & bakery"))
         assertEquals(listOf("cafe bakery"), highlightedWords("Visit the cafe bakery."))
+    }
+
+    @Test
+    fun shortPostSearchQueryIsFullyVisibleAtMaximumFontSize() = withNarrowLargeFontDisplay {
+        openDemo()
+        node("Search").performScrollTo().performClick()
+        val query = "search"
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextReplacement(query)
+        hideKeyboard()
+        capturePostRegressionScreenshot("post-search-large-text")
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        field.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val clear = compose.onNode(hasClickAction() and (hasText("Clear") or hasContentDescription("Clear post search")))
+        val spaceForQuery = clear.getBoundsInRoot().left - field.getBoundsInRoot().left - 16.dp
+        val queryWidth = with(compose.density) { layouts.single().getCursorRect(query.length).right.toDp() }
+        assertTrue("'$query' needs $queryWidth but the field only has $spaceForQuery before Clear", queryWidth <= spaceForQuery)
+        clear.performClick()
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
     }
 
     @Test
@@ -1514,6 +1571,13 @@ class PostingUiTest {
         } catch (failure: ComposeTimeoutException) {
             throw AssertionError("Timed out waiting for \"$text\".\n${compose.onRoot().printToString(maxDepth = 4)}", failure)
         }
+    }
+}
+
+private fun AccessibilityNodeInfo.accessibilitySubtree(): Sequence<AccessibilityNodeInfo> = sequence {
+    yield(this@accessibilitySubtree)
+    for (index in 0 until childCount) {
+        getChild(index)?.let { yieldAll(it.accessibilitySubtree()) }
     }
 }
 

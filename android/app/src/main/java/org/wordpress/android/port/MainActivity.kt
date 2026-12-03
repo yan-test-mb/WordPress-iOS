@@ -1007,18 +1007,33 @@ private fun PostSearchField(search: PostSearch, update: (String) -> Unit, cancel
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) { if (search.query.isEmpty()) focus.requestFocus() }
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val input: @Composable (Modifier) -> Unit = { modifier ->
         OutlinedTextField(
-            search.query, update, Modifier.weight(1f).focusRequester(focus),
+            search.query, update, modifier.focusRequester(focus),
             placeholder = { Text("Search") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
             trailingIcon = if (search.query.isNotEmpty()) {
-                { TextButton({ update("") }) { Text("Clear") } }
+                {
+                    IconButton(onClick = { update("") }) {
+                        Icon(painterResource(R.drawable.ic_clear), stringResource(R.string.clear_post_search))
+                    }
+                }
             } else null,
         )
-        TextButton(cancel) { Text("Cancel") }
+    }
+    val container = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+    if (LocalDensity.current.fontScale > 1f) {
+        Column(container) {
+            input(Modifier.fillMaxWidth())
+            TextButton(cancel, Modifier.align(Alignment.End)) { Text("Cancel") }
+        }
+    } else {
+        Row(container, verticalAlignment = Alignment.CenterVertically) {
+            input(Modifier.weight(1f))
+            TextButton(cancel) { Text("Cancel") }
+        }
     }
 }
 
