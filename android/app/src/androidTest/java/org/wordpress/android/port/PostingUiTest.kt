@@ -189,6 +189,20 @@ class PostingUiTest {
         }
     }
 
+    @Test
+    fun blockEditorToolbarKeepsMoreAndHistoryControlsReadableAtLargeFont() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            click("New post")
+            node("Title").assertExists()
+            for (label in listOf("Cancel", "Undo", "Redo", "More")) {
+                assertSingleLine(label)
+            }
+            node("More").performTouchInput { click() }
+            node("Post Settings").assertIsDisplayed()
+        }
+    }
+
     private fun assertSingleLine(label: String, substring: Boolean = false) {
         val action = compose.onNodeWithText(label, substring = substring, useUnmergedTree = true)
         val layout = mutableListOf<TextLayoutResult>()
