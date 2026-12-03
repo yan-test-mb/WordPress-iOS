@@ -54,7 +54,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.text.HtmlCompat
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,6 +64,7 @@ import org.wordpress.android.port.MediaItem
 import org.wordpress.android.port.MediaRepository
 import org.wordpress.android.port.Post
 import org.wordpress.android.port.PostEditDraft
+import org.wordpress.android.port.PostOrganization
 import org.wordpress.android.port.PostSaveOptions
 import org.wordpress.android.port.R
 import org.wordpress.android.port.mediaUpload
@@ -73,17 +74,21 @@ import org.wordpress.android.port.supports
 @Composable
 internal fun BlockEditorScreen(
     post: Post?,
+    siteTimeZone: ZoneId? = null,
     busy: Boolean,
     back: () -> Unit,
     save: (String, String, PostSaveOptions) -> Unit,
+    organization: PostOrganization? = null,
     customType: CustomPostType? = null,
     mediaRepository: MediaRepository? = null,
     initialTitle: String = post?.title.orEmpty(),
     initialBody: String = post?.body.orEmpty(),
 ) {
+    val scheduleZone = siteTimeZone ?: post?.siteDateOffset ?: ZoneId.systemDefault()
     val customTypeName = customType?.name
     val hasTitle = customType.supports("title")
     val initialSettings = remember(post) { PostSettingsDraft.fromPost(post) }
+    val choices = remember(organization) { PostChoiceCatalog(organization) }
 
     var draft by rememberSaveable(stateSaver = postEditDraftSaver(post?.id)) {
         mutableStateOf(
@@ -109,13 +114,14 @@ internal fun BlockEditorScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showInserter by remember { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
-    var showPreview by remember { mutableStateOf(false) }
+    var showPreview by rememberSaveable { mutableStateOf(false) }
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
     var deviceUploadBlockId by rememberSaveable { mutableStateOf<String?>(null) }
     var uploadingBlockImage by remember { mutableStateOf(false) }
     var mediaUploadError by remember { mutableStateOf<String?>(null) }
     var publishOverrideStatus by rememberSaveable { mutableStateOf<String?>(null) }
+    var publishOverrideDate by rememberSaveable { mutableStateOf<String?>(null) }
 
     var lastSavedPost by remember { mutableStateOf(post) }
     LaunchedEffect(post) {
@@ -197,11 +203,10 @@ internal fun BlockEditorScreen(
         }
     }
 
-    val buildSaveOptions = { targetStatus: String? ->
-        val settings = draft.settings
+    fun buildSaveOptions(targetStatus: String?, settings: PostSettingsDraft = draft.settings): PostSaveOptions {
         val effectiveStatus = targetStatus ?: settings.status
         val scheduledInstant = settings.parsedScheduledInstant()
-        PostSaveOptions(
+        return PostSaveOptions(
             status = effectiveStatus,
             dateGmt = scheduledInstant,
             clearDateGmt = scheduledInstant == null && effectiveStatus == "publish" && post?.dateGmt != null,
@@ -212,6 +217,9 @@ internal fun BlockEditorScreen(
             commentStatus = if (settings.allowComments) "open" else "closed",
             pingStatus = if (settings.allowPings) "open" else "closed",
             password = if (effectiveStatus == "private") "" else settings.password,
+            categoryIds = settings.categoryIds.takeUnless { it.toSet() == post?.categoryIds.orEmpty().toSet() },
+            tagIds = settings.tagIds.takeUnless { it.toSet() == post?.tagIds.orEmpty().toSet() },
+            authorId = settings.authorId.takeUnless { it == post?.authorId },
             explicitlySticksWithPassword = settings.sticky && settings.password.isNotBlank() &&
                 initialSettings.sticky && initialSettings.password.isBlank() && effectiveStatus != "private",
             featuredMediaId = settings.featuredMediaId,
@@ -223,10 +231,10 @@ internal fun BlockEditorScreen(
         val effectiveSettings = draft.settings.copy(status = effectiveStatus)
         val validationError = effectiveSettings.validate()
         if (validationError != null) {
-            draft = draft.copy(settings = effectiveSettings)
             showSettings = true
         } else if (effectiveSettings.needsPrepublishingConfirmation(post?.status)) {
             publishOverrideStatus = effectiveStatus
+            publishOverrideDate = null
             draft = draft.copy(confirmPublish = true)
         } else {
             save(draft.title, currentBody, buildSaveOptions(effectiveStatus))
@@ -546,69 +554,32 @@ internal fun BlockEditorScreen(
 
     if (showSettings) {
         PostSettingsDialog(
-            initial = draft.settings,
+            zone = scheduleZone,
+            initial = publishOverrideDate?.let {
+                draft.settings.copy(status = "future", scheduledDateGmt = it)
+            } ?: draft.settings,
+            choices = choices,
             savedSettings = initialSettings,
             customType = customType,
             mediaRepository = mediaRepository,
             onApply = { updated ->
                 draft = draft.copy(settings = updated)
+                publishOverrideDate = null
                 showSettings = false
             },
-            onDismiss = { showSettings = false },
+            onDismiss = {
+                publishOverrideDate = null
+                showSettings = false
+            },
         )
     }
 
     if (showPreview) {
-        val previewBlocks = remember(currentBody, draft.codeMode, blocks) {
-            if (draft.codeMode) GutenbergCodec.parse(currentBody) else blocks
-        }
-        AlertDialog(
-            onDismissRequest = { showPreview = false },
-            title = { Text(draft.title.ifBlank { "(Untitled)" }, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "${PostStatusOption.fromApi(draft.settings.status).label} · ${stats.blockCount} blocks · ${stats.wordCount} words",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    HorizontalDivider()
-                    if (previewBlocks.isEmpty() || currentBody.isBlank()) {
-                        Text("This post has no content.", style = MaterialTheme.typography.bodyMedium)
-                    } else {
-                        previewBlocks.forEach { block ->
-                            when (block) {
-                                is EditorBlock.Image -> {
-                                    EditorImagePreview(url = block.url, alt = block.alt)
-                                    val captionOrAlt = block.caption.ifBlank { block.alt }
-                                    if (captionOrAlt.isNotBlank()) {
-                                        Text(
-                                            captionOrAlt,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    } else if (block.url.isNotBlank()) {
-                                        Text(
-                                            block.url,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                is EditorBlock.Separator -> HorizontalDivider(thickness = 2.dp)
-                                else -> {
-                                    val blockHtml = GutenbergCodec.serialize(listOf(block))
-                                    val rendered = HtmlCompat.fromHtml(blockHtml, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
-                                    if (rendered.isNotBlank()) {
-                                        Text(rendered, style = MaterialTheme.typography.bodyMedium)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showPreview = false }) { Text("Close") } },
+        EditorPreview(
+            title = draft.title,
+            summary = "${PostStatusOption.fromApi(draft.settings.status).label} · ${stats.blockCount} blocks · ${stats.wordCount} words",
+            html = currentBody,
+            onClose = { showPreview = false },
         )
     }
 
@@ -725,26 +696,37 @@ internal fun BlockEditorScreen(
 
     if (draft.confirmPublish) {
         val statusToConfirm = publishOverrideStatus ?: draft.settings.status
-        val confirmSettings = draft.settings.copy(status = statusToConfirm)
+        val confirmSettings = draft.settings.copy(
+            status = statusToConfirm,
+            scheduledDateGmt = publishOverrideDate ?: draft.settings.scheduledDateGmt,
+        )
         PrepublishingDialog(
+            zone = scheduleZone,
             settings = confirmSettings,
+            onScheduleDate = {
+                publishOverrideStatus = "future"
+                publishOverrideDate = PostSettingsDraft.formatUtc(it)
+            },
+            choices = choices,
             customType = customType,
             mediaRepository = mediaRepository,
             onFeaturedMediaChange = { mediaId ->
                 draft = draft.copy(settings = draft.settings.copy(featuredMediaId = mediaId))
             },
             onEditSettings = {
-                draft = draft.copy(confirmPublish = false, settings = confirmSettings)
+                draft = draft.copy(confirmPublish = false)
                 publishOverrideStatus = null
                 showSettings = true
             },
             onConfirm = {
-                draft = draft.copy(confirmPublish = false, settings = confirmSettings)
+                draft = draft.copy(confirmPublish = false)
                 publishOverrideStatus = null
-                save(draft.title, currentBody, buildSaveOptions(statusToConfirm))
+                publishOverrideDate = null
+                save(draft.title, currentBody, buildSaveOptions(statusToConfirm, confirmSettings))
             },
             onDismiss = {
                 publishOverrideStatus = null
+                publishOverrideDate = null
                 draft = draft.copy(confirmPublish = false)
             },
         )

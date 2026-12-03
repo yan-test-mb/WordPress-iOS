@@ -269,7 +269,7 @@ class SelfHostedSessionUiTest {
             val body = when (request.url.encodedPath) {
                 "/wp-json/wp/v2/posts" -> "[]"
                 "/wp-json/wp/v2/books", "/wp-json/wp/v2/books/42" -> bookRequest(request.method, request.url.encodedPath)
-                "/wp-json/wp/v2/settings" -> """{"title":"Bookstore"}"""
+                "/wp-json/wp/v2/settings" -> """{"title":"Bookstore","timezone":"UTC"}"""
                 "/wp-json/wp/v2/types" -> if (hasBooks()) """
                     {"book":{"name":"Books","rest_base":"books","viewable":true,
                     "supports":{"title":true,"editor":true}}}
@@ -297,6 +297,7 @@ class SelfHostedSessionUiTest {
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val response = when (request.url.encodedPath) {
+                "/wp-json/" -> """{"gmt_offset":"0","timezone_string":""}"""
                 "/wp-json/wp/v2/posts" -> "[]"
                 "/wp-json/wp/v2/types" -> "{}"
                 "/wp-json/wp/v2/settings" -> {

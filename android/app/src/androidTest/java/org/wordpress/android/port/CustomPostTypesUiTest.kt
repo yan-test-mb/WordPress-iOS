@@ -57,6 +57,7 @@ class CustomPostTypesUiTest {
             val response = when (request.url.encodedPath) {
                 "/wp-json/wp/v2/users/me" -> """{"id":1}"""
                 "/wp-json/wp/v2/settings" -> """{"title":"Bookstore"}"""
+                "/wp-json/" -> """{"name":"Bookstore","gmt_offset":"0","timezone_string":""}"""
                 "/wp-json/wp/v2/types" -> """
                     {"book":{"name":"Books","slug":"book","rest_base":"books","rest_namespace":"wp/v2",
                     "labels":{"singular_name":"Book"},

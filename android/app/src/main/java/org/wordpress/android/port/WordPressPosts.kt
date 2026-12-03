@@ -56,26 +56,31 @@ class WordPressPosts private constructor(
 
     internal fun siteMetadata(): SiteMetadata {
         var canManageSite = true
-        val settingsTitle = try {
-            JSONObject(request("settings", "_fields" to "title").body).optString("title")
+        val settings = try {
+            JSONObject(request("settings", "_fields" to "title,timezone").body)
         } catch (error: WordPressRequestException) {
             canManageSite = error.status !in setOf(401, 403, 404)
-            ""
+            null
         } catch (_: IOException) {
-            ""
+            null
         } catch (_: JSONException) {
-            ""
+            null
         }
-        val title = settingsTitle.ifBlank {
+        val settingsTitle = settings?.optString("title").orEmpty()
+        val settingsZone = siteTimeZone(settings?.optString("timezone").orEmpty())
+        val index = if (settingsTitle.isBlank() || settingsZone == null) {
             try {
-                JSONObject(request(null, "_fields" to "name").body).optString("name")
+                JSONObject(request(null, "_fields" to "name,timezone_string,gmt_offset").body)
             } catch (_: IOException) {
-                ""
+                null
             } catch (_: JSONException) {
-                ""
+                null
             }
-        }
-        return SiteMetadata(title.ifBlank { siteLabel }, canManageSite)
+        } else null
+        val title = settingsTitle.ifBlank { index?.optString("name").orEmpty().ifBlank { siteLabel } }
+        val timeZone = settingsZone
+            ?: index?.let { siteTimeZone(it.optString("timezone_string"), it.optDouble("gmt_offset")) }
+        return SiteMetadata(title, canManageSite, timeZone)
     }
 
     override fun settings(): SiteSettings = parseSettings(JSONObject(request("settings").body))
@@ -135,6 +140,35 @@ class WordPressPosts private constructor(
 
     internal fun forType(type: CustomPostType, filter: CustomPostFilter): WordPressPosts =
         WordPressPosts(site, root, authorization, client, wordpressComId, listStatus, userId, selfHostedUsername, type, filter)
+
+    internal val organization: PostOrganization = object : PostOrganization {
+        override fun canAssignAuthor(): Boolean =
+            JSONObject(request("users/me", "context" to "edit", "_fields" to "capabilities").body)
+                .optJSONObject("capabilities")?.optBoolean("edit_others_posts") == true
+
+        override fun choices(kind: PostChoiceKind): List<PostChoice> = buildList {
+            var page = 1
+            do {
+                val query = buildList {
+                    add("per_page" to "100")
+                    add("page" to page.toString())
+                    add("_fields" to if (kind == PostChoiceKind.Categories) "id,name,parent" else "id,name")
+                    if (kind == PostChoiceKind.Author) add("who" to "authors")
+                }
+                val reply = request(kind.route, *query.toTypedArray())
+                val rows = JSONArray(reply.body)
+                for (index in 0 until rows.length()) add(rows.getJSONObject(index).postChoice())
+            } while (page++ < reply.totalPages)
+        }
+
+        override fun add(kind: PostChoiceKind, name: String): PostChoice {
+            require(kind != PostChoiceKind.Author)
+            val reply = request(kind.route, body = JSONObject().put("name", name))
+            return JSONObject(reply.body).postChoice()
+        }
+    }
+
+    private fun JSONObject.postChoice() = PostChoice(getLong("id"), getString("name"), optLong("parent"))
 
     override fun list(page: Int, search: String): PostPage {
         val term = search.trim()
@@ -281,6 +315,15 @@ class WordPressPosts private constructor(
         }
         if (options.password != null && options.password != (previous?.password ?: "")) {
             params.put("password", options.password)
+        }
+        if (options.categoryIds != null && options.categoryIds != previous?.categoryIds.orEmpty()) {
+            params.put("categories", JSONArray(options.categoryIds))
+        }
+        if (options.tagIds != null && options.tagIds != previous?.tagIds.orEmpty()) {
+            params.put("tags", JSONArray(options.tagIds))
+        }
+        if (options.authorId != null && options.authorId != previous?.authorId) {
+            params.put("author", options.authorId)
         }
         if (customType.supports("thumbnail") && options.featuredMediaId != null &&
             options.featuredMediaId != (previous?.featuredMediaId ?: 0L)
@@ -576,6 +619,10 @@ class WordPressPosts private constructor(
                 pingStatus = data.optString("ping_status", "open").ifBlank { "open" },
                 password = if (isEditable) data.optString("password", "") else "",
                 siteDate = if (data.isNull("date")) null else parseSiteDate(data.getString("date")),
+                categoryIds = data.optJSONArray("categories").ids(),
+                tagIds = data.optJSONArray("tags").ids(),
+                authorId = data.optLong("author").takeIf { it > 0 },
+                link = data.optString("link", ""),
                 featuredMediaId = data.optLong("featured_media", 0L).coerceAtLeast(0L),
             )
         }

@@ -19,6 +19,7 @@ import okhttp3.mockwebserver.SocketPolicy
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import okio.Buffer
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +28,77 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WordPressPostsTest {
+    @Test
+    fun assigningAuthorsRequiresEditOthersPosts() {
+        for (allowed in listOf(true, false)) {
+            val transport = transport { request ->
+                assertEquals("/wp-json/wp/v2/users/me", request.url.encodedPath)
+                assertEquals("edit", request.url.queryParameter("context"))
+                reply(request, 200, """{"id":1,"capabilities":{"edit_others_posts":$allowed}}""")
+            }
+            val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+            assertEquals(allowed, posts.organization.canAssignAuthor())
+        }
+    }
+
+    @Test
+    fun listsAndCreatesPostTermsAndSavesOrganizationChanges() {
+        val original = JSONObject(draft).put("categories", JSONArray(listOf(2L)))
+            .put("tags", JSONArray(listOf(3L))).put("author", 4).put("link", "https://example.org/post")
+        val transport = transport { request ->
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/wp-json/wp/v2/categories" -> if (request.url.queryParameter("page") == "1") {
+                    assertEquals("id,name,parent", request.url.queryParameter("_fields"))
+                    reply(request, 200, """[{"id":2,"name":"News"},{"id":8,"name":"Engineering","parent":2}]""", pages = "2")
+                } else {
+                    assertEquals("2", request.url.queryParameter("page"))
+                    reply(request, 200, """[{"id":5,"name":"Engineering"}]""", pages = "2")
+                }
+                "/wp-json/wp/v2/tags" -> {
+                    assertEquals("POST", request.method)
+                    val body = Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8()
+                    assertEquals("Parity", JSONObject(body).getString("name"))
+                    reply(request, 201, """{"id":6,"name":"Parity"}""")
+                }
+                "/wp-json/wp/v2/users" -> {
+                    assertEquals("authors", request.url.queryParameter("who"))
+                    reply(request, 200, """[{"id":7,"name":"Author"}]""")
+                }
+                "/wp-json/wp/v2/posts/7" -> {
+                    if (request.method == "GET") reply(request, 200, original.toString())
+                    else {
+                        val body = JSONObject(Buffer().also { checkNotNull(request.body).writeTo(it) }.readUtf8())
+                        assertEquals(listOf(5L), body.getJSONArray("categories").ids())
+                        assertEquals(emptyList<Long>(), body.getJSONArray("tags").ids())
+                        assertEquals(7L, body.getLong("author"))
+                        reply(request, 200, original.put("categories", body.getJSONArray("categories"))
+                            .put("tags", body.getJSONArray("tags")).put("author", 7).toString())
+                    }
+                }
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val categories = posts.organization.choices(PostChoiceKind.Categories)
+        assertEquals(listOf(PostChoice(2, "News"), PostChoice(8, "Engineering", 2), PostChoice(5, "Engineering")), categories)
+        assertEquals(listOf(2L to 0, 8L to 1, 5L to 0), categories.categoryHierarchy().map { (choice, depth) ->
+            choice.id to depth
+        })
+        assertEquals(PostChoice(6, "Parity"), posts.organization.add(PostChoiceKind.Tags, "Parity"))
+        assertEquals(listOf(PostChoice(7, "Author")), posts.organization.choices(PostChoiceKind.Author))
+
+        val opened = posts.open(7)
+        assertEquals(listOf(2L), opened.categoryIds)
+        assertEquals(listOf(3L), opened.tagIds)
+        assertEquals(4L, opened.authorId)
+        assertEquals("https://example.org/post", opened.link)
+        val saved = posts.save(opened, opened.title, opened.body, PostSaveOptions(categoryIds = listOf(5), tagIds = emptyList(), authorId = 7))
+        assertEquals(listOf(5L), saved.categoryIds)
+        assertEquals(emptyList<Long>(), saved.tagIds)
+        assertEquals(7L, saved.authorId)
+    }
+
     @Test
     fun showsPostWriteValidationMessageOnlyWhenWordPressProvidesOne() {
         val message = "A sticky post can not be password protected."
@@ -1089,20 +1161,35 @@ class WordPressPostsTest {
                     "/wp-json/wp/v2/users/me" ->
                         reply(request, 200, """{"id":1,"username":"writer","name":"Writer","email":"writer@example.org"}""")
                     "/wp-json/wp/v2/settings" -> {
-                        assertEquals("title", request.url.queryParameter("_fields"))
-                        reply(request, status, """{"title":"My site"}""")
+                        assertEquals("title,timezone", request.url.queryParameter("_fields"))
+                        reply(request, status, """{"title":"My site","timezone":"America/Los_Angeles"}""")
                     }
                     "/wp-json/" -> {
-                        assertEquals("name", request.url.queryParameter("_fields"))
-                        reply(request, 200, """{"name":"Alpha"}""")
+                        assertEquals("name,timezone_string,gmt_offset", request.url.queryParameter("_fields"))
+                        reply(request, 200, """{"name":"Alpha","gmt_offset":5.5}""")
                     }
                     else -> error("Unexpected route: ${request.url}")
                 }
             }
             val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
-            assertEquals(SiteMetadata(if (status == 200) "My site" else "Alpha", canManage), posts.siteMetadata())
+            val zone = java.time.ZoneId.of(if (status == 200) "America/Los_Angeles" else "+05:30")
+            assertEquals(SiteMetadata(if (status == 200) "My site" else "Alpha", canManage, zone), posts.siteMetadata())
             assertEquals("writer", posts.account().username)
         }
+    }
+
+    @Test
+    fun siteMetadataUsesFixedOffsetWhenSettingsHaveTitleButNoNamedZone() {
+        val transport = transport { request ->
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/wp-json/wp/v2/settings" -> reply(request, 200, """{"title":"Settings title","timezone":""}""")
+                "/wp-json/" -> reply(request, 200, """{"name":"Index title","timezone_string":"","gmt_offset":"-3.5"}""")
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+        assertEquals(SiteMetadata("Settings title", true, java.time.ZoneOffset.ofHoursMinutes(-3, -30)), posts.siteMetadata())
     }
 
     @Test

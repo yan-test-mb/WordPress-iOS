@@ -3,22 +3,33 @@ package org.wordpress.android.port
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -43,20 +54,108 @@ class PostPreviewUiTest {
         waitFor("New post")
         compose.onNodeWithText("New post").performClick()
         field("Title").performTextReplacement("Formatting preview")
-        field("Content").performTextReplacement(
-            """
-            <!-- wp:heading --><h2 class="wp-block-heading">Formatting check</h2><!-- /wp:heading -->
-            <!-- wp:paragraph --><p>This has <strong>bold</strong>, <em>italic</em>, <code>inline code</code> and a <a href="https://wordpress.org">link</a>.</p><!-- /wp:paragraph -->
-            <!-- wp:quote --><blockquote class="wp-block-quote"><p>A quoted line.</p><cite>Someone</cite></blockquote><!-- /wp:quote -->
-            <!-- wp:list --><ul><li>First item</li><li>Second item</li></ul><!-- /wp:list -->
-            <!-- wp:image --><figure class="wp-block-image"><img src="https://s.w.org/style/images/about/WordPress-logotype-wmark.png" alt="Sample image"/><figcaption>Image caption</figcaption></figure><!-- /wp:image -->
-            """.trimIndent(),
-        )
+        field("Content").performTextReplacement(SAMPLE)
         compose.onNodeWithText("Save draft").performScrollTo().performClick()
         waitFor("Back to posts")
 
-        compose.onNodeWithText("Formatting check").performScrollTo().assertIsDisplayed()
-        val paragraph = compose.onNodeWithText("This has bold, italic, inline code and a link.").performScrollTo().assertIsDisplayed()
+        assertRichContent()
+    }
+
+    @Test
+    fun editorPreviewRendersRichContentAndSwitchesDeviceWidths() {
+        compose.onNodeWithText("Try demo").performScrollTo().performClick()
+        compose.onNodeWithText("Posts").performScrollTo().performClick()
+        waitFor("New post")
+        compose.onNodeWithText("New post").performClick()
+        field("Title").performTextReplacement("Editor preview")
+        field("Content").performTextReplacement(SAMPLE)
+        openPreview()
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Mobile preview").fetchSemanticsNodes().isNotEmpty() }
+
+        val preview = hasTestTag("editorPreview")
+        val heading = compose.onNode(hasText("Formatting check") and hasAnyAncestor(preview))
+        compose.onNodeWithContentDescription("Mobile preview").assertIsDisplayed()
+        assertRichContent(preview)
+        for (device in listOf("Tablet", "Desktop", "Mobile")) {
+            compose.onNodeWithText(device).performClick()
+            compose.onNodeWithContentDescription("$device preview").assertIsDisplayed()
+            heading.assertIsDisplayed()
+        }
+        compose.onNodeWithText("Desktop").performClick()
+        val desktopHeight = heading.fetchSemanticsNode().boundsInRoot.height
+        compose.onNodeWithText("Mobile").performClick()
+        val mobileHeight = heading.fetchSemanticsNode().boundsInRoot.height
+        assertTrue("desktop scales the page down", desktopHeight < mobileHeight)
+
+        compose.onNodeWithText("Desktop").performClick()
+        compose.activityRule.scenario.recreate()
+        waitForDescription("Desktop preview")
+        heading.assertIsDisplayed()
+
+        compose.onNodeWithText("Dismiss").performClick()
+        waitFor("More")
+        assertTrue(compose.onAllNodesWithContentDescription("Desktop preview").fetchSemanticsNodes().isEmpty())
+
+        openPreview()
+        waitForDescription("Mobile preview")
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription("Mobile preview").fetchSemanticsNodes().isEmpty()
+        }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText("Discard unsaved changes?").fetchSemanticsNodes().isEmpty())
+        compose.onNode(hasSetTextAction() and hasText("Editor preview")).assertIsDisplayed()
+    }
+
+    private fun openPreview() {
+        hideKeyboard()
+        compose.onNodeWithText("More").performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        waitFor("Preview")
+        compose.onNodeWithText("Preview").performClick()
+    }
+
+    private fun waitForDescription(description: String) {
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun hideKeyboard() {
+        compose.waitForIdle()
+        val ime = WindowInsetsCompat.Type.ime()
+        compose.activityRule.scenario.onActivity { activity ->
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(ime)
+        }
+        compose.waitUntil(5_000) {
+            compose.runOnUiThread {
+                val decor = compose.activity.window.decorView
+                decor.hasWindowFocus() && ViewCompat.getRootWindowInsets(decor)?.isVisible(ime) == false
+            }
+        }
+    }
+
+    @Test
+    fun editorPreviewShowsImagesInsideQuotes() {
+        compose.onNodeWithText("Try demo").performScrollTo().performClick()
+        compose.onNodeWithText("Posts").performScrollTo().performClick()
+        waitFor("New post")
+        compose.onNodeWithText("New post").performClick()
+        field("Title").performTextReplacement("Quoted image")
+        field("Content").performTextReplacement(
+            """<!-- wp:quote --><blockquote class="wp-block-quote"><p>Look:</p><img src="https://s.w.org/style/images/about/WordPress-logotype-wmark.png" alt="Quoted image"/></blockquote><!-- /wp:quote -->""",
+        )
+        openPreview()
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Mobile preview").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText("Look:") and hasAnyAncestor(hasTestTag("editorPreview"))).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Quoted image").assertIsDisplayed()
+    }
+
+    private fun assertRichContent(scope: SemanticsMatcher? = null) {
+        fun node(matcher: SemanticsMatcher) = compose.onNode(scope?.let { matcher and hasAnyAncestor(it) } ?: matcher)
+        fun nodes(matcher: SemanticsMatcher) =
+            compose.onAllNodes(scope?.let { matcher and hasAnyAncestor(it) } ?: matcher).fetchSemanticsNodes()
+        node(hasText("Formatting check")).performScrollTo().assertIsDisplayed()
+        val paragraph = node(hasText("This has bold, italic, inline code and a link.")).performScrollTo().assertIsDisplayed()
         val text = paragraph.annotatedText()
         fun styleOf(word: String) = text.spanStyles.first { it.start == text.text.indexOf(word) }.item
         assertEquals(FontWeight.Bold, styleOf("bold").fontWeight)
@@ -64,14 +163,13 @@ class PostPreviewUiTest {
         assertEquals(FontFamily.Monospace, styleOf("inline code").fontFamily)
         assertEquals("link", text.getLinkAnnotations(0, text.length).single().let { text.text.substring(it.start, it.end) })
 
-        compose.onNodeWithText("A quoted line.").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Someone").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("First item").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Second item").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithContentDescription("Sample image").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Image caption").performScrollTo().assertIsDisplayed()
-        assertTrue(compose.onAllNodesWithText("\uFFFC", substring = true).fetchSemanticsNodes().isEmpty())
-        assertTrue(compose.onAllNodesWithText("<", substring = true).fetchSemanticsNodes().isEmpty())
+        for (label in listOf("A quoted line.", "Someone", "First item", "Second item")) {
+            node(hasText(label)).performScrollTo().assertIsDisplayed()
+        }
+        node(hasContentDescription("Sample image")).performScrollTo().assertIsDisplayed()
+        node(hasText("Image caption")).performScrollTo().assertIsDisplayed()
+        assertTrue(nodes(hasText("\uFFFC", substring = true)).isEmpty())
+        assertTrue(nodes(hasText("<", substring = true)).isEmpty())
     }
 
     private fun field(label: String) = compose.onNode(hasSetTextAction() and hasText(label))
@@ -81,5 +179,15 @@ class PostPreviewUiTest {
 
     private fun waitFor(text: String) {
         compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private companion object {
+        val SAMPLE = """
+            <!-- wp:heading --><h2 class="wp-block-heading">Formatting check</h2><!-- /wp:heading -->
+            <!-- wp:paragraph --><p>This has <strong>bold</strong>, <em>italic</em>, <code>inline code</code> and a <a href="https://wordpress.org">link</a>.</p><!-- /wp:paragraph -->
+            <!-- wp:quote --><blockquote class="wp-block-quote"><p>A quoted line.</p><cite>Someone</cite></blockquote><!-- /wp:quote -->
+            <!-- wp:list --><ul><li>First item</li><li>Second item</li></ul><!-- /wp:list -->
+            <!-- wp:image --><figure class="wp-block-image"><img src="https://s.w.org/style/images/about/WordPress-logotype-wmark.png" alt="Sample image"/><figcaption>Image caption</figcaption></figure><!-- /wp:image -->
+            """.trimIndent()
     }
 }

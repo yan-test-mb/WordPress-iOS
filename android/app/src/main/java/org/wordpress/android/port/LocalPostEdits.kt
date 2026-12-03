@@ -49,6 +49,9 @@ internal data class LocalPostEdit(
         commentStatus = settings.commentStatus ?: "open",
         pingStatus = settings.pingStatus ?: "open",
         password = settings.password.orEmpty(),
+        categoryIds = settings.categoryIds.orEmpty(),
+        tagIds = settings.tagIds.orEmpty(),
+        authorId = settings.authorId,
         modifiedGmt = modifiedGmt,
         hasOfflineChanges = true,
         featuredMediaId = settings.featuredMediaId ?: 0L,
@@ -57,7 +60,10 @@ internal data class LocalPostEdit(
     fun conflictsWith(remote: Post): Boolean =
         remote.modifiedGmt != baseModifiedGmt && (
             competingChange(baseTitle, title, remote.title) ||
-                competingChange(baseBody, body, remote.body)
+                competingChange(baseBody, body, remote.body) ||
+                competingChange(baseSettings?.categoryIds.orEmpty().toSet(), options.categoryIds?.toSet(), remote.categoryIds.toSet()) ||
+                competingChange(baseSettings?.tagIds.orEmpty().toSet(), options.tagIds?.toSet(), remote.tagIds.toSet()) ||
+                competingChange(baseSettings?.authorId, options.authorId, remote.authorId)
             )
 
     fun upload(posts: Posts, remote: Post?): Post {
@@ -91,8 +97,8 @@ internal data class LocalPostEdit(
         .put("validationError", validationError)
 
     companion object {
-        private fun competingChange(base: String?, local: String, remote: String): Boolean =
-            local != base && remote != base && remote != local
+        private fun <T> competingChange(base: T?, local: T?, remote: T?): Boolean =
+            local != null && local != base && remote != base && remote != local
 
         fun decode(data: JSONObject) = LocalPostEdit(
             data.getLong("id"),
