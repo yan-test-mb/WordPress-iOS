@@ -46,12 +46,14 @@ add_action( 'init', function () {
         'public'       => true,
         'show_in_rest' => true,
         'rest_base'    => 'books',
-        'supports'     => array( 'title', 'editor' ),
+        'supports'     => array( 'title', 'editor', 'author' ),
     ) );
 } );
 ```
 
 Seed a draft and a published book in WP Admin under **Books → Add New**, or run `wp post create --post_type=book --post_title='Draft book' --post_status=draft` and `wp post create --post_type=book --post_title='Published book' --post_status=publish` from that instance. The Android Compose test uses an in-process REST fixture and does not need a running WordPress site or real credentials.
+
+To try the **Author filter**, enable `author` support on existing Books registrations and assign books to two different accounts. **Mine** shows books assigned to the signed-in account in the selected status tab. **Search** looks across authors and non-trashed statuses; **Cancel** returns to the selected tab and author.
 
 ## Sign in to WordPress.com
 

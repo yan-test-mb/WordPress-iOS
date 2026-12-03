@@ -111,11 +111,15 @@ internal fun PostOrganizationPicker(
         text = {
             Column {
                 val loadError = catalog.errors[kind]
-                if (loadError != null) {
-                    Text(loadError)
-                    TextButton(onClick = { scope.launch { catalog.load(kind) } }) { Text("Retry") }
-                } else if (choices == null) {
-                    Text("Loading…")
+                if (choices == null) {
+                    Text(
+                        loadError ?: "Loading…",
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = if (loadError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (loadError != null) {
+                        TextButton(onClick = { scope.launch { catalog.load(kind) } }) { Text("Retry") }
+                    }
                 } else {
                     OutlinedTextField(
                         value = query, onValueChange = { query = it; addError = null },
