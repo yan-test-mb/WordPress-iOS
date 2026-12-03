@@ -15,5 +15,10 @@ class PostEditDraftTest {
         assertEquals(draft, saver.restore(saved))
         assertNull(postEditDraftSaver(8L).restore(saved))
         assertNull(postEditDraftSaver(null).restore(saved))
+
+        val newPostSaver = postEditDraftSaver(null)
+        val newPostSaved = checkNotNull(with(newPostSaver) { SaverScope { true }.save(draft) })
+        assertEquals(draft, newPostSaver.restore(newPostSaved))
+        assertNull(saver.restore(newPostSaved))
     }
 }

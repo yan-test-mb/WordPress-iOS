@@ -42,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -102,7 +103,9 @@ private fun WordPressApp(posting: PostingViewModel) {
                         Screen.Connect -> ConnectScreen(state.busy, posting::connect, posting::openDemo)
                         Screen.Posts -> PostsScreen(state, posting)
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
-                        Screen.Edit -> EditScreen(state.current, state.busy, posting::back, posting::save)
+                        Screen.Edit -> key(state.current?.id) {
+                            EditScreen(state.current, state.busy, posting::back, posting::save)
+                        }
                     }
                 }
             }
