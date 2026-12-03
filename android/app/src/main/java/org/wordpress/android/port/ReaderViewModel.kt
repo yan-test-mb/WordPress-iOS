@@ -73,6 +73,8 @@ internal class ReaderViewModel(
     private var actionJob: Job? = null
     private var tagsJob: Job? = null
     private val previousStreams = ArrayDeque<ReaderState>()
+    private data class ArticleScrollKey(val streamDepth: Int, val articleDepth: Int, val postKey: String)
+    private val articleScrollPositions = mutableMapOf<ArticleScrollKey, Int>()
 
     var state by mutableStateOf(ReaderState(savedKeys = saved.map(ReaderPost::key).toSet()))
         private set
@@ -119,7 +121,19 @@ internal class ReaderViewModel(
 
     fun select(feed: ReaderFeed) {
         previousStreams.clear()
+        articleScrollPositions.clear()
         showFeed(feed)
+    }
+
+    fun articleScroll(post: ReaderPost): Pair<Int, (Int) -> Unit> {
+        val key = ArticleScrollKey(previousStreams.size, state.articleParents.size, post.key)
+        return (articleScrollPositions[key] ?: 0) to { articleScrollPositions[key] = it }
+    }
+
+    private fun forgetArticleScroll() {
+        state.article?.let {
+            articleScrollPositions.remove(ArticleScrollKey(previousStreams.size, state.articleParents.size, it.key))
+        }
     }
 
     fun openStream(feed: ReaderFeed) {
@@ -291,6 +305,7 @@ internal class ReaderViewModel(
         if (state.updating) return true
         if (state.article != null) {
             state.articleParents.lastOrNull()?.let {
+                forgetArticleScroll()
                 showArticle(it, state.articleParents.dropLast(1))
                 return true
             }
@@ -313,6 +328,7 @@ internal class ReaderViewModel(
 
     private fun closeArticle() {
         articleJob?.cancel()
+        articleScrollPositions.keys.removeAll { it.streamDepth == previousStreams.size }
         state = state.copy(article = null, articleParents = emptyList(), loadingArticle = false, articleError = null)
     }
 
