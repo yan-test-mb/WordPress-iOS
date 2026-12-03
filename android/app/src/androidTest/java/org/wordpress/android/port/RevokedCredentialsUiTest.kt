@@ -19,6 +19,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import java.io.IOException
 import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Credentials
 import okhttp3.HttpUrl
@@ -44,13 +46,14 @@ class RevokedCredentialsUiTest {
         val rejected = revoked.get() && oldPassword
         val scheduled = request.url.queryParameter("status") == "future"
         val (status, body) = when (request.url.encodedPath) {
+            "/" -> 200 to """<link rel="https://api.w.org/" href="/wp-json/">"""
             "/wp-json/wp/v2/users/me" -> if (request.method == "POST") {
                 400 to """{"code":"rest_invalid_param","message":"Invalid parameter(s): email","data":{"params":{"email":"Invalid email address."}}}"""
             } else 200 to if (subscriber) {
                 """{"id":1,"username":"subscriber","name":"Subscriber","email":"subscriber@example.org","capabilities":{"read":true}}"""
             } else """{"id":1}"""
             "/wp-json/wp/v2/settings" -> if (subscriber) 403 to "{}" else 200 to """{"title":"Self-hosted site"}"""
-            "/wp-json/" -> 200 to """{"name":"Self-hosted site"}"""
+            "/wp-json/" -> 200 to """{"name":"Self-hosted site","namespaces":["wp/v2"]}"""
             "/wp-json/wp/v2/posts" -> if (subscriber) {
                 if (request.url.queryParameter("status") == "publish") {
                     200 to """[{"id":1,"status":"publish","title":{"rendered":"Published post"},"content":{"rendered":"Hello"}}]"""
@@ -122,12 +125,23 @@ class RevokedCredentialsUiTest {
 
     @Test
     fun selfHostedSignInShowsDistinctFailuresAndClearsTheOldError() {
+        val finishDiscovery = CountDownLatch(1)
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
+            check(request.header("Authorization") == null)
             val (status, body) = when (request.url.host) {
-                "rest-disabled.test" -> 403 to """{"code":"rest_disabled"}"""
+                "rest-disabled.test" -> if (request.url.encodedPath == "/wp-json/") {
+                    403 to """{"code":"rest_disabled","message":"The REST API is disabled on this site."}"""
+                } else 200 to """<meta name="generator" content="WordPress">"""
+                "rest-missing.test" -> if (request.url.encodedPath == "/" && request.url.query == null) {
+                    200 to """<meta name="generator" content="WordPress">"""
+                } else 404 to "<html>Not found</html>"
                 "not-wordpress.test" -> 404 to "<html>Not found</html>"
                 "unreachable.test" -> throw UnknownHostException()
+                "example.com" -> if (request.url.encodedPath == "/wp-json/") {
+                    check(finishDiscovery.await(10, TimeUnit.SECONDS))
+                    200 to """{"namespaces":["wp/v2"]}"""
+                } else 200 to """<link rel="https://api.w.org/" href="/wp-json/">"""
                 else -> error("Unexpected request: ${request.url}")
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
@@ -137,45 +151,61 @@ class RevokedCredentialsUiTest {
         selfHostedSession.clear()
         val factory = viewModelFactory {
             initializer {
-                PostingViewModel(activity.application, WordPressComOAuth("", "", "")) { site, username, password ->
-                    WordPressPosts.connect(site, username, password, client)
-                }
+                PostingViewModel(
+                    activity.application, WordPressComOAuth("", "", ""),
+                    discoverSelfHosted = { WordPressPosts.discoverSite(it, client) },
+                    connectToSite = { _, _, _ -> error("Discovery must not attempt credential sign-in") },
+                )
             }
         }
         val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
         compose.setContent { WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class], notifications) {} }
         compose.onNodeWithText("Enter your existing site address").performScrollTo().performClick()
-        fun attemptSignIn(site: String) {
+        fun expectAddressError(site: String, error: String, screenshot: String) {
             enterSiteAddress(site)
-            field("Username").performTextReplacement("test-user")
-            field("Application password").performTextReplacement("not-a-real-password")
-            compose.onNodeWithText("Connect").performScrollTo().performClick()
+            waitFor(error)
+            compose.onNodeWithText(error).assertIsDisplayed()
+            field("Site address").assertIsDisplayed()
+            compose.onNodeWithText("Application password").assertDoesNotExist()
+            captureSignInScreenshot(screenshot)
         }
 
-        val disabled = "This site's WordPress REST API is disabled. Enable it to connect; XML-RPC-only sites aren't supported."
-        attemptSignIn("https://rest-disabled.test")
-        waitFor(disabled)
-        compose.onNodeWithText(disabled).assertIsDisplayed()
-        captureSignInScreenshot("A7-rest-disabled")
+        val disabled = "The REST API is disabled on this site."
+        expectAddressError("https://rest-disabled.test", disabled, "address-rest-disabled")
+
+        val missing = "The site's REST API is disabled. Please update your site settings to enable REST API."
+        expectAddressError("https://rest-missing.test", missing, "address-rest-not-found")
+        compose.onNodeWithText(disabled).assertDoesNotExist()
 
         val nonWordPress = "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."
-        compose.onNodeWithText("Edit site address").performScrollTo().performClick()
-        compose.onNodeWithText(disabled).assertDoesNotExist()
-        attemptSignIn("https://not-wordpress.test")
-        waitFor(nonWordPress)
-        compose.onNodeWithText(nonWordPress).assertIsDisplayed()
-        captureSignInScreenshot("A8-not-wordpress")
+        expectAddressError("https://not-wordpress.test", nonWordPress, "address-not-wordpress")
 
         val unreachable = "The site's hostname could not be found. Check the site address."
-        compose.onNodeWithText("Edit site address").performScrollTo().performClick()
-        attemptSignIn("https://unreachable.test")
-        waitFor(unreachable)
-        compose.onNodeWithText(unreachable).assertIsDisplayed()
-        captureSignInScreenshot("A8-unreachable")
+        expectAddressError("https://unreachable.test", unreachable, "address-unreachable")
 
-        compose.onNodeWithText("Edit site address").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Clear site address").performClick()
         compose.onNodeWithText(unreachable).assertDoesNotExist()
         field("Site address").assertIsDisplayed()
+        compose.onNodeWithText("Continue").assertIsNotEnabled()
+
+        try {
+            enterSiteAddress("example.com")
+            val checking = "Checking site…"
+            waitFor(checking)
+            compose.onNodeWithText(checking).assertIsNotEnabled()
+            compose.onNodeWithText("Application password").assertDoesNotExist()
+            captureSignInScreenshot("address-checking")
+        } finally {
+            finishDiscovery.countDown()
+        }
+        waitFor("Application password")
+        compose.onNodeWithText("Application password").assertIsDisplayed()
+        compose.onNodeWithText("example.com").assertIsDisplayed()
+        compose.onNodeWithText("Connect").assertIsNotEnabled()
+        captureSignInScreenshot("address-success-credentials")
+        compose.onNodeWithText("Edit site address").performScrollTo().performClick()
+        field("Site address").assertIsDisplayed()
+        compose.onNodeWithText("Application password").assertDoesNotExist()
     }
 
     @Test
@@ -235,9 +265,11 @@ class RevokedCredentialsUiTest {
         val activity = compose.activity
         val factory = viewModelFactory {
             initializer {
-                PostingViewModel(activity.application, WordPressComOAuth("", "", "")) { site, username, password ->
-                    WordPressPosts.connect(site, username, password, transport)
-                }
+                PostingViewModel(
+                    activity.application, WordPressComOAuth("", "", ""),
+                    discoverSelfHosted = { WordPressPosts.discoverSite(it, transport) },
+                    connectToSite = { site, username, password -> WordPressPosts.connect(site, username, password, transport) },
+                )
             }
         }
         val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
@@ -282,6 +314,8 @@ class RevokedCredentialsUiTest {
             val (status, body) = when (request.url.encodedPath) {
                 "/oauth2/token" -> 200 to if (revoked.get()) """{"access_token":"new-token"}"""
                     else """{"access_token":"old-token"}"""
+                "/" -> 200 to """<link rel="https://api.w.org/" href="/wp-json/">"""
+                "/wp-json/" -> 200 to """{"namespaces":["wp/v2"]}"""
                 "/wp-json/wp/v2/users/me" -> 200 to """{"id":1}"""
                 "/wp-json/wp/v2/settings" -> 200 to """{"title":"Self-hosted site"}"""
                 "/wp-json/wp/v2/posts" -> 200 to
@@ -322,9 +356,11 @@ class RevokedCredentialsUiTest {
             }
             val factory = viewModelFactory {
                 initializer {
-                    PostingViewModel(activity.application, WordPressComOAuth("test-id", "test-secret", redirectUri, transport)) {
-                        site, username, password -> WordPressPosts.connect(site, username, password, transport)
-                    }
+                    PostingViewModel(
+                        activity.application, WordPressComOAuth("test-id", "test-secret", redirectUri, transport),
+                        discoverSelfHosted = { WordPressPosts.discoverSite(it, transport) },
+                        connectToSite = { site, username, password -> WordPressPosts.connect(site, username, password, transport) },
+                    )
                 }
             }
             val posting = compose.runOnUiThread { ViewModelProvider(activity, factory)[PostingViewModel::class] }
@@ -432,6 +468,7 @@ class RevokedCredentialsUiTest {
     private fun connect(password: String, username: String = "writer") {
         compose.onNodeWithText("Enter your existing site address").performScrollTo().performClick()
         enterSiteAddress("https://example.org")
+        waitFor("Application password")
         field("Username").performTextReplacement(username)
         field("Application password").performTextReplacement(password)
         compose.onNodeWithText("Connect").performScrollTo().performClick()

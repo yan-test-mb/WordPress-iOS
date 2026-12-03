@@ -52,6 +52,7 @@ data class PostingState(
 class PostingViewModel internal constructor(
     application: Application,
     private val wordPressCom: WordPressComOAuth,
+    private val discoverSelfHosted: (String) -> String = { WordPressPosts.discoverSite(it) },
     private val connectToSite: (String, String, String) -> WordPressPosts = { site, username, password ->
         WordPressPosts.connect(site, username, password)
     },
@@ -243,6 +244,8 @@ class PostingViewModel internal constructor(
         state = state.copy(signedInToWordPressCom = false, sites = sessions.summaries)
         if (state.site?.wordpressComId != null || state.site == null) showDashboard(null)
     }
+
+    internal suspend fun discoverSite(site: String): String = withContext(Dispatchers.IO) { discoverSelfHosted(site) }
 
     fun connect(site: String, username: String, password: String) = work(
         load = {

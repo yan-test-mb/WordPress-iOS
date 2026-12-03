@@ -456,6 +456,51 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun discoversRestBeforeSignInAndKeepsTheWorkingRestRoot() {
+        val requests = mutableListOf<Request>()
+        val transport = transport { request ->
+            requests += request
+            when (request.url.encodedPath to request.url.queryParameter("rest_route")) {
+                "/blog/" to null -> reply(request, 200, """<link rel="https://api.w.org/" href="?rest_route=/">""")
+                "/blog/" to "/" -> reply(request, 200, """{"namespaces":["wp/v2"]}""")
+                "/blog/" to "/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }
+        val root = WordPressPosts.discoverSite("https://example.org/blog/", transport)
+        assertEquals(listOf("/blog/", "/blog/"), requests.map { it.url.encodedPath })
+        assertEquals(listOf(null, "/"), requests.map { it.url.queryParameter("rest_route") })
+        assertTrue(requests.all { it.header("Authorization") == null })
+        val posts = WordPressPosts.connect(root, "writer", "token", transport)
+        assertEquals("https://example.org/blog/", posts.siteAddress)
+        assertEquals("/wp/v2/users/me", requests.last().url.queryParameter("rest_route"))
+        assertEquals(Credentials.basic("writer", "token"), requests.last().header("Authorization"))
+    }
+
+    @Test
+    fun distinguishesSiteDiscoveryErrors() {
+        val unavailable = "The site's REST API is disabled. Please update your site settings to enable REST API."
+        val advertised = """<link rel="https://api.w.org/" href="/wp-json/">"""
+        val restOff = """{"code":"rest_disabled","message":"The REST API is disabled on this site."}"""
+        for ((home, rest, expected) in listOf(
+            Triple(advertised, 403 to restOff, "The REST API is disabled on this site."),
+            Triple(advertised, 404 to "Not found", unavailable),
+            Triple("""<meta name="generator" content="WordPress">""", 404 to "Not found", unavailable),
+            Triple("<html>A regular website</html>", 404 to "Not found",
+                "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."),
+        )) {
+            val transport = transport { request ->
+                check(request.url.query == null) { "iOS does not guess a query-form REST root" }
+                if (request.url.encodedPath == "/") reply(request, 200, home)
+                else reply(request, rest.first, rest.second)
+            }
+            assertEquals(expected, assertThrows(SiteSignInException::class.java) {
+                WordPressPosts.discoverSite("https://example.org", transport)
+            }.message)
+        }
+    }
+
+    @Test
     fun distinguishesDisabledRestFromWordPressPermissionErrors() {
         val disabled = transport { request -> reply(request, 403, """{"code":"rest_disabled"}""") }
         assertEquals(

@@ -24,6 +24,7 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import org.jsoup.Jsoup
 
 class WordPressPosts private constructor(
     private val site: HttpUrl,
@@ -319,6 +320,69 @@ class WordPressPosts private constructor(
                 userId = userId,
             )
 
+        internal fun discoverSite(site: String, client: OkHttpClient = OkHttpClient()): String {
+            val url = requireSiteUrl(site)
+            val transport = noRedirects(client).newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
+            val home = siteAddress(url)
+            try {
+                val (linkedRoot, isWordPress) = transport.newCall(Request.Builder().url(home).build()).execute().use { response ->
+                    val html = Jsoup.parse(response.peekBody(256 * 1024L).string())
+                    val httpLink = response.headers("Link").firstNotNullOfOrNull { header ->
+                        restLink.find(header)?.groupValues?.get(1)
+                    }
+                    val advertised = httpLink ?: html.selectFirst("link[rel=https://api.w.org/]")?.attr("href")
+                    val linkedRoot = advertised?.let(home::resolve)?.takeIf {
+                        it.isHttps && it.host == url.host && it.port == url.port &&
+                            it.username.isEmpty() && it.password.isEmpty() && it.fragment == null &&
+                            (it.query == null && it.encodedPath.trimEnd('/').endsWith("/wp-json") ||
+                                it.queryParameterNames == setOf("rest_route") &&
+                                it.queryParameterValues("rest_route") == listOf("/"))
+                    }?.let { candidateRoots(it).first() }
+                    val isWordPress = advertised != null ||
+                        html.select("meta[name=generator]").any { it.attr("content").startsWith("WordPress", ignoreCase = true) } ||
+                        html.select("[href], [src]").any {
+                            (it.attr("href") + it.attr("src")).contains(wordPressAsset)
+                        }
+                    linkedRoot to isWordPress
+                }
+                val root = linkedRoot ?: candidateRoots(url).first()
+                return transport.newCall(Request.Builder().url(root).build()).execute().use { response ->
+                    val index = try {
+                        JSONObject(if (response.isSuccessful) response.body?.string().orEmpty() else response.peekBody(16_384).string())
+                    } catch (_: JSONException) {
+                        null
+                    }
+                    if (response.isSuccessful &&
+                        (index?.optJSONArray("namespaces") != null || index?.optJSONObject("routes") != null)
+                    ) return@use root.toString()
+
+                    val code = index?.optString("code").orEmpty()
+                    if (!response.isSuccessful) {
+                        val message = index?.optString("message").orEmpty()
+                        if (message.isNotBlank()) throw SiteSignInException(message)
+                        if (code == "rest_disabled") throw SiteSignInException(restUnavailable)
+                        if (response.code == 401 || response.code == 403) {
+                            throw SiteSignInException("The site blocked access to the WordPress REST API (HTTP ${response.code}).")
+                        }
+                        if (response.code in 300..399 || response.code == 429 || response.code >= 500) {
+                            throw SiteSignInException(WordPressRequestException(response.code).message.orEmpty())
+                        }
+                    }
+                    throw SiteSignInException(if (isWordPress || code.startsWith("rest_")) restUnavailable else notWordPress)
+                }
+            } catch (error: SiteSignInException) {
+                throw error
+            } catch (error: IOException) {
+                throw connectionError(error)
+            }
+        }
+
+        private val restLink = Regex("""<([^>]+)>\s*;\s*rel\s*=\s*"?https://api\.w\.org/"?""")
+        private val wordPressAsset = Regex("/wp-(content|includes)/")
+        private const val restUnavailable = "The site's REST API is disabled. Please update your site settings to enable REST API."
+        private const val notWordPress =
+            "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."
+
         fun connect(site: String, username: String, password: String, client: OkHttpClient = OkHttpClient()): WordPressPosts {
             val url = requireSiteUrl(site)
             val authorization = authorization(username, password)
@@ -343,22 +407,22 @@ class WordPressPosts private constructor(
                     }
                 } catch (_: JSONException) {
                 } catch (error: IOException) {
-                    throw SiteSignInException(when (error) {
-                        is UnknownHostException -> "The site's hostname could not be found. Check the site address."
-                        is SocketTimeoutException -> "The connection to the site timed out. Try again."
-                        is ConnectException, is NoRouteToHostException ->
-                            "Couldn't reach the site. Check the address and your connection."
-                        is SSLException -> "Couldn't establish a secure connection to the site. Check its HTTPS certificate."
-                        else -> "Couldn't connect to the site. Check the address and connection."
-                    }, error)
+                    throw connectionError(error)
                 }
             }
             throw SiteSignInException(if (foundRestApi) {
                 "The site's WordPress REST API does not provide the sign-in endpoint."
-            } else {
-                "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."
-            })
+            } else notWordPress)
         }
+
+        private fun connectionError(error: IOException) = SiteSignInException(when (error) {
+            is UnknownHostException -> "The site's hostname could not be found. Check the site address."
+            is SocketTimeoutException -> "The connection to the site timed out. Try again."
+            is ConnectException, is NoRouteToHostException ->
+                "Couldn't reach the site. Check the address and your connection."
+            is SSLException -> "Couldn't establish a secure connection to the site. Check its HTTPS certificate."
+            else -> "Couldn't connect to the site. Check the address and connection."
+        }, error)
 
         internal fun restore(credentials: SelfHostedCredentials, client: OkHttpClient = OkHttpClient()): WordPressPosts =
             requireSiteUrl(credentials.siteRoot).let { root ->

@@ -68,6 +68,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -90,6 +92,7 @@ import androidx.core.text.HtmlCompat
 import androidx.core.view.WindowCompat
 import java.time.ZoneOffset
 import java.util.Date
+import kotlinx.coroutines.launch
 import org.wordpress.android.port.editor.BlockEditorScreen
 
 private const val DEMO_SCREEN = "demoScreen"
@@ -249,7 +252,8 @@ internal fun WordPressApp(
                         when (state.screen) {
                             Screen.Connect -> ConnectScreen(
                                 state, posting.wordPressComConfigured, openWordPressComSignIn,
-                                { posting.cancelWordPressCom() }, posting::connect, posting::clearConnectError, posting::openDemo,
+                                { posting.cancelWordPressCom() }, posting::discoverSite, posting::connect,
+                                posting::clearConnectError, posting::openDemo,
                             )
                             Screen.Sites -> SitesScreen(state, posting, openNotifications)
                             Screen.Dashboard -> DashboardScreen(state, posting)
@@ -351,6 +355,7 @@ private fun ConnectScreen(
     wordPressComConfigured: Boolean,
     openWordPressCom: () -> Unit,
     cancelWordPressCom: () -> Unit,
+    discoverSite: suspend (String) -> String,
     connect: (String, String, String) -> Unit,
     clearError: () -> Unit,
     openDemo: () -> Unit,
@@ -358,12 +363,17 @@ private fun ConnectScreen(
     val busy = state.busy || state.waitingForWordPressCom
     var step by rememberSaveable { mutableStateOf(SelfHostedSignInStep.Prologue) }
     var site by rememberSaveable { mutableStateOf("") }
+    var restRoot by rememberSaveable { mutableStateOf("") }
     var addressError by rememberSaveable { mutableStateOf<String?>(null) }
+    var checkingAddress by remember { mutableStateOf(false) }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
     val updateSite = { value: String ->
         if (site != value) username = ""
         site = value
+        restRoot = ""
         addressError = null
         clearError()
     }
@@ -379,7 +389,9 @@ private fun ConnectScreen(
             }
         }
     }
-    BackHandler(step != SelfHostedSignInStep.Prologue && !busy, onBack = goBack)
+    BackHandler(step != SelfHostedSignInStep.Prologue && !busy) {
+        if (!checkingAddress) goBack()
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(key(step) { rememberScrollState() }).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -393,19 +405,28 @@ private fun ConnectScreen(
                 },
             )
             SelfHostedSignInStep.Address -> SiteAddressStep(
-                site, addressError, updateSite, goBack,
+                site, addressError, checkingAddress, updateSite, goBack,
                 onContinue = {
-                    try {
-                        WordPressPosts.requireSiteUrl(site)
-                        step = SelfHostedSignInStep.Credentials
-                    } catch (error: IllegalArgumentException) {
-                        addressError = error.message
+                    focus.clearFocus()
+                    addressError = null
+                    checkingAddress = true
+                    scope.launch {
+                        try {
+                            restRoot = discoverSite(site)
+                            step = SelfHostedSignInStep.Credentials
+                        } catch (error: IllegalArgumentException) {
+                            addressError = error.message
+                        } catch (error: SiteSignInException) {
+                            addressError = error.message
+                        } finally {
+                            checkingAddress = false
+                        }
                     }
                 },
             )
             SelfHostedSignInStep.Credentials -> SiteCredentialsStep(
                 site, username, password, busy, { username = it }, { password = it }, goBack,
-                connect = { connect(site, username, password) },
+                connect = { connect(restRoot, username, password) },
             )
         }
     }
@@ -448,6 +469,7 @@ private fun SignInPrologue(
 private fun SiteAddressStep(
     site: String,
     error: String?,
+    checking: Boolean,
     updateSite: (String) -> Unit,
     cancel: () -> Unit,
     onContinue: () -> Unit,
@@ -456,11 +478,13 @@ private fun SiteAddressStep(
     Text(stringResource(R.string.sign_in_enter_wordpress_address))
     OutlinedTextField(
         site, updateSite, Modifier.fillMaxWidth(),
+        enabled = !checking,
+        isError = error != null,
         label = { Text("Site address") },
         placeholder = { Text("example.com") },
         trailingIcon = if (site.isNotEmpty()) {
             {
-                IconButton(onClick = { updateSite("") }) {
+                IconButton(onClick = { updateSite("") }, enabled = !checking) {
                     Icon(painterResource(R.drawable.ic_clear), stringResource(R.string.clear_site_address))
                 }
             }
@@ -469,10 +493,10 @@ private fun SiteAddressStep(
         singleLine = true,
     )
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    Button(onContinue, Modifier.fillMaxWidth(), enabled = site.isNotBlank()) {
-        Text(stringResource(R.string.sign_in_continue))
+    Button(onContinue, Modifier.fillMaxWidth(), enabled = site.isNotBlank() && !checking) {
+        Text(stringResource(if (checking) R.string.sign_in_checking_address else R.string.sign_in_continue))
     }
-    TextButton(cancel) { Text(stringResource(R.string.sign_in_cancel)) }
+    TextButton(cancel, enabled = !checking) { Text(stringResource(R.string.sign_in_cancel)) }
 }
 
 @Composable
