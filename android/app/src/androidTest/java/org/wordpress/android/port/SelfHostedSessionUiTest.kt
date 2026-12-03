@@ -25,7 +25,10 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -115,7 +118,7 @@ class SelfHostedSessionUiTest {
     @SdkSuppress(minSdkVersion = 29)
     fun removingCustomPostTypeDoesNotMoveItsDraftIntoANewPost() {
         val hasBooks = AtomicBoolean(true)
-        withRestoredSession(customPostTransport(hasBooks::get)) { scenario ->
+        withRestoredSession(customPostTransport(hasBooks = hasBooks::get)) { scenario ->
             openNewBook()
             hasBooks.set(false)
             scenario.onActivity { it.viewModelStore.clear() }
@@ -165,11 +168,72 @@ class SelfHostedSessionUiTest {
         }
     }
 
-    private fun customPostTransport(hasBooks: () -> Boolean = { true }) =
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun saveCompletingAfterSnapshotDoesNotCreateAnotherCustomPost() {
+        val snapshot = AtomicReference<Bundle>()
+        val releaseSave = CountDownLatch(1)
+        val saveStarted = CountDownLatch(1)
+        val creates = AtomicInteger()
+        val updates = AtomicInteger()
+        val transport = customPostTransport(bookRequest = { method, path ->
+            when {
+                method == "POST" && path.endsWith("/books") -> {
+                    if (creates.incrementAndGet() == 1) {
+                        saveStarted.countDown()
+                        check(releaseSave.await(10, TimeUnit.SECONDS))
+                    }
+                    bookResponse
+                }
+                method == "POST" && path.endsWith("/books/42") -> {
+                    updates.incrementAndGet()
+                    bookResponse
+                }
+                path.endsWith("/books/42") -> bookResponse
+                else -> "[]"
+            }
+        })
+        withRestoredSession(transport, snapshot) { scenario ->
+            openNewBook()
+            lateinit var posting: PostingViewModel
+            scenario.onActivity { posting = ViewModelProvider(it)[PostingViewModel::class] }
+            compose.onNodeWithText("Save draft").performScrollTo().performClick()
+            try {
+                assertTrue(saveStarted.await(10, TimeUnit.SECONDS))
+                scenario.onActivity {
+                    snapshot.set(Bundle().also { saved ->
+                        InstrumentationRegistry.getInstrumentation().callActivityOnSaveInstanceState(it, saved)
+                    })
+                }
+            } finally {
+                releaseSave.countDown()
+            }
+            compose.waitUntil(10_000) { posting.state.current?.id == 42L && !posting.state.busy }
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Unsaved manuscript")
+            compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Revised manuscript")
+            compose.onNodeWithText("Save draft").performScrollTo().performClick()
+            compose.waitUntil(10_000) { creates.get() + updates.get() == 2 }
+            assertEquals(1, creates.get())
+            assertEquals(1, updates.get())
+        }
+    }
+
+    private val bookResponse = """
+        {"id":42,"status":"draft","title":{"raw":"Unsaved manuscript","rendered":"Unsaved manuscript"},
+        "content":{"raw":"","rendered":""}}
+    """.trimIndent()
+
+    private fun customPostTransport(
+        bookRequest: (String, String) -> String = { _, _ -> "[]" },
+        hasBooks: () -> Boolean = { true },
+    ) =
         OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val body = when (request.url.encodedPath) {
-                "/wp-json/wp/v2/posts", "/wp-json/wp/v2/books" -> "[]"
+                "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/books", "/wp-json/wp/v2/books/42" -> bookRequest(request.method, request.url.encodedPath)
                 "/wp-json/wp/v2/settings" -> """{"title":"Bookstore"}"""
                 "/wp-json/wp/v2/types" -> if (hasBooks()) """
                     {"book":{"name":"Books","rest_base":"books","viewable":true,
@@ -238,7 +302,11 @@ class SelfHostedSessionUiTest {
         }
     }
 
-    private fun withRestoredSession(transport: OkHttpClient, test: (ActivityScenario<MainActivity>) -> Unit) {
+    private fun withRestoredSession(
+        transport: OkHttpClient,
+        snapshot: AtomicReference<Bundle>? = null,
+        test: (ActivityScenario<MainActivity>) -> Unit,
+    ) {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val store = SelfHostedSessionStore(application)
         val factory = viewModelFactory {
@@ -250,7 +318,13 @@ class SelfHostedSessionUiTest {
         }
         val callbacks = object : Application.ActivityLifecycleCallbacks {
             override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
-                if (activity is MainActivity) ViewModelProvider(activity, factory)[PostingViewModel::class]
+                if (activity is MainActivity) {
+                    snapshot?.getAndSet(null)?.let {
+                        checkNotNull(savedInstanceState).clear()
+                        savedInstanceState.putAll(it)
+                    }
+                    ViewModelProvider(activity, factory)[PostingViewModel::class]
+                }
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

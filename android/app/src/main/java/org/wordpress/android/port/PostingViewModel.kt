@@ -101,6 +101,7 @@ class PostingViewModel internal constructor(
     private val demo = DemoPosts(application.getSharedPreferences("demo", 0))
     private val demoMedia = DemoMedia()
     private val appPreferences = application.getSharedPreferences("app_settings", 0)
+    private val customPostCreations = application.getSharedPreferences("custom-post-creations", 0)
     private val wordPressComSession = WordPressComSessionStore(application)
     private val sessions = SiteSessions()
     private val activeSession get() = sessions[state.site?.id]
@@ -243,6 +244,23 @@ class PostingViewModel internal constructor(
         changePostList(type, draft.filter)
         activeWork?.join()
         if (!canResumeCustomPostDraft(draft) || state.busy || state.error != null) return
+        val createdId = customPostCreations.getLong(draft.token, 0L)
+        if (createdId != 0L) {
+            val posts = currentPosts() ?: return
+            work(
+                load = { posts.open(createdId) },
+                reconnectOnRejection = true,
+                update = { post ->
+                    pendingCustomPostDraft = null
+                    if (post.isEditable && post.status == "draft") {
+                        state = state.copy(screen = Screen.Edit, current = post, customPostDraftToken = null)
+                    } else {
+                        showPost(post, post.id)
+                    }
+                },
+            )
+            return
+        }
         pendingCustomPostDraft = null
         create(draft.token)
     }
@@ -888,10 +906,15 @@ class PostingViewModel internal constructor(
         val previous = state.current
         if (previous == null && !state.canCreateInCurrentList) return
         val creationToken = state.demoCreationToken
+        val customCreationToken = state.customPostDraftToken.takeIf { previous == null }
         work(
             load = {
                 if (creationToken == null) {
-                    offline.save(posts, previous, title, body, options)
+                    offline.save(posts, previous, title, body, options).also { result ->
+                        if (customCreationToken != null && result.post.id > 0L) {
+                            customPostCreations.edit().putLong(customCreationToken, result.post.id).commit()
+                        }
+                    }
                 } else {
                     PostSyncResult(demo.create(creationToken, title, body, options))
                 }
