@@ -489,6 +489,45 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun restoringAnUnsavedArticleDoesNotRequireConnectivity() {
+        val online = AtomicBoolean(true)
+        withRestoredSession(customPostTransport(online = online::get)) { scenario ->
+            openNewArticle()
+            compose.withNetworkDisabled {
+                online.set(false)
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+
+                waitFor("Unsaved article")
+                compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+                compose.onNodeWithText("Save draft").performScrollTo().assertIsDisplayed()
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun reconnectingAfterAnOfflineLaunchRefreshesTheSiteNameAndCustomTypes() {
+        val online = AtomicBoolean(true)
+        withRestoredSession(customPostTransport(online = online::get)) { scenario ->
+            waitFor("Books")
+            compose.withNetworkDisabled { reconnect ->
+                online.set(false)
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+                waitFor("example.org")
+                online.set(true)
+                reconnect()
+
+                waitFor("Books")
+                compose.onAllNodesWithText("Bookstore")[0].assertIsDisplayed()
+                compose.onNodeWithText("Books").assertIsDisplayed()
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun refreshingPostsRecoversThePendingDraftAfterAnOfflineLaunch() {
         val online = AtomicBoolean(true)
         withRestoredSession(customPostTransport(postRequest = { _, _ ->

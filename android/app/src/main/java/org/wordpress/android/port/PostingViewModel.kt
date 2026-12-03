@@ -155,6 +155,7 @@ class PostingViewModel internal constructor(
     }
     private var retryWhenIdle = false
     private var savedSelfHostedId: String? = null
+    private var selfHostedDetailsToRefresh: String? = null
     private var restoredConnections = false
     private var activeWork: Job? = null
     private var customTypeDiscovery: Job? = null
@@ -272,9 +273,11 @@ class PostingViewModel internal constructor(
         val draft = pendingSelfHostedPostDraft ?: return
         activeWork?.join()
         if (pendingSelfHostedPostDraft != draft || !canResumeSelfHostedPostDraft(draft) || state.busy) return
+        val offlineLaunch = draft.typeSlug == null && draft.queuedEditorId == null &&
+            connectivity.activeNetwork == null
         if (state.screen == Screen.Posts || draft.typeSlug == null) {
             navigate(Screen.Posts)
-            loadPosts(pulled = pulled)
+            if (!offlineLaunch) loadPosts(pulled = pulled)
         } else {
             val type = types?.firstOrNull { it.slug == draft.typeSlug }
             if (type == null) {
@@ -331,6 +334,9 @@ class PostingViewModel internal constructor(
             return
         }
         if (state.conflict != null) return
+        if (selfHostedDetailsToRefresh?.let { it == state.connectionId } == true && customTypeDiscovery?.isActive != true) {
+            discoverCustomPostTypes()
+        }
         if (pendingSelfHostedPostDraft?.let(::canResumeSelfHostedPostDraft) == true) {
             if (customTypeDiscovery?.isActive != true) discoverCustomPostTypes()
             return
@@ -493,8 +499,11 @@ class PostingViewModel internal constructor(
                 val (session, firstPage) = restored
                 savedSelfHostedId = session.summary.id
                 if (select) {
-                    addSite(session)
                     val restoreError = firstPage?.exceptionOrNull()
+                    if (restoreError is IOException && restoreError !is WordPressRequestException) {
+                        selfHostedDetailsToRefresh = session.connectionId
+                    }
+                    addSite(session)
                     val rejected = (restoreError as? WordPressRequestException)?.credentialsRejected == true
                     if (!rejected && (restoreError == null || restoreError is IOException) && restorePendingMediaDetail()) {
                         return@work
@@ -620,16 +629,25 @@ class PostingViewModel internal constructor(
         val connectionId = state.connectionId ?: return
         val posts = activeSession?.posts as? WordPressPosts ?: return
         customTypeDiscovery = viewModelScope.launch {
-            val types = withContext(Dispatchers.IO) {
+            val refreshDetails = selfHostedDetailsToRefresh == connectionId
+            val (types, metadata) = withContext(Dispatchers.IO) {
                 try {
-                    posts.customPostTypes()
+                    posts.customPostTypes() to if (refreshDetails) posts.siteMetadata() else null
                 } catch (_: IOException) {
-                    null
+                    null to null
                 } catch (_: JSONException) {
-                    null
+                    null to null
                 }
             }
             if (state.connectionId == connectionId) {
+                if (metadata != null) {
+                    activeSession?.let { session ->
+                        val site = session.summary.copy(label = metadata.title, timeZone = metadata.timeZone)
+                        sessions.put(session.copy(summary = site, canManageSite = metadata.canManageSite))
+                        state = state.copy(site = site, sites = sessions.summaries, canManageSite = metadata.canManageSite)
+                    }
+                    selfHostedDetailsToRefresh = null
+                }
                 if (types != null) state = state.copy(customPostTypes = types)
                 restoreSelfHostedPostDraft(types)
             }
