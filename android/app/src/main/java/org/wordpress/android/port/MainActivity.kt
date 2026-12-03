@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.text.HtmlCompat
 import androidx.core.view.WindowCompat
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Date
 import kotlinx.coroutines.launch
@@ -122,6 +123,8 @@ private const val SITE_SETTINGS_ID = "siteSettingsId"
 private const val SITE_SETTINGS_TITLE = "siteSettingsTitle"
 private const val SITE_SETTINGS_TAGLINE = "siteSettingsTagline"
 private const val CUSTOM_POST_DRAFT = "customPostDraftByRestRoot"
+private const val SELF_HOSTED_MEDIA_SITE = "selfHostedMediaSite"
+private const val SELF_HOSTED_MEDIA_QUERY = "selfHostedMediaQuery"
 private const val MEDIA_DETAIL_DRAFT = "mediaDetailDraft"
 
 class MainActivity : ComponentActivity() {
@@ -158,7 +161,10 @@ class MainActivity : ComponentActivity() {
                 val filter = CustomPostFilter.entries.firstOrNull { it.name == filterName } ?: return@let null
                 CustomPostDraftLocation(restRoot, userId, token, type, filter)
             }
-        posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft, mediaDetail)
+        val mediaSearch = savedInstanceState?.getString(SELF_HOSTED_MEDIA_SITE)?.let {
+            it to savedInstanceState.getString(SELF_HOSTED_MEDIA_QUERY).orEmpty()
+        }
+        posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft, mediaDetail, mediaSearch)
         setContent {
             val dark = when (posting.appearance) {
                 AppAppearance.System -> isSystemInDarkTheme()
@@ -221,6 +227,10 @@ class MainActivity : ComponentActivity() {
                 CUSTOM_POST_DRAFT,
                 arrayListOf(draft.restRoot, draft.userId.toString(), draft.token, draft.typeSlug, draft.filter.name),
             )
+        }
+        posting.selfHostedMediaSearch()?.let { (site, query) ->
+            outState.putString(SELF_HOSTED_MEDIA_SITE, site)
+            outState.putString(SELF_HOSTED_MEDIA_QUERY, query)
         }
         posting.mediaDetailLocation()?.let { outState.putBundle(MEDIA_DETAIL_DRAFT, it.toBundle()) }
     }
@@ -442,7 +452,8 @@ internal fun WordPressApp(
                             }
                             Screen.Stats -> StatsScreen(posting.statsSource, posting::back, posting::reconnectFromStats)
                             Screen.Preview -> PostPreview(
-                                checkNotNull(state.current), posting::back, posting::edit, clockPreference, state.customPostType?.name,
+                                checkNotNull(state.current), posting::back, posting::edit, clockPreference,
+                                state.site?.timeZone, state.customPostType?.name,
                             )
                             Screen.Edit -> key(if (state.customPostType == null) state.current?.id ?: state.demoCreationToken else null) {
                                 BlockEditorScreen(
@@ -802,6 +813,10 @@ private fun PostsScreen(
     }
     val search = state.search
     val showResults = search?.active == true
+    val searchTerms = remember(search?.term) {
+        if (search?.active == true) search.term.split(Regex("\\s+")) else emptyList()
+    }
+    val locale = LocalConfiguration.current.locales[0]
     PullToRefreshBox(
         isRefreshing = state.refreshing,
         onRefresh = posting::refresh,
@@ -871,8 +886,27 @@ private fun PostsScreen(
                         Modifier.weight(1f).clickable(enabled = !state.busy) { posting.open(post.id) }.padding(vertical = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(post.titleForDisplay(), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(post.statusLabel(clockPreference), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        val title = post.titleForDisplay()
+                        Text(
+                            remember(title, searchTerms, locale) { title.withPostSearchHighlights(searchTerms, locale) },
+                            style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            post.statusLabel(clockPreference, state.site?.timeZone),
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (showResults) {
+                            val excerpt = post.excerpt.asText()
+                            if (excerpt.isNotBlank()) {
+                                Text(
+                                    remember(excerpt, searchTerms, locale) { excerpt.withPostSearchHighlights(searchTerms, locale) },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                         if (post.hasOfflineChanges && !conflicted) {
                             Text("Offline changes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         }
@@ -1016,7 +1050,14 @@ private fun PublishedPostNotice(post: Post, viewInApp: () -> Unit, dismiss: () -
 }
 
 @Composable
-private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit, clockPreference: String?, customTypeName: String?) {
+private fun PostPreview(
+    post: Post,
+    back: () -> Unit,
+    edit: () -> Unit,
+    clockPreference: String?,
+    siteZone: ZoneId?,
+    customTypeName: String?,
+) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -1035,7 +1076,7 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit, clockPre
                 Text("Read-only", style = MaterialTheme.typography.labelMedium)
             }
         }
-        Text(post.statusLabel(clockPreference), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text(post.statusLabel(clockPreference, siteZone), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         if (post.hasOfflineChanges) {
             Text("Offline changes", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
@@ -1069,22 +1110,27 @@ private fun String.asText(): String = HtmlCompat.fromHtml(this, HtmlCompat.FROM_
 internal fun Post.titleForDisplay(): String = displayTitle.asText().ifBlank { "(Untitled)" }
 
 @Composable
-private fun Post.statusLabel(clockPreference: String?): String = when (status) {
+private fun Post.statusLabel(clockPreference: String?, siteZone: ZoneId?): String = when (status) {
     "publish" -> "Published"
     "draft" -> "Draft"
     "pending" -> "Pending review"
-    "future" -> scheduledDateLabel(clockPreference)?.let { "Scheduled · $it" } ?: "Scheduled"
+    "future" -> scheduledDateLabel(clockPreference, siteZone)?.let { "Scheduled · $it" } ?: "Scheduled"
     "private" -> "Private"
     else -> status
 }
 
 @Composable
-private fun Post.scheduledDateLabel(clockPreference: String?): String? {
-    val localAsUtc = siteDate?.toInstant(ZoneOffset.UTC)
-    val date = dateGmt ?: localAsUtc ?: return null
-    val offset = siteDateOffset ?: ZoneOffset.UTC
+private fun Post.scheduledDateLabel(clockPreference: String?, siteZone: ZoneId?): String? {
+    val zoneId = siteZone ?: siteDateOffset ?: ZoneOffset.UTC
+    val date = dateGmt ?: siteDate?.atZone(zoneId)?.toInstant() ?: return null
     val locale = LocalConfiguration.current.locales[0]
-    val zone = TimeZone.getTimeZone(if (offset == ZoneOffset.UTC) "GMT" else "GMT${offset.id}")
+    val zone = TimeZone.getTimeZone(
+        when (zoneId) {
+            ZoneOffset.UTC -> "GMT"
+            is ZoneOffset -> "GMT${zoneId.id}"
+            else -> zoneId.id
+        },
+    )
     val value = Date.from(date)
     val skeleton = when (clockPreference) {
         "12" -> "hm"

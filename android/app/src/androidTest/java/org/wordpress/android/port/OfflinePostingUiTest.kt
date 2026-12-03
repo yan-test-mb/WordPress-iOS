@@ -34,6 +34,7 @@ import androidx.test.uiautomator.UiDevice
 import java.io.File
 import java.io.IOException
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -210,6 +211,33 @@ class OfflinePostingUiTest {
         screenshot("05-kept-another-device")
         click("Web edit")
         waitFor(remoteBody)
+    }
+
+    @Test
+    fun resolvingConflictFromSearchUpdatesTitleAndClearsOfflineBadge() {
+        posts.paginatedSearch = true
+        refreshConflict()
+        click("Search")
+        val searchField = compose.onNode(hasSetTextAction())
+        searchField.performTextReplacement("edit")
+        waitFor(localTitle)
+        hideKeyboard()
+        assertConflictInList()
+        waitFor("Load more results")
+        click("Load more results")
+        waitFor("Second edit")
+        click(localTitle)
+        waitFor("Resolve Conflict")
+        node("Another device").performScrollTo().performClick()
+        click("Save")
+        waitForNode("enabled New post", hasText("New post") and isEnabled())
+        compose.onNode(hasSetTextAction() and hasText("edit")).assertExists()
+        capturePostRegressionScreenshot("post-search-resolved-conflict")
+        assertResolvedInList("Web edit")
+        node(localTitle).assertDoesNotExist()
+        compose.waitUntil(10_000) { posts.requestedSearchPages.size >= 4 }
+        assertEquals(listOf(1, 2, 1, 2), posts.requestedSearchPages.toList())
+        node("Second edit").assertIsDisplayed()
     }
 
     @Test
@@ -397,8 +425,18 @@ class OfflinePostingUiTest {
         @Volatile var offline = false
         @Volatile var uploads = 0
         @Volatile var server = Post(7, "Original title", "Original body", modifiedGmt = Instant.parse("2025-06-01T09:00:00Z"))
+        @Volatile var paginatedSearch = false
+        val requestedSearchPages = CopyOnWriteArrayList<Int>()
 
-        override fun list(page: Int, search: String) = PostPage(listOf(online { server }))
+        override fun list(page: Int, search: String) = online {
+            if (paginatedSearch && search.isNotBlank()) {
+                requestedSearchPages += page
+                val post = if (page == 1) server else Post(8, "Second edit", "")
+                PostPage(listOf(post).filter { it.matchesSearch(search) }, hasMore = page == 1)
+            } else {
+                PostPage(listOf(server).filter { it.matchesSearch(search) })
+            }
+        }
         override fun open(id: Long) = online { server.also { check(it.id == id) } }
         override fun save(previous: Post?, title: String, body: String, status: String?) = online {
             uploads++
