@@ -54,6 +54,12 @@ internal data class MediaItem(
 ) {
     val kind: MediaKind get() = MediaKind.fromMimeType(mimeType)
     val label: String get() = metadata.title.ifBlank { fileName }
+
+    fun matchesSearch(query: String): Boolean =
+        fileName.contains(query, ignoreCase = true) ||
+            metadata.title.contains(query, ignoreCase = true) ||
+            metadata.caption.contains(query, ignoreCase = true) ||
+            metadata.description.contains(query, ignoreCase = true)
 }
 
 internal data class MediaPage(val items: List<MediaItem>, val nextOffset: Int? = null)
@@ -80,7 +86,7 @@ private const val MEDIA_PAGE_SIZE = 30
 internal fun MediaKind?.queryKind(): MediaKind? = takeUnless { it == MediaKind.Document }
 
 private fun MediaItem.matches(kind: MediaKind?, query: String) =
-    (kind == null || this.kind == kind) && fileName.contains(query, ignoreCase = true)
+    (kind == null || this.kind == kind) && matchesSearch(query)
 
 private fun matchingMediaPage(
     offset: Int,

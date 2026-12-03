@@ -2,6 +2,9 @@ package org.wordpress.android.port
 
 import android.app.Activity
 import android.app.Application
+import android.app.Instrumentation
+import android.content.Intent
+import android.net.Uri
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.icu.text.DateFormat
@@ -11,6 +14,7 @@ import android.os.SystemClock
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -1208,6 +1212,48 @@ class PostingUiTest {
         click("Cancel", scroll = true)
         waitFor("Back to posts")
         node("Hello, WordPress! v2").assertIsDisplayed()
+    }
+
+    @Test
+    fun failedImageBlockUploadShowsErrorInTheBlockAndRetrySucceeds() {
+        val photo = File(compose.activity.cacheDir, "retry-photo.jpg").apply { delete() }
+        val picked = Intent().setData(Uri.fromFile(photo))
+        val picker = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent) =
+                if (intent.action == Intent.ACTION_OPEN_DOCUMENT) {
+                    Instrumentation.ActivityResult(Activity.RESULT_OK, picked)
+                } else null
+        }
+        instrumentation.addMonitor(picker)
+        try {
+            openDemo()
+            click("New post")
+            field("Title").performTextReplacement("Retry upload post")
+            click("+ Add block", scroll = true)
+            waitFor("Image")
+            compose.onNode(hasText("Image") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+
+            node("From device").performScrollTo().performClick()
+            waitFor("Image upload failed")
+            node("Couldn't reach the site. Check your connection and try again.").performScrollTo().assertIsDisplayed()
+            compose.onAllNodesWithText("Image upload failed").assertCountEquals(1)
+            compose.onNode(hasSetTextAction() and hasText("Image URL")).assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")),
+            )
+
+            compose.activityRule.scenario.recreate()
+            waitFor("Image upload failed")
+
+            photo.writeBytes(byteArrayOf(1, 2, 3))
+            node("Retry upload").performScrollTo().assertIsEnabled().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Image upload failed").fetchSemanticsNodes().isEmpty() }
+            node("Retry upload").assertDoesNotExist()
+            compose.onNode(hasSetTextAction() and hasText(Uri.fromFile(photo).toString())).performScrollTo().assertIsDisplayed()
+        } finally {
+            instrumentation.removeMonitor(picker)
+            photo.delete()
+        }
     }
 
     private fun openDemo() {

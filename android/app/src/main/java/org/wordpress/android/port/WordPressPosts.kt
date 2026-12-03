@@ -34,7 +34,7 @@ class WordPressPosts private constructor(
     private val wordpressComId: Long? = null,
     private val listStatus: String = "any",
     internal val userId: Long? = null,
-    private val selfHostedUsername: String? = null,
+    internal val selfHostedUsername: String? = null,
     private val customType: CustomPostType? = null,
     private val customFilter: CustomPostFilter = CustomPostFilter.All,
 ) : Posts, SitePreferences {
