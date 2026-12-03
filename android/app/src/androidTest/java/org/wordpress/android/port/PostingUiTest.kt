@@ -659,6 +659,53 @@ class PostingUiTest {
         }
     }
 
+    @Test
+    fun untouchedBlockPostCancelDoesNotPromptAndImageAndFeaturedMediaPickersWork() {
+        openDemo()
+        click("New post")
+        field("Title").performTextInput("Block Media Post")
+        enterCodeEditor()
+        val originalBlocks =
+            "<!-- wp:paragraph -->\n<p>First block</p>\n<!-- /wp:paragraph -->\n" +
+                "<!-- wp:paragraph -->\n<p>Second block</p>\n<!-- /wp:paragraph -->"
+        field("Content").performTextReplacement(originalBlocks)
+        click("Save draft", scroll = true)
+        waitFor("Block Media Post")
+
+        // Reopen untouched block post and press Cancel: must close without discard dialog
+        click("Edit", scroll = true)
+        waitFor("Add block")
+        click("Cancel", scroll = true)
+        waitFor("Edit")
+
+        // Reopen, insert an Image block, and pick from Site Media
+        click("Edit", scroll = true)
+        click("Add block", scroll = true)
+        waitFor("Image")
+        click("Image")
+        click("Site Media", scroll = true)
+        waitFor("Site photos")
+        click("Site photos")
+        waitFor("https://demo.wordpress.org/wp-content/uploads/site-photos.jpg")
+
+        // Open Post Settings, set Featured Image from Site Media, apply, then open Pre-publish sheet
+        click("Settings", scroll = true)
+        waitFor("Featured image")
+        click("Site Media")
+        waitFor("Site photos")
+        click("Site photos")
+        waitFor("Remove")
+        click("Apply")
+
+        click("Publish…", scroll = true)
+        waitFor("Ready to publish?")
+        waitFor("Featured image")
+        waitFor("Remove")
+        click("Remove")
+        waitFor("No featured image set.")
+        click("Cancel")
+    }
+
     private fun openDemo() {
         click("Try demo", scroll = true)
         waitFor("Posts")
