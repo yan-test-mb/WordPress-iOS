@@ -69,5 +69,17 @@ class MediaBulkUiTest {
             val text = context.contentResolver.openInputStream(clip.getItemAt(index).uri)?.bufferedReader()?.use { it.readText() }
             assertEquals("file ${index + 1}", text)
         }
+
+        val unavailable = MediaItem(
+            3, MediaMetadata("Missing file"), "missing.mp4", "video/mp4",
+            sourceUrl = "https://example.org/missing.mp4",
+            thumbnail = files.first().thumbnail!!.replaceAfterLast('/', "nonexistent.mp4"),
+        )
+        val noUrl = MediaItem(4, MediaMetadata("No file"), "demo.jpg", "image/jpeg")
+        val partial = MediaShare.prepare(context, listOf(unavailable, files.first(), noUrl))
+        assertEquals(Intent.ACTION_SEND, partial.action)
+        assertEquals("text/plain", partial.type)
+        assertEquals(unavailable.sourceUrl, partial.getStringExtra(Intent.EXTRA_TEXT))
+        assertEquals(1, checkNotNull(partial.clipData).itemCount)
     }
 }

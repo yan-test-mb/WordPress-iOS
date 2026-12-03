@@ -8,6 +8,7 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
 import kotlin.io.path.createTempDirectory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -33,33 +34,47 @@ internal object MediaShare {
         root.listFiles()?.filter { it.lastModified() < expiry }?.forEach { it.deleteRecursively() }
         val output = createTempDirectory(root.toPath(), "share-").toFile()
         try {
-            val streams = items.mapIndexed { index, item ->
+            val files = mutableListOf<Pair<Uri, String>>()
+            val links = mutableListOf<String>()
+            items.forEachIndexed { index, item ->
                 ensureActive()
                 val name = item.fileName.substringAfterLast('/').substringAfterLast('\\').take(180)
                     .takeUnless { it.isBlank() || it == "." || it == ".." } ?: "attachment"
                 val directory = File(output, index.toString()).apply { mkdir() }
                 val target = File(directory, name)
-                val local = item.thumbnail?.let(Uri::parse)?.takeIf { it.scheme == "content" }
-                if (local != null) {
-                    val stream = context.contentResolver.openInputStream(local) ?: throw IOException("Media unavailable")
-                    stream.use { input -> target.outputStream().use { input.copyTo(it) } }
-                } else {
-                    val url = item.sourceUrl?.toHttpUrlOrNull()?.takeIf {
-                        it.isHttps && it.username.isEmpty() && it.password.isEmpty()
-                    } ?: throw IOException("Media unavailable")
-                    val auth = authorization(url)
-                    val request = Request.Builder().url(url).apply {
-                        if (auth != null) header("Authorization", auth)
-                    }.build()
-                    (if (auth == null) client else authenticatedClient).newCall(request).execute().use { response ->
-                        val body = response.body
-                        if (!response.isSuccessful || body == null) throw IOException("Media unavailable")
-                        body.byteStream().use { input -> target.outputStream().use { input.copyTo(it) } }
-                    }
+                val url = item.sourceUrl?.toHttpUrlOrNull()?.takeIf {
+                    it.isHttps && it.username.isEmpty() && it.password.isEmpty()
                 }
-                FileProvider.getUriForFile(context, "${context.packageName}.media-share", target)
+                try {
+                    val local = item.thumbnail?.let(Uri::parse)?.takeIf { it.scheme == "content" }
+                    if (local != null) {
+                        val stream = context.contentResolver.openInputStream(local) ?: throw IOException("Media unavailable")
+                        stream.use { input -> target.outputStream().use { input.copyTo(it) } }
+                    } else {
+                        if (url == null) throw IOException("Media unavailable")
+                        val auth = authorization(url)
+                        val request = Request.Builder().url(url).apply {
+                            if (auth != null) header("Authorization", auth)
+                        }.build()
+                        (if (auth == null) client else authenticatedClient).newCall(request).execute().use { response ->
+                            val body = response.body
+                            if (!response.isSuccessful || body == null) throw IOException("Media unavailable")
+                            body.byteStream().use { input -> target.outputStream().use { input.copyTo(it) } }
+                        }
+                    }
+                    files += FileProvider.getUriForFile(context, "${context.packageName}.media-share", target) to item.mimeType
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (error !is IOException && error !is SecurityException && error !is IllegalArgumentException) throw error
+                    directory.deleteRecursively()
+                    url?.let { links += it.toString() }
+                }
             }
-            createIntent(items.map(MediaItem::mimeType), streams)
+            ensureActive()
+            if (files.isEmpty() && links.isEmpty()) throw IOException("Media unavailable")
+            if (files.isEmpty()) output.deleteRecursively()
+            createIntent(files.map { it.second }, files.map { it.first }, links.joinToString("\n"))
         } catch (error: Exception) {
             output.deleteRecursively()
             throw error
@@ -72,12 +87,17 @@ internal object MediaShare {
         return normalized.singleOrNull() ?: group?.let { "$it/*" } ?: "*/*"
     }
 
-    private fun createIntent(types: List<String>, streams: List<Uri>): Intent {
+    private fun createIntent(types: List<String>, streams: List<Uri>, links: String): Intent {
+        if (streams.isEmpty()) return Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, links)
+        }
         val single = streams.size == 1
         return Intent(if (single) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
             type = shareMimeType(types)
             if (single) putExtra(Intent.EXTRA_STREAM, streams.single())
             else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(streams))
+            if (links.isNotEmpty()) putExtra(Intent.EXTRA_TEXT, links)
             clipData = ClipData.newRawUri("Media", streams.first()).apply {
                 streams.drop(1).forEach { addItem(ClipData.Item(it)) }
             }
