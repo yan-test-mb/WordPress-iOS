@@ -1,7 +1,9 @@
 package org.wordpress.android.port
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -60,14 +62,34 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 
+private const val DEMO_SCREEN = "demoScreen"
+private const val DEMO_POST_ID = "demoPostId"
+private const val DEMO_CREATION_TOKEN = "demoCreationToken"
+
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
     private val notifications by viewModels<NotificationsViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT))
+        savedInstanceState?.getString(DEMO_SCREEN)?.let { name ->
+            Screen.entries.firstOrNull { it.name == name }?.let { screen ->
+                val postId = savedInstanceState.getLong(DEMO_POST_ID).takeIf { savedInstanceState.containsKey(DEMO_POST_ID) }
+                posting.restoreDemo(screen, postId, savedInstanceState.getString(DEMO_CREATION_TOKEN))
+            }
+        }
         setContent { WordPressApp(posting, notifications, wpComAccessToken = null) }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val state = posting.state
+        if (state.isDemo) {
+            outState.putString(DEMO_SCREEN, state.screen.name)
+            state.current?.let { outState.putLong(DEMO_POST_ID, it.id) }
+            state.demoCreationToken?.let { outState.putString(DEMO_CREATION_TOKEN, it) }
+        }
     }
 }
 
@@ -118,7 +140,7 @@ private fun WordPressApp(posting: PostingViewModel, notifications: Notifications
                         Screen.Connect -> ConnectScreen(state.busy, posting::connect, posting::openDemo)
                         Screen.Posts -> PostsScreen(state, posting) { showNotifications = true }
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
-                        Screen.Edit -> key(state.current?.id) {
+                        Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
                             EditScreen(state.current, state.busy, posting::back, posting::save)
                         }
                     }
