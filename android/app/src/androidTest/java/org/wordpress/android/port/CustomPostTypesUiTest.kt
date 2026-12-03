@@ -59,11 +59,22 @@ class CustomPostTypesUiTest {
                     "labels":{"singular_name":"Book"},
                     "viewable":true,"visibility":{"show_ui":true},"supports":{"title":true,"editor":true}},
                     "archive":{"name":"Archives","rest_base":"archives","viewable":true,
-                    "visibility":{"show_ui":true},"supports":{"title":true,"editor":true}}}
+                    "visibility":{"show_ui":true},"supports":{"title":true,"editor":true}},
+                    "note":{"name":"Notes","rest_base":"notes","viewable":true,
+                    "visibility":{"show_ui":true},"supports":{"excerpt":true,"editor":true}}}
                 """.trimIndent()
                 "/wp-json/wp/v2/posts" -> if (status == "future") "[]" else "[${post(1, "Regular post", "publish")}]"
                 "/wp-json/wp/v2/posts/1" -> post(1, "Regular post", "publish").toString()
                 "/wp-json/wp/v2/archives" -> "[${post(5, "An archived book", "publish")}]"
+                "/wp-json/wp/v2/notes" -> if (request.method == "POST") {
+                    val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+                    assertEquals("draft", body.getString("status"))
+                    assertEquals("Only an excerpt", body.getString("excerpt"))
+                    post(6, "", "draft").apply {
+                        remove("title")
+                        put("excerpt", JSONObject().put("raw", body.getString("excerpt")))
+                    }.toString()
+                } else "[]"
                 "/wp-json/wp/v2/books" -> if (request.method == "POST") {
                     val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
                     assertEquals("draft", body.getString("status"))
@@ -170,6 +181,20 @@ class CustomPostTypesUiTest {
         waitFor("Regular post")
         node("A new book").assertDoesNotExist()
 
+        node("My Site").performClick()
+        node("Notes").performClick()
+        waitFor("No items in this filter.")
+        node("Add new").performClick()
+        waitFor("New item in Notes")
+        node("Title").assertDoesNotExist()
+        node("More").performClick()
+        node("Post Settings").performClick()
+        compose.onNode(hasText("Excerpt") and hasSetTextAction()).performTextReplacement("Only an excerpt")
+        node("Done").performClick()
+        node("Save draft").performScrollTo().performClick()
+        waitFor("Draft saved.")
+        node("Edit item in Notes").assertIsDisplayed()
+        node("Cancel").performClick()
         node("My Site").performClick()
         offline.set(true)
         node("Books").performClick()
