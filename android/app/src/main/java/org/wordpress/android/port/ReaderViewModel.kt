@@ -96,7 +96,7 @@ internal class ReaderViewModel(
         if (state.updating) return
         val current = state.feed
         if (current == feed || current is ReaderFeed.Site && feed is ReaderFeed.Site && current.site.path == feed.site.path) {
-            if (state.article != null) back()
+            if (state.article != null) closeArticle()
             return
         }
         previousStreams.addLast(state)
@@ -251,12 +251,11 @@ internal class ReaderViewModel(
     fun back(): Boolean {
         if (state.updating) return true
         if (state.article != null) {
-            articleJob?.cancel()
             state.articleParents.lastOrNull()?.let {
                 showArticle(it, state.articleParents.dropLast(1))
                 return true
             }
-            state = state.copy(article = null, loadingArticle = false, articleError = null)
+            closeArticle()
             return true
         }
         val parent = previousStreams.removeLastOrNull() ?: return false
@@ -271,6 +270,11 @@ internal class ReaderViewModel(
         ) load()
         parent.article?.let { showArticle(it, parent.articleParents) }
         return true
+    }
+
+    private fun closeArticle() {
+        articleJob?.cancel()
+        state = state.copy(article = null, articleParents = emptyList(), loadingArticle = false, articleError = null)
     }
 
     suspend fun comments(post: ReaderPost, page: Int): ReaderComments =

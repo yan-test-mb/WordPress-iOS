@@ -26,6 +26,56 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ReaderViewModelTest {
     @Test
+    fun openingTheActiveStreamFromARelatedArticleSkipsTheArticleHistory() = runBlocking {
+        val first = article(1)
+        val related = article(2)
+        val site = checkNotNull(first.readerSite)
+        val client = readerClient { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
+                else -> """{"posts":[${first.toJson()}]}"""
+            }
+        }
+        withReader(client) {
+            start(null)
+            for (stream in listOf(ReaderFeed.Tag("news"), ReaderFeed.Site(site))) {
+                openStream(stream)
+                val loaded = awaitState { !it.loading }
+                assertEquals(listOf(first.key), loaded.posts.map(ReaderPost::key))
+                open(loaded.posts.single())
+                openRelated(related)
+                openStream(if (stream is ReaderFeed.Site) ReaderFeed.Site(site.copy(title = "Renamed")) else stream)
+                assertEquals(stream, state.feed)
+                assertEquals(loaded.posts, state.posts)
+                assertEquals(null, state.article)
+                assertTrue(state.articleParents.isEmpty())
+            }
+        }
+    }
+
+    private fun article(id: Long) = checkNotNull(ReaderPost.fromJson(JSONObject(
+        """{"ID":$id,"site_ID":2,"URL":"https://example.org/article/$id","content":"Article $id"}""",
+    )))
+
+    private fun readerClient(response: (String) -> String): OkHttpClient = OkHttpClient.Builder().addInterceptor { chain ->
+        val request = chain.request()
+        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            .body(response(request.url.encodedPath).toResponseBody()).build()
+    }.build()
+
+    private suspend fun withReader(client: OkHttpClient, test: suspend ReaderViewModel.() -> Unit) {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        withContext(Dispatchers.Main) {
+            val reader = ReaderViewModel(application, ReaderApi(client))
+            try {
+                reader.test()
+            } finally {
+                reader.viewModelScope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun openingAnArticleAfterSavedRefreshUsesTheSyncedBookmarkKey() = runBlocking {
         val synced = AtomicBoolean(false)
         val removed = AtomicBoolean(false)
