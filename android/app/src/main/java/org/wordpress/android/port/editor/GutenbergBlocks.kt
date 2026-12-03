@@ -71,11 +71,13 @@ data class MediaAttachment(
 sealed interface EditorBlock {
     val id: String
     val originalRaw: String?
+    val trailingSeparator: String?
 
     data class Paragraph(
         override val id: String,
         val text: String,
         override val originalRaw: String? = null,
+        override val trailingSeparator: String? = null,
     ) : EditorBlock
 
     data class Heading(
@@ -83,6 +85,7 @@ sealed interface EditorBlock {
         val text: String,
         val level: Int = 2,
         override val originalRaw: String? = null,
+        override val trailingSeparator: String? = null,
     ) : EditorBlock
 
     data class ListBlock(
@@ -90,6 +93,7 @@ sealed interface EditorBlock {
         val items: List<String>,
         val ordered: Boolean = false,
         override val originalRaw: String? = null,
+        override val trailingSeparator: String? = null,
     ) : EditorBlock
 
     data class Quote(
@@ -97,17 +101,20 @@ sealed interface EditorBlock {
         val text: String,
         val citation: String = "",
         override val originalRaw: String? = null,
+        override val trailingSeparator: String? = null,
     ) : EditorBlock
 
     data class Code(
         override val id: String,
         val code: String,
         override val originalRaw: String? = null,
+        override val trailingSeparator: String? = null,
     ) : EditorBlock
 
     data class Separator(
         override val id: String,
         override val originalRaw: String? = null,
+        override val trailingSeparator: String? = null,
     ) : EditorBlock
 
     data class Image(
@@ -118,12 +125,14 @@ sealed interface EditorBlock {
         val caption: String = "",
         val attrsJson: String? = null,
         override val originalRaw: String? = null,
+        override val trailingSeparator: String? = null,
     ) : EditorBlock
 
     data class Unsupported(
         override val id: String,
         val blockName: String,
         val rawHtml: String,
+        override val trailingSeparator: String? = null,
     ) : EditorBlock {
         override val originalRaw: String get() = rawHtml
     }
@@ -151,30 +160,35 @@ object GutenbergCodec {
     }
 
     fun duplicate(block: EditorBlock): EditorBlock = when (block) {
-        is EditorBlock.Paragraph -> block.copy(id = nextId())
-        is EditorBlock.Heading -> block.copy(id = nextId())
-        is EditorBlock.ListBlock -> block.copy(id = nextId())
-        is EditorBlock.Quote -> block.copy(id = nextId())
-        is EditorBlock.Code -> block.copy(id = nextId())
-        is EditorBlock.Separator -> block.copy(id = nextId())
-        is EditorBlock.Image -> block.copy(id = nextId())
-        is EditorBlock.Unsupported -> block.copy(id = nextId())
+        is EditorBlock.Paragraph -> block.copy(id = nextId(), trailingSeparator = null)
+        is EditorBlock.Heading -> block.copy(id = nextId(), trailingSeparator = null)
+        is EditorBlock.ListBlock -> block.copy(id = nextId(), trailingSeparator = null)
+        is EditorBlock.Quote -> block.copy(id = nextId(), trailingSeparator = null)
+        is EditorBlock.Code -> block.copy(id = nextId(), trailingSeparator = null)
+        is EditorBlock.Separator -> block.copy(id = nextId(), trailingSeparator = null)
+        is EditorBlock.Image -> block.copy(id = nextId(), trailingSeparator = null)
+        is EditorBlock.Unsupported -> block.copy(id = nextId(), trailingSeparator = null)
     }
 
     fun transform(block: EditorBlock, target: BlockType): EditorBlock {
         if (blockTypeOf(block) == target) return block
         val text = extractPlainText(block)
+        val sep = block.trailingSeparator
         return when (target) {
-            BlockType.PARAGRAPH -> EditorBlock.Paragraph(block.id, text)
-            BlockType.HEADING -> EditorBlock.Heading(block.id, text, level = 2)
+            BlockType.PARAGRAPH -> EditorBlock.Paragraph(block.id, text, trailingSeparator = sep)
+            BlockType.HEADING -> EditorBlock.Heading(block.id, text, level = 2, trailingSeparator = sep)
             BlockType.LIST -> {
                 val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                EditorBlock.ListBlock(block.id, lines.ifEmpty { listOf("") }, ordered = false)
+                EditorBlock.ListBlock(block.id, lines.ifEmpty { listOf("") }, ordered = false, trailingSeparator = sep)
             }
-            BlockType.QUOTE -> EditorBlock.Quote(block.id, text)
-            BlockType.CODE -> EditorBlock.Code(block.id, text)
-            BlockType.SEPARATOR -> EditorBlock.Separator(block.id)
-            BlockType.IMAGE -> EditorBlock.Image(block.id, url = if (text.startsWith("http")) text.trim() else "")
+            BlockType.QUOTE -> EditorBlock.Quote(block.id, text, trailingSeparator = sep)
+            BlockType.CODE -> EditorBlock.Code(block.id, text, trailingSeparator = sep)
+            BlockType.SEPARATOR -> EditorBlock.Separator(block.id, trailingSeparator = sep)
+            BlockType.IMAGE -> EditorBlock.Image(
+                block.id,
+                url = if (text.startsWith("http")) text.trim() else "",
+                trailingSeparator = sep,
+            )
         }
     }
 
@@ -207,23 +221,41 @@ object GutenbergCodec {
     fun parse(html: String): List<EditorBlock> {
         if (html.isBlank()) return emptyList()
         val blocks = mutableListOf<EditorBlock>()
+        var lastBlockEnd = -1
         var cursor = 0
         val length = html.length
+
+        fun appendBlock(block: EditorBlock, start: Int, end: Int) {
+            if (blocks.isNotEmpty() && lastBlockEnd in 0..start) {
+                val gap = html.substring(lastBlockEnd, start)
+                if (gap.all(Char::isWhitespace)) {
+                    blocks[blocks.lastIndex] = blocks.last().withTrailingSeparator(gap)
+                }
+            }
+            blocks += block
+            lastBlockEnd = end
+        }
 
         while (cursor < length) {
             val openMatch = OPEN_COMMENT_REGEX.find(html, cursor)
             if (openMatch == null) {
-                val tail = html.substring(cursor).trim()
-                if (tail.isNotEmpty()) {
-                    blocks += parseFreeform(tail)
+                val tailSlice = html.substring(cursor)
+                val trimmed = tailSlice.trim()
+                if (trimmed.isNotEmpty()) {
+                    val leadWs = tailSlice.indexOfFirst { !it.isWhitespace() }
+                    val trailEnd = tailSlice.indexOfLast { !it.isWhitespace() } + 1
+                    appendBlock(parseFreeform(trimmed), cursor + leadWs, cursor + trailEnd)
                 }
                 break
             }
 
             if (openMatch.range.first > cursor) {
-                val leading = html.substring(cursor, openMatch.range.first).trim()
-                if (leading.isNotEmpty()) {
-                    blocks += parseFreeform(leading)
+                val leadingSlice = html.substring(cursor, openMatch.range.first)
+                val trimmed = leadingSlice.trim()
+                if (trimmed.isNotEmpty()) {
+                    val leadWs = leadingSlice.indexOfFirst { !it.isWhitespace() }
+                    val trailEnd = leadingSlice.indexOfLast { !it.isWhitespace() } + 1
+                    appendBlock(parseFreeform(trimmed), cursor + leadWs, cursor + trailEnd)
                 }
             }
 
@@ -234,19 +266,32 @@ object GutenbergCodec {
 
             if (isSelfClosing) {
                 val raw = html.substring(openMatch.range.first, openMatch.range.last + 1)
-                blocks += parseSingleBlock(fullName, attrsText, "", raw)
+                appendBlock(parseSingleBlock(fullName, attrsText, "", raw), openMatch.range.first, openMatch.range.last + 1)
                 cursor = openMatch.range.last + 1
             } else {
                 val closeMatch = findMatchingClose(html, rawName, openMatch.range.last + 1)
                 if (closeMatch == null) {
-                    val remaining = html.substring(openMatch.range.first).trim()
-                    blocks += EditorBlock.Unsupported(nextId(), fullName, remaining)
+                    val remainingSlice = html.substring(openMatch.range.first)
+                    val remaining = remainingSlice.trim()
+                    val trailEnd = remainingSlice.indexOfLast { !it.isWhitespace() } + 1
+                    appendBlock(
+                        EditorBlock.Unsupported(nextId(), fullName, remaining),
+                        openMatch.range.first,
+                        openMatch.range.first + trailEnd,
+                    )
                     break
                 }
                 val inner = html.substring(openMatch.range.last + 1, closeMatch.range.first).trim()
                 val raw = html.substring(openMatch.range.first, closeMatch.range.last + 1)
-                blocks += parseSingleBlock(fullName, attrsText, inner, raw)
+                appendBlock(parseSingleBlock(fullName, attrsText, inner, raw), openMatch.range.first, closeMatch.range.last + 1)
                 cursor = closeMatch.range.last + 1
+            }
+        }
+
+        if (blocks.isNotEmpty() && lastBlockEnd in 0 until length) {
+            val tail = html.substring(lastBlockEnd)
+            if (tail.isNotEmpty() && tail.all(Char::isWhitespace)) {
+                blocks[blocks.lastIndex] = blocks.last().withTrailingSeparator(tail)
             }
         }
 
@@ -255,7 +300,27 @@ object GutenbergCodec {
 
     fun serialize(blocks: List<EditorBlock>): String {
         if (blocks.isEmpty()) return ""
-        return blocks.joinToString("\n\n") { serializeBlock(it) }
+        return buildString {
+            blocks.forEachIndexed { index, block ->
+                append(serializeBlock(block))
+                if (index < blocks.lastIndex) {
+                    append(block.trailingSeparator ?: "\n\n")
+                } else {
+                    block.trailingSeparator?.let(::append)
+                }
+            }
+        }
+    }
+
+    private fun EditorBlock.withTrailingSeparator(separator: String?): EditorBlock = when (this) {
+        is EditorBlock.Paragraph -> copy(trailingSeparator = separator)
+        is EditorBlock.Heading -> copy(trailingSeparator = separator)
+        is EditorBlock.ListBlock -> copy(trailingSeparator = separator)
+        is EditorBlock.Quote -> copy(trailingSeparator = separator)
+        is EditorBlock.Code -> copy(trailingSeparator = separator)
+        is EditorBlock.Separator -> copy(trailingSeparator = separator)
+        is EditorBlock.Image -> copy(trailingSeparator = separator)
+        is EditorBlock.Unsupported -> copy(trailingSeparator = separator)
     }
 
     fun stats(blocks: List<EditorBlock>): ContentStats {
