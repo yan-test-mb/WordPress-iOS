@@ -3,6 +3,7 @@ package org.wordpress.android.port
 import android.app.Activity
 import android.app.Application
 import android.app.Instrumentation
+import android.app.LocaleManager
 import android.content.Intent
 import android.net.Uri
 import android.content.pm.ActivityInfo
@@ -10,6 +11,7 @@ import android.content.res.Configuration
 import android.icu.text.DateFormat
 import android.icu.util.TimeZone
 import android.os.Bundle
+import android.os.LocaleList
 import android.os.SystemClock
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -770,6 +772,33 @@ class PostingUiTest {
         if (InstrumentationRegistry.getArguments().getString("captureScheduleScreenshots") != "true") return
         val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
         check(device.takeScreenshot(File(directory, "$name.png")))
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 33)
+    fun postSettingsStatusChoicesFollowArabicLayoutDirection() {
+        val locales = checkNotNull(instrumentation.targetContext.getSystemService(LocaleManager::class.java))
+        val previous = locales.applicationLocales
+        try {
+            openDemo()
+            click("New post")
+            locales.applicationLocales = LocaleList.forLanguageTags("ar")
+            compose.waitUntil(10_000) {
+                var isArabic = false
+                compose.activityRule.scenario.onActivity {
+                    isArabic = it.resources.configuration.locales[0].language == "ar"
+                }
+                isArabic
+            }
+            waitFor("Draft · Public")
+            click("Draft · Public")
+
+            val draft = node("Draft").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val published = node("Published").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("The first status choice should start on the right in Arabic", draft.left > published.left)
+        } finally {
+            locales.applicationLocales = previous
+        }
     }
 
     @Test
