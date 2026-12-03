@@ -2,6 +2,8 @@ package org.wordpress.android.port
 
 import java.io.IOException
 import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import okhttp3.Credentials
 import okhttp3.HttpUrl
@@ -10,6 +12,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -28,12 +31,28 @@ class WordPressPosts private constructor(
             "context" to "view", "status" to listStatus, "per_page" to "20", "page" to page.toString(),
             search.trim().takeIf { it.isNotEmpty() }?.let { "search" to it },
         )
-        val response = request("posts", *query.toTypedArray())
+        val response = try {
+            request("posts", *query.toTypedArray())
+        } catch (error: WordPressRequestException) {
+            if (error.legacyStatusError && currentUserRejectsCredentials()) {
+                throw WordPressRequestException(error.status, credentialsRejected = true)
+            }
+            throw error
+        }
         val data = JSONArray(response.body)
         return PostPage(
             List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
             page < response.totalPages,
         )
+    }
+
+    private fun currentUserRejectsCredentials(): Boolean = try {
+        request("users/me", "context" to "edit")
+        false
+    } catch (error: WordPressRequestException) {
+        error.credentialsRejected
+    } catch (_: IOException) {
+        false
     }
 
     override fun open(id: Long): Post {
@@ -46,15 +65,53 @@ class WordPressPosts private constructor(
         }
     }
 
-    override fun save(previous: Post?, title: String, body: String, status: String?): Post {
+    override fun save(previous: Post?, title: String, body: String, status: String?): Post =
+        save(previous, title, body, PostSaveOptions(status = status))
+
+    override fun save(previous: Post?, title: String, body: String, options: PostSaveOptions): Post {
         val params = JSONObject()
+        val status = options.status
         if (title != previous?.title) params.put("title", title)
         if (body != previous?.body) params.put("content", body)
         if (status != null || previous == null) params.put("status", status ?: "draft")
-        val dateGmt = previous?.dateGmt
-        if (status == "publish" && (dateGmt == null || dateGmt.isAfter(Instant.now()))) {
-            params.put("date_gmt", JSONObject.NULL)
+
+        when {
+            options.dateGmt != null -> {
+                if (options.dateGmt != previous?.dateGmt) {
+                    params.put("date_gmt", formatDateGmt(options.dateGmt))
+                }
+            }
+            options.clearDateGmt -> params.put("date_gmt", JSONObject.NULL)
+            status == "publish" -> {
+                val dateGmt = previous?.dateGmt
+                if (dateGmt == null || dateGmt.isAfter(Instant.now())) {
+                    params.put("date_gmt", JSONObject.NULL)
+                }
+            }
         }
+
+        if (options.excerpt != null && options.excerpt != (previous?.excerpt ?: "")) {
+            params.put("excerpt", options.excerpt)
+        }
+        if (options.slug != null && options.slug != (previous?.slug ?: "")) {
+            params.put("slug", options.slug)
+        }
+        if (options.sticky != null && options.sticky != (previous?.sticky ?: false)) {
+            params.put("sticky", options.sticky)
+        }
+        if (options.format != null && options.format != (previous?.format ?: "standard")) {
+            params.put("format", options.format)
+        }
+        if (options.commentStatus != null && (previous == null || options.commentStatus != previous.commentStatus)) {
+            params.put("comment_status", options.commentStatus)
+        }
+        if (options.pingStatus != null && (previous == null || options.pingStatus != previous.pingStatus)) {
+            params.put("ping_status", options.pingStatus)
+        }
+        if (options.password != null && options.password != (previous?.password ?: "")) {
+            params.put("password", options.password)
+        }
+
         if (previous != null && params.length() == 0) return open(previous.id)
         return parsePost(JSONObject(request(
             if (previous == null) "posts" else "posts/${previous.id}",
@@ -75,7 +132,16 @@ class WordPressPosts private constructor(
             .apply { body?.let { post(it.toString().toRequestBody(JSON)) } }
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw WordPressRequestException(response.code, wordpressComId != null)
+            if (!response.isSuccessful) {
+                val wordpressCom = wordpressComId != null
+                val error = response.wordPressErrorBody()
+                throw WordPressRequestException(
+                    response.code,
+                    credentialsRejected(response.code, error, wordpressCom),
+                    !wordpressCom && legacyStatusError(response.code, error),
+                    wordpressCom,
+                )
+            }
             return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
         }
     }
@@ -146,6 +212,12 @@ class WordPressPosts private constructor(
         private fun parsePost(data: JSONObject, isEditable: Boolean = true): Post {
             val title = data.getJSONObject("title")
             val content = data.getJSONObject("content")
+            val excerptObj = data.optJSONObject("excerpt")
+            val excerpt = when {
+                excerptObj == null -> ""
+                isEditable && excerptObj.has("raw") && !excerptObj.isNull("raw") -> excerptObj.optString("raw", "")
+                else -> excerptObj.optString("rendered", "")
+            }
             return Post(
                 id = data.getLong("id"),
                 title = if (isEditable) title.getString("raw") else "",
@@ -155,8 +227,20 @@ class WordPressPosts private constructor(
                 displayTitle = title.getString("rendered"),
                 isEditable = isEditable,
                 dateGmt = if (data.isNull("date_gmt")) null else parseDateGmt(data.getString("date_gmt")),
+                excerpt = excerpt,
+                slug = data.optString("slug", ""),
+                sticky = data.optBoolean("sticky", false),
+                format = data.optString("format", "standard").ifBlank { "standard" },
+                commentStatus = data.optString("comment_status", "open").ifBlank { "open" },
+                pingStatus = data.optString("ping_status", "open").ifBlank { "open" },
+                password = if (isEditable) data.optString("password", "") else "",
             )
         }
+
+        private val GMT_FORMATTER: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC)
+
+        private fun formatDateGmt(instant: Instant): String = GMT_FORMATTER.format(instant)
 
         private fun parseDateGmt(value: String): Instant? = try {
             Instant.parse(value.removeSuffix("Z") + "Z")
@@ -166,15 +250,49 @@ class WordPressPosts private constructor(
     }
 }
 
-class WordPressRequestException(val status: Int, wordpressCom: Boolean = false) : IOException(
-    when (status) {
-        in 300..399 -> if (wordpressCom) "WordPress.com unexpectedly redirected the request."
-            else "The site redirected the request. Enter its final HTTPS address."
-        401 -> if (wordpressCom) "WordPress.com rejected this session. Sign out and sign in again."
+class WordPressRequestException(
+    val status: Int,
+    val credentialsRejected: Boolean = status == 401,
+    internal val legacyStatusError: Boolean = false,
+    wordpressCom: Boolean = false,
+) : IOException(
+    when {
+        credentialsRejected -> if (wordpressCom) "WordPress.com rejected this session. Sign out and sign in again."
             else "WordPress rejected the credentials. Check the username and application password."
-        403 -> "Your WordPress account does not have permission for this action."
-        404 -> "WordPress couldn't find the REST endpoint or post."
-        429 -> "The site is receiving too many requests. Try again shortly."
+        status in 300..399 -> if (wordpressCom) "WordPress.com unexpectedly redirected the request."
+            else "The site redirected the request. Enter its final HTTPS address."
+        status == 403 -> "Your WordPress account does not have permission for this action."
+        status == 404 -> "WordPress couldn't find the REST endpoint or post."
+        status == 429 -> "The site is receiving too many requests. Try again shortly."
         else -> "WordPress couldn't complete the request (HTTP $status)."
     },
 )
+
+internal fun Response.wordPressErrorBody(): JSONObject? {
+    if (code != 400 && code != 403) return null
+    return try {
+        JSONObject(peekBody(16_384).string())
+    } catch (_: JSONException) {
+        null
+    } catch (_: IOException) {
+        null
+    }
+}
+
+private fun credentialsRejected(status: Int, error: JSONObject?, wordpressCom: Boolean): Boolean {
+    if (status == 401 || wordpressCom && rejectedWordPressComToken(error)) return true
+    return when (error?.optString("code")) {
+        "incorrect_password", "invalid_username", "invalid_email", "rest_not_logged_in" -> !wordpressCom
+        "rest_invalid_param" -> {
+            val detail = error.optJSONObject("data")?.optJSONObject("details")?.optJSONObject("status")
+            detail?.optString("code") == "rest_forbidden_status" && detail.optJSONObject("data")?.optInt("status") == 401
+        }
+        else -> false
+    }
+}
+
+private fun legacyStatusError(status: Int, error: JSONObject?): Boolean {
+    if (status != 400 || error?.optString("code") != "rest_invalid_param") return false
+    val data = error.optJSONObject("data") ?: return false
+    return !data.has("details") && data.optJSONObject("params")?.has("status") == true
+}

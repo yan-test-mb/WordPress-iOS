@@ -5,6 +5,8 @@ import android.app.Application
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.SystemClock
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -33,7 +36,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -61,6 +67,16 @@ class PostingUiTest {
         openDemo()
         click("Exit demo")
         node("Connect your site").assertIsDisplayed()
+    }
+
+    @Test
+    fun unconfiguredWordPressComSignInLeavesDemoAvailable() {
+        assumeTrue(BuildConfig.WPCOM_CLIENT_ID.isEmpty())
+        node("Sign in to WordPress.com").assertIsDisplayed().assertIsNotEnabled()
+        node("WordPress.com sign-in isn't configured in this build.").assertIsDisplayed()
+        openDemo()
+        device.pressBack()
+        node("Sign in to WordPress.com").assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test
@@ -118,6 +134,110 @@ class PostingUiTest {
         node("Your first draft").assertIsDisplayed()
         device.pressBack()
         waitFor("Posts")
+    }
+
+    @Test
+    fun postPreviewActionsStayReadableAtLargeFontOnANarrowScreen() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            node("Your first draft").performScrollTo().performTouchInput { click() }
+            waitFor("Edit post")
+
+            assertSingleLine("Back to posts")
+            assertSingleLine("Edit post")
+            node("Edit post").performTouchInput { click() }
+            node("Title").assertExists()
+        }
+    }
+
+    @Test
+    fun headerKeepsWordPressOnOneLineAtLargeFontOnANarrowScreen() {
+        withNarrowLargeFontDisplay {
+            node("Connect your site").assertIsDisplayed()
+            assertSingleLine("WordPress")
+            openDemo()
+            assertSingleLine("WordPress")
+            node("Your first draft").performScrollTo().performTouchInput { click() }
+            waitFor("Edit post")
+            assertSingleLine("WordPress")
+            node("Edit post").performTouchInput { click() }
+            node("Title").assertExists()
+            assertSingleLine("WordPress")
+        }
+    }
+
+    @Test
+    fun postsActionsStayReadableAtLargeFontOnANarrowScreen() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            assertSingleLine("Stats")
+            assertSingleLine("Refresh")
+            assertSingleLine("Exit demo")
+        }
+    }
+
+    @Test
+    fun statsKeepsPeriodNavigationAndMetricLabelsReadableAtLargeFont() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            click("Stats")
+            waitFor("Insights")
+            assertSingleLine("WordPress")
+            node("Previous period").performScrollTo()
+            assertSingleLine("Previous period")
+            node("Next period").performScrollTo()
+            assertSingleLine("Next period")
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Comments ", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Comments ", substring = true).performScrollTo()
+            assertSingleLine("Comments ", substring = true)
+        }
+    }
+
+    @Test
+    fun blockEditorToolbarKeepsMoreAndHistoryControlsReadableAtLargeFont() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            click("New post")
+            node("Title").assertExists()
+            for (label in listOf("Cancel", "Undo", "Redo", "More")) {
+                assertSingleLine(label)
+            }
+            node("More").performTouchInput { click() }
+            node("Post Settings").assertIsDisplayed()
+        }
+    }
+
+    private fun assertSingleLine(label: String, substring: Boolean = false) {
+        val action = compose.onNodeWithText(label, substring = substring, useUnmergedTree = true)
+        val layout = mutableListOf<TextLayoutResult>()
+        action.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(layout)
+        }
+        assertEquals(label, 1, layout.single().lineCount)
+        assertFalse(label, layout.single().isLineEllipsized(0))
+    }
+
+    private fun withNarrowLargeFontDisplay(test: () -> Unit) {
+        val previousSize = device.executeShellCommand("wm size").lineSequence()
+            .firstOrNull { it.startsWith("Override size: ") }
+            ?.substringAfter(": ") ?: "reset"
+        val previousFontScale = device.executeShellCommand("settings get system font_scale").trim()
+        try {
+            device.executeShellCommand("wm size 320dpx640dp")
+            device.executeShellCommand("settings put system font_scale 2.0")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp <= 320 && config.fontScale == 2f
+            }
+            test()
+        } finally {
+            device.executeShellCommand("wm size $previousSize")
+            if (previousFontScale == "null") {
+                device.executeShellCommand("settings delete system font_scale")
+            } else {
+                device.executeShellCommand("settings put system font_scale $previousFontScale")
+            }
+        }
     }
 
     @Test
@@ -321,8 +441,8 @@ class PostingUiTest {
         waitFor("Edit post")
         click("Edit post")
         field("Title").performTextReplacement("Orbit Preview")
-        field("Content").performTextReplacement("<p>Nothing to see</p>")
-        click("Update published post", scroll = true)
+        field("Content").performTextReplacement("Nothing to see")
+        click("Update", scroll = true)
         waitFor("Back to posts")
         click("Back to posts")
         waitFor("No posts match “hELLo”.")
@@ -338,37 +458,46 @@ class PostingUiTest {
         waitFor("Edit post")
         click("Edit post")
         field("Title").performTextReplacement("Previewed title")
-        field("Content").performTextReplacement("<p>Previewed <b>body</b></p>")
-        click("Preview")
-        waitFor("Dismiss")
-        node("Previewed title").assertIsDisplayed()
-        node("Previewed body").assertIsDisplayed()
-        field("Title").assertDoesNotExist()
+        field("Content").performTextReplacement("Previewed body")
+        openEditorPreview()
+        previewText("Previewed title").assertIsDisplayed()
+        previewText("Previewed body").assertIsDisplayed()
 
         compose.activityRule.scenario.recreate()
         waitFor("Dismiss")
-        node("Previewed title").assertIsDisplayed()
+        previewText("Previewed title").assertIsDisplayed()
         click("Dismiss")
         compose.onNode(hasSetTextAction() and hasText("Previewed title")).assertExists()
 
-        click("Preview")
-        waitFor("Dismiss")
+        openEditorPreview()
         hideKeyboard()
         device.pressBack()
+        waitUntilGone("Dismiss")
         compose.onNode(hasSetTextAction() and hasText("Previewed title")).assertExists()
         node("Discard unsaved changes?").assertDoesNotExist()
 
-        field("Title").performTextReplacement("")
-        field("Content").performTextReplacement("")
-        click("Preview")
-        waitFor("(Untitled)")
-        node("This post has no content.").assertIsDisplayed()
-        click("Dismiss")
         click("Cancel")
         waitFor("Discard unsaved changes?")
         click("Discard")
         waitFor("Back to posts")
         node("Your first draft").assertIsDisplayed()
+        click("Back to posts")
+
+        click("New post")
+        openEditorPreview()
+        node("(Untitled)").assertIsDisplayed()
+        node("This post has no content.").assertIsDisplayed()
+        click("Dismiss")
+        field("Title").assertExists()
+    }
+
+    private fun previewText(text: String) = compose.onNode(hasText(text, substring = true) and !hasSetTextAction())
+
+    private fun openEditorPreview() {
+        click("More")
+        waitFor("Preview")
+        click("Preview")
+        waitFor("Dismiss")
     }
 
     private fun addDemoPostBehindTheApp(title: String) {

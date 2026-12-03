@@ -1,0 +1,133 @@
+package org.wordpress.android.port.editor
+
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import org.wordpress.android.port.Post
+
+enum class PostStatusOption(val apiValue: String, val label: String) {
+    DRAFT("draft", "Draft"),
+    PUBLISH("publish", "Published"),
+    PENDING("pending", "Pending review"),
+    FUTURE("future", "Scheduled"),
+    PRIVATE("private", "Private");
+
+    companion object {
+        fun fromApi(value: String?): PostStatusOption =
+            entries.firstOrNull { it.apiValue == value } ?: DRAFT
+    }
+}
+
+enum class PostFormatOption(val apiValue: String, val label: String) {
+    STANDARD("standard", "Standard"),
+    ASIDE("aside", "Aside"),
+    CHAT("chat", "Chat"),
+    GALLERY("gallery", "Gallery"),
+    LINK("link", "Link"),
+    IMAGE("image", "Image"),
+    QUOTE("quote", "Quote"),
+    STATUS("status", "Status"),
+    VIDEO("video", "Video"),
+    AUDIO("audio", "Audio");
+
+    companion object {
+        fun fromApi(value: String?): PostFormatOption =
+            entries.firstOrNull { it.apiValue == value } ?: STANDARD
+    }
+}
+
+data class PostSettingsDraft(
+    val status: String = "draft",
+    val scheduledDateGmt: String = "",
+    val excerpt: String = "",
+    val slug: String = "",
+    val sticky: Boolean = false,
+    val format: String = "standard",
+    val allowComments: Boolean = true,
+    val allowPings: Boolean = true,
+    val password: String = "",
+) {
+    fun parsedScheduledInstant(): Instant? {
+        val trimmed = scheduledDateGmt.trim()
+        if (trimmed.isEmpty()) return null
+        return try {
+            Instant.parse(trimmed.removeSuffix("Z") + "Z")
+        } catch (_: DateTimeParseException) {
+            null
+        }
+    }
+
+    fun isScheduled(): Boolean = status == "future" || scheduledDateGmt.isNotBlank()
+
+    fun visibilityLabel(): String = when {
+        status == "private" -> "Private"
+        password.isNotBlank() -> "Password protected"
+        else -> "Public"
+    }
+
+    fun timingLabel(): String {
+        val trimmed = scheduledDateGmt.trim()
+        return if (trimmed.isEmpty()) "Immediately" else "${trimmed.removeSuffix("Z")} UTC"
+    }
+
+    fun validate(clock: Clock = Clock.systemUTC()): String? {
+        val trimmedDate = scheduledDateGmt.trim()
+        if (trimmedDate.isNotEmpty()) {
+            val parsed = parsedScheduledInstant()
+                ?: return "Enter a valid UTC date like 2026-12-31T09:00:00."
+            if (status == "future" && !parsed.isAfter(Instant.now(clock).plusSeconds(60))) {
+                return "Scheduled publish date must be more than 1 minute in the future (UTC)."
+            }
+        } else if (status == "future") {
+            return "Set a future UTC publish date to schedule this post."
+        }
+        if (status == "private" && password.isNotBlank()) {
+            return "Private posts cannot also have a password."
+        }
+        if (sticky && password.isNotBlank()) {
+            return "Sticky posts cannot be password protected."
+        }
+        return null
+    }
+
+    fun normalizedDateGmtForApi(): String? {
+        val parsed = parsedScheduledInstant() ?: return null
+        return WP_GMT_FORMATTER.format(parsed)
+    }
+
+    fun primaryActionLabel(existingStatus: String?): String = when {
+        status == "future" -> if (existingStatus == "future") "Update schedule" else "Schedule…"
+        status == "pending" -> if (existingStatus == "pending") "Update pending post" else "Submit for review…"
+        status == "private" -> if (existingStatus == "private") "Update private post" else "Publish privately…"
+        status == "publish" -> if (existingStatus == "publish") "Update" else "Publish…"
+        else -> if (existingStatus == null || existingStatus == "draft") "Save draft" else "Save changes"
+    }
+
+    fun needsPrepublishingConfirmation(existingStatus: String?): Boolean =
+        status in setOf("publish", "future", "pending", "private") && existingStatus != status
+
+    companion object {
+        private val WP_GMT_FORMATTER: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC)
+
+        fun formatUtc(instant: Instant): String = WP_GMT_FORMATTER.format(instant)
+
+        fun fromPost(post: Post?): PostSettingsDraft {
+            if (post == null) return PostSettingsDraft()
+            val showDate = post.status == "future" || (post.status == "publish" && post.dateGmt != null)
+            return PostSettingsDraft(
+                status = post.status,
+                scheduledDateGmt = if (showDate && post.dateGmt != null) formatUtc(post.dateGmt) else "",
+                excerpt = post.excerpt,
+                slug = post.slug,
+                sticky = post.sticky,
+                format = post.format.ifBlank { "standard" },
+                allowComments = post.commentStatus != "closed",
+                allowPings = post.pingStatus != "closed",
+                password = post.password,
+            )
+        }
+    }
+}
