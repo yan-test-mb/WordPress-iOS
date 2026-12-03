@@ -69,8 +69,9 @@ internal data class LocalPostEdit(
 
     fun matchesUpload(remote: Post): Boolean {
         val settings = remote.offlineSettings()
+        val uploadedOptions = options.copy(slug = options.slug?.takeUnless(String::isBlank))
         return title == remote.title && body == remote.body && status == remote.status &&
-            settings.overlay(options).copy(clearDateGmt = false, explicitlySticksWithPassword = false) == settings
+            settings.overlay(uploadedOptions).copy(clearDateGmt = false, explicitlySticksWithPassword = false) == settings
     }
 
     fun upload(posts: Posts, remote: Post?): Post {

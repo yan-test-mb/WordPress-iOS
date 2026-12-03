@@ -129,6 +129,24 @@ class LocalPostEditsTest {
     }
 
     @Test
+    fun replayedPublishAcceptsTheServerGeneratedSlug() {
+        val token = "creation"
+        posts.failure = IOException()
+        sync.save(posts, null, "Queued title", "Queued body", PostSaveOptions(status = "publish", slug = ""), token)
+        posts.failure = null
+        val published = Post(8L, "Queued title", "Queued body", status = "publish", slug = "queued-title")
+        posts.server[published.id] = published
+        val restarted = OfflinePostSync(edits, recordedCreation = { published.id.takeIf { _ -> it == token } })
+
+        val result = restarted.list(posts, 1)
+
+        assertTrue(result.conflicts.isEmpty())
+        assertTrue(edits.list(posts.offlineEditsKey).isEmpty())
+        assertEquals(0, posts.uploads)
+        assertEquals(published, posts.server[published.id])
+    }
+
+    @Test
     fun publishingQueuedEditRefreshesScheduledPagesWithoutSkippingTheTwentyFirstPost() {
         val start = Instant.parse("2099-01-01T00:00:00Z")
         val server = (1L..22L).associateWith { id ->
