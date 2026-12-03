@@ -10,6 +10,7 @@ internal data class PostEditDraft(
     val confirmPublish: Boolean = false,
     val codeMode: Boolean = false,
     val settings: PostSettingsDraft = PostSettingsDraft(),
+    val bodyRebasedOnRestore: Boolean = false,
 )
 
 internal fun postEditDraftSaver(postId: Long?, baseline: PostEditDraft? = null) = listSaver<PostEditDraft, Any>(
@@ -51,6 +52,7 @@ internal fun postEditDraftSaver(postId: Long?, baseline: PostEditDraft? = null) 
                 confirmPublish = it[4] as Boolean,
                 codeMode = it.getOrNull(5) as? Boolean ?: false,
                 settings = restoreSettings(restored.drop(2)),
+                bodyRebasedOnRestore = restored[1] != it[2],
             )
         } else {
             null

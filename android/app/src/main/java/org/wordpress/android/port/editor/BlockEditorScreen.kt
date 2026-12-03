@@ -41,6 +41,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.autoSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -104,7 +106,9 @@ internal fun BlockEditorScreen(
         mutableStateOf(baseline)
     }
 
-    var imageSitePickerImageIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var imageSitePickerImageIndex by rememberSaveable(stateSaver = editorStateSaver<Int?>(draft.bodyRebasedOnRestore, null)) {
+        mutableStateOf<Int?>(null)
+    }
     var blocks by remember {
         val parsed = GutenbergCodec.parse(draft.body)
         mutableStateOf(parsed.ifEmpty { listOf(GutenbergCodec.createEmpty(BlockType.PARAGRAPH)) })
@@ -121,11 +125,15 @@ internal fun BlockEditorScreen(
     var showPreview by rememberSaveable { mutableStateOf(false) }
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
-    var deviceUploadBlockId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deviceUploadBlockId by rememberSaveable(stateSaver = editorStateSaver<String?>(draft.bodyRebasedOnRestore, null)) {
+        mutableStateOf<String?>(null)
+    }
     var uploadingBlockId by remember { mutableStateOf<String?>(null) }
     var uploadingUri by remember { mutableStateOf<Uri?>(null) }
     var uploadJob by remember { mutableStateOf<Job?>(null) }
-    var savedFailedUploads by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var savedFailedUploads by rememberSaveable(stateSaver = editorStateSaver(draft.bodyRebasedOnRestore, emptyList<String>())) {
+        mutableStateOf<List<String>>(emptyList())
+    }
     var failedUploads by remember {
         val images = blocks.filterIsInstance<EditorBlock.Image>()
         mutableStateOf(
@@ -765,6 +773,9 @@ internal fun BlockEditorScreen(
 }
 
 private data class FailedImageUpload(val uri: Uri, val message: String)
+
+private fun <T> editorStateSaver(discardOnRestore: Boolean, initial: T): Saver<T, Any> =
+    if (discardOnRestore) Saver(save = { it }, restore = { initial }) else autoSaver()
 
 private fun reparsedImageIndex(blocks: List<EditorBlock>, blockId: String): Int? {
     var targetStart = -1

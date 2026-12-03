@@ -969,6 +969,67 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun restoringAQueuedDraftClosesTheImagePickerWhenSyncChangesTheBody() {
+        val online = AtomicBoolean(true)
+        val uploaded = AtomicInteger()
+        fun image(name: String) = "<!-- wp:image -->\n<figure class=\"wp-block-image\">" +
+            "<img src=\"https://example.org/$name.png\" alt=\"$name\"/></figure>\n<!-- /wp:image -->"
+        fun post(title: String, body: String, second: String) = JSONObject()
+            .put("id", 42).put("status", "draft").put("title", JSONObject().put("raw", title).put("rendered", title))
+            .put("content", JSONObject().put("raw", body).put("rendered", body))
+            .put("modified_gmt", "2026-01-01T00:00:$second")
+            .toString()
+        val originalBody = image("Original")
+        val mergedBody = image("Inserted") + "\n\n" + originalBody
+        val remote = AtomicReference(post("Garden notes", originalBody, "00"))
+        val transport = customPostTransport(postRequest = { method, path ->
+            if (!online.get()) throw IOException("Offline")
+            when {
+                method == "POST" -> {
+                    uploaded.incrementAndGet()
+                    post("Queued garden revision", mergedBody, "02").also(remote::set)
+                }
+                path.endsWith("/posts/42") -> remote.get()
+                else -> "[${remote.get()}]"
+            }
+        })
+        withRestoredSession(transport) { scenario ->
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val edits = LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
+            val title = compose.onNode(hasText("Title") and hasSetTextAction())
+            try {
+                waitFor("My Site")
+                compose.onNodeWithText("Posts").performClick()
+                waitFor("Garden notes")
+                compose.onNodeWithText("Garden notes").performClick()
+                waitFor("Edit post")
+                compose.onNodeWithText("Edit post").performClick()
+                title.performTextReplacement("Queued garden revision")
+                online.set(false)
+                compose.onNodeWithText("Save draft").performScrollTo().performClick()
+                waitFor("Offline changes")
+                compose.onNodeWithText("Edit post").performClick()
+                compose.onNodeWithText("Site Media").performScrollTo().performClick()
+                waitFor("Choose image from Site Media")
+
+                remote.set(post("Garden notes", mergedBody, "01"))
+                online.set(true)
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+
+                waitFor("Queued garden revision")
+                assertEquals(1, uploaded.get())
+                compose.onNodeWithText("Choose image from Site Media").assertDoesNotExist()
+                compose.onNode(hasText("https://example.org/Inserted.png") and hasSetTextAction()).performScrollTo()
+                    .assertIsDisplayed()
+            } finally {
+                edits.remove("https://example.org/wp-json/:user:1", 42)
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun offlineFirstSaveAfterSnapshotDoesNotCreateAnotherPost() {
         val snapshot = AtomicReference<Bundle>()
         val firstSaveStarted = CountDownLatch(1)
