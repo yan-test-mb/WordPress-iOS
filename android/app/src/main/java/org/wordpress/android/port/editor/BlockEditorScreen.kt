@@ -95,19 +95,13 @@ internal fun BlockEditorScreen(
         )
     }
 
-    var imageSitePickerOffset by rememberSaveable { mutableStateOf<Int?>(null) }
+    var imageSitePickerImageIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var blocks by remember {
         val parsed = GutenbergCodec.parse(draft.body)
         mutableStateOf(parsed.ifEmpty { listOf(GutenbergCodec.createEmpty(BlockType.PARAGRAPH)) })
     }
     var imageSitePickerBlockId by remember {
-        var targetId: String? = null
-        if (imageSitePickerOffset != null) {
-            GutenbergCodec.serialize(blocks) { block, start ->
-                if (block is EditorBlock.Image && start == imageSitePickerOffset) targetId = block.id
-            }
-        }
-        mutableStateOf(targetId)
+        mutableStateOf(imageSitePickerImageIndex?.let { blocks.filterIsInstance<EditorBlock.Image>().getOrNull(it)?.id })
     }
     var selectedBlockId by remember { mutableStateOf<String?>(blocks.firstOrNull()?.id) }
     var history by remember { mutableStateOf(EditorHistory<List<EditorBlock>>()) }
@@ -429,8 +423,17 @@ internal fun BlockEditorScreen(
                     },
                     onPickSiteImage = {
                         mediaUploadError = null
-                        GutenbergCodec.serialize(blocks) { candidate, start ->
-                            if (candidate.id == block.id) imageSitePickerOffset = start
+                        var targetStart = -1
+                        val serialized = GutenbergCodec.serialize(blocks) { candidate, start ->
+                            if (candidate.id == block.id) targetStart = start
+                        }
+                        var imageIndex = 0
+                        imageSitePickerImageIndex = null
+                        GutenbergCodec.parse(serialized) { candidate, start ->
+                            if (candidate is EditorBlock.Image) {
+                                if (start == targetStart) imageSitePickerImageIndex = imageIndex
+                                imageIndex++
+                            }
                         }
                         imageSitePickerBlockId = block.id
                     },
@@ -609,7 +612,7 @@ internal fun BlockEditorScreen(
     imageSitePickerBlockId?.let { targetId ->
         val repo = mediaRepository
         val closePicker = {
-            imageSitePickerOffset = null
+            imageSitePickerImageIndex = null
             imageSitePickerBlockId = null
         }
         if (repo != null && blocks.any { it.id == targetId && it is EditorBlock.Image }) {

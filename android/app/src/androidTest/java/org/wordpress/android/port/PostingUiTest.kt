@@ -949,6 +949,32 @@ class PostingUiTest {
     }
 
     @Test
+    fun siteMediaPickerKeepsTheImageTargetAfterLeadingWhitespaceIsDropped() {
+        openDemo()
+        click("New post")
+        enterCodeEditor()
+        field("Content").performScrollTo().performTextReplacement(
+            "<!-- wp:freeform -->\nleading content\n<!-- /wp:freeform -->\n" +
+                "<!-- wp:image -->\n<figure class=\"wp-block-image\"><img src=\"\" alt=\"\"/></figure>\n<!-- /wp:image -->",
+        )
+        click("More", scroll = true)
+        click("Visual Editor")
+        click("Edit raw HTML", scroll = true)
+        compose.onNode(hasSetTextAction() and hasText("leading content", substring = true))
+            .performScrollTo().performTextReplacement("\n\n<p>Classic paragraph</p>")
+        waitFor("Site Media")
+        click("Site Media", scroll = true)
+        waitFor("Site photos")
+
+        compose.activityRule.scenario.recreate()
+
+        waitFor("Choose image from Site Media")
+        waitFor("Site photos")
+        compose.onNode(hasText("Site photos") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        field("Image URL").assertTextContains("https://demo.wordpress.org/wp-content/uploads/site-photos.jpg")
+    }
+
+    @Test
     fun featuredImagePickerStaysOpenInPostSettingsAfterRecreation() {
         openDemo()
         click("New post")

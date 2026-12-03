@@ -218,7 +218,7 @@ object GutenbergCodec {
         }
     }
 
-    fun parse(html: String): List<EditorBlock> {
+    fun parse(html: String, onBlockParsed: (EditorBlock, Int) -> Unit = { _, _ -> }): List<EditorBlock> {
         if (html.isBlank()) return emptyList()
         val blocks = mutableListOf<EditorBlock>()
         var lastBlockEnd = -1
@@ -233,6 +233,7 @@ object GutenbergCodec {
                 }
             }
             blocks += block
+            onBlockParsed(block, start)
             lastBlockEnd = end
         }
 
