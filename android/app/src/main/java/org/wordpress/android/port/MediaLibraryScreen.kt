@@ -13,6 +13,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -37,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -48,10 +50,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.IOException
@@ -78,14 +82,23 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     BackHandler(onBack = back)
 
     val resolver = LocalContext.current.contentResolver
+    var pendingUpload by rememberSaveable { mutableStateOf<Uri?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { library.upload { resolver.mediaUpload(it) } }
+        pendingUpload = uri
+    }
+    LaunchedEffect(pendingUpload, state.busy) {
+        if (!state.busy) {
+            pendingUpload?.let { uri ->
+                pendingUpload = null
+                library.upload { resolver.mediaUpload(uri) }
+            }
+        }
     }
     Column(Modifier.fillMaxSize()) {
-        Row(
+        FlowRow(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(back, enabled = !state.busy) {
                 Text(stringResource(if (selected == null) R.string.media_back_posts else R.string.media_back_library))
@@ -103,17 +116,12 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
             state.uploaded != null -> stringResource(R.string.media_uploaded_status, state.uploaded)
             else -> null
         }
-        if (status != null) {
-            Text(
-                status,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-                color = if (state.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-            )
-        }
         if (selected == null) {
-            MediaGrid(state, library)
+            MediaGrid(state, library, status)
         } else {
+            if (status != null) {
+                MediaStatus(status, state.error != null, Modifier.padding(horizontal = 20.dp))
+            }
             key(selected.id) {
                 MediaDetails(
                     selected, state.busy, draft,
@@ -147,63 +155,83 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
 }
 
 @Composable
-private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel) {
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+private fun MediaStatus(status: String, isError: Boolean, modifier: Modifier = Modifier) {
+    Text(
+        status,
+        modifier.padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+@Composable
+private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, status: String?) {
+    val filterScroll = rememberScrollState()
+    val labels = MediaKind.entries.map { stringResource(it.labelRes()) }
+    val labelStyle = MaterialTheme.typography.labelMedium
+    val textMeasurer = rememberTextMeasurer()
+    val minimumTileWidth = with(LocalDensity.current) {
+        labels.maxOf { textMeasurer.measure(it, style = labelStyle, maxLines = 1).size.width.toDp() }
+            .coerceAtLeast(105.dp)
+    }
+    key(state.filter) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = minimumTileWidth),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                stringResource(R.string.media_library),
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.headlineMedium,
-            )
-            TextButton(library::refresh, enabled = !state.busy) { Text(stringResource(R.string.media_refresh)) }
-        }
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            (listOf(null) + MediaKind.entries).forEach { kind ->
-                FilterChip(
-                    selected = state.filter == kind,
-                    onClick = { library.filter(kind) },
-                    label = { Text(stringResource(kind.labelRes())) },
-                    enabled = !state.busy,
-                )
+            if (status != null) {
+                item(span = { GridItemSpan(maxLineSpan) }) { MediaStatus(status, state.error != null) }
             }
-        }
-        if (state.items.isEmpty() && !state.busy && !state.hasMore && state.error == null) {
-            Text(
-                stringResource(if (state.filter == null) R.string.media_empty else R.string.media_filter_empty),
-                Modifier.padding(20.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        key(state.filter) {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 105.dp),
-                contentPadding = PaddingValues(20.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(state.items, key = MediaItem::id) { item ->
-                    Card(onClick = { library.select(item) }, enabled = !state.busy) {
-                        MediaPreview(item, Modifier.fillMaxWidth().aspectRatio(1f), contentScale = ContentScale.Crop)
-                        Text(
-                            item.label.ifBlank { stringResource(R.string.media_untitled) },
-                            Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.media_library),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                    TextButton(library::refresh, enabled = !state.busy) { Text(stringResource(R.string.media_refresh)) }
+                }
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(filterScroll),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    (listOf(null) + MediaKind.entries).forEach { kind ->
+                        FilterChip(
+                            selected = state.filter == kind,
+                            onClick = { library.filter(kind) },
+                            label = { Text(stringResource(kind.labelRes())) },
+                            enabled = !state.busy,
                         )
                     }
                 }
-                if (state.hasMore) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        TextButton(library::loadMore, enabled = !state.busy) {
-                            Text(stringResource(R.string.media_load_more))
-                        }
+            }
+            if (state.items.isEmpty() && !state.busy && !state.hasMore && state.error == null) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        stringResource(if (state.filter == null) R.string.media_empty else R.string.media_filter_empty),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            items(state.items, key = MediaItem::id) { item ->
+                Card(onClick = { library.select(item) }, enabled = !state.busy) {
+                    MediaPreview(item, Modifier.fillMaxWidth().aspectRatio(1f), contentScale = ContentScale.Crop)
+                    Text(
+                        item.label.ifBlank { stringResource(R.string.media_untitled) },
+                        Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (state.hasMore) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    TextButton(library::loadMore, enabled = !state.busy) {
+                        Text(stringResource(R.string.media_load_more))
                     }
                 }
             }
@@ -299,7 +327,12 @@ private fun MediaPreview(item: MediaItem, modifier: Modifier, contentScale: Cont
             Image(image.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = contentScale)
         } else {
             Box(contentAlignment = Alignment.Center) {
-                Text(stringResource(item.kind.labelRes()), style = MaterialTheme.typography.labelMedium)
+                Text(
+                    stringResource(item.kind.labelRes()),
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

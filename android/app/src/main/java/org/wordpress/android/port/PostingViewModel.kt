@@ -178,6 +178,10 @@ class PostingViewModel internal constructor(
                     showStats(DemoStats)
                     return@work
                 }
+                if (screen == Screen.Media) {
+                    openMedia()
+                    return@work
+                }
                 val post = page.posts.firstOrNull { it.id == (committedId ?: postId) }
                 if (post != null) {
                     state = state.copy(screen = if (committedId != null) Screen.Preview else screen, current = post)

@@ -10,13 +10,19 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -42,6 +48,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import java.io.ByteArrayInputStream
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -283,6 +290,71 @@ class PostingUiTest {
     }
 
     @Test
+    fun mediaToolbarKeepsAddMediaOnOneLineAtLargeFontOnANarrowScreen() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            click("Media library")
+            assertSingleLine("Add media")
+        }
+    }
+
+    @Test
+    fun mediaGridIsReachableAfterUploadingALongFilenameAtLargeFont() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            click("Media library")
+            val title = "東京_مرحبا_${"long_filename_".repeat(12)}photo"
+            val activity = compose.activity
+            val library = compose.runOnUiThread { ViewModelProvider(activity)[PostingViewModel::class.java].mediaLibrary }
+            compose.waitUntil(5_000) { !library.state.busy }
+            compose.runOnIdle {
+                library.upload {
+                    MediaUpload("$title.jpg", "image/jpeg", { ByteArrayInputStream(byteArrayOf(1)) })
+                }
+            }
+            waitFor("Uploaded $title")
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(title))
+            node(title).assertIsDisplayed().performClick()
+            node("Back to library").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun mediaPlaceholderTypeStaysReadableAfterRotationAtLargeFont() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            click("Media library")
+            try {
+                device.setOrientationLeft()
+                compose.waitUntil(10_000) {
+                    compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                }
+                compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Site guide"))
+                val label = compose.onAllNodesWithText("Documents", useUnmergedTree = true)
+                    .filterToOne(hasAnyAncestor(hasClickAction() and hasAnyDescendant(hasText("Site guide"))))
+                assertSingleLine("Documents", label)
+            } finally {
+                device.setOrientationNatural()
+                device.unfreezeRotation()
+            }
+        }
+    }
+
+    @Test
+    fun restoringDemoWithNoRetainedViewModelKeepsTheMediaLibrary() {
+        openDemo()
+        click("Media library")
+        waitFor("Site photos")
+
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { it.viewModelStore.clear() }
+        scenario.recreate()
+
+        waitFor("Site photos")
+        node("Add media").assertIsDisplayed()
+    }
+
+    @Test
     fun blockEditorToolbarKeepsMoreAndHistoryControlsReadableAtLargeFont() {
         withNarrowLargeFontDisplay {
             openDemo()
@@ -298,6 +370,10 @@ class PostingUiTest {
 
     private fun assertSingleLine(label: String, substring: Boolean = false) {
         val action = compose.onNodeWithText(label, substring = substring, useUnmergedTree = true)
+        assertSingleLine(label, action)
+    }
+
+    private fun assertSingleLine(label: String, action: SemanticsNodeInteraction) {
         val layout = mutableListOf<TextLayoutResult>()
         action.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
             it(layout)
