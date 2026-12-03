@@ -80,13 +80,12 @@ internal fun BlockEditorScreen(
     mediaRepository: MediaRepository? = null,
     initialTitle: String = post?.title.orEmpty(),
     initialBody: String = post?.body.orEmpty(),
-    savePasswordInDraft: Boolean = true,
 ) {
     val customTypeName = customType?.name
     val hasTitle = customType.supports("title")
     val initialSettings = remember(post) { PostSettingsDraft.fromPost(post) }
 
-    var draft by rememberSaveable(stateSaver = postEditDraftSaver(post?.id, savePasswordInDraft)) {
+    var draft by rememberSaveable(stateSaver = postEditDraftSaver(post?.id)) {
         mutableStateOf(
             PostEditDraft(
                 title = initialTitle,

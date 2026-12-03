@@ -289,7 +289,6 @@ internal fun WordPressApp(
                                 },
                                 initialTitle = draft.title,
                                 initialBody = draft.body,
-                                savePasswordInDraft = false,
                             )
                             return@Column
                         }
