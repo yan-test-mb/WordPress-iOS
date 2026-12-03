@@ -114,11 +114,10 @@ class MainActivity : ComponentActivity() {
         }
         handleWordPressComCallback(intent)
         val settingsSite = savedInstanceState?.getString(SITE_SETTINGS_ID)
-        val settingsDraft = savedInstanceState?.let {
-            val title = it.getString(SITE_SETTINGS_TITLE)
-            val tagline = it.getString(SITE_SETTINGS_TAGLINE)
-            if (title != null && tagline != null) SiteSettings(title, tagline) else null
-        }
+        val settingsDraft = SiteSettingsDraft(
+            title = savedInstanceState?.getString(SITE_SETTINGS_TITLE),
+            tagline = savedInstanceState?.getString(SITE_SETTINGS_TAGLINE),
+        )
         posting.restoreSavedConnections(settingsSite, settingsDraft)
         setContent {
             val screen = posting.state.screen
@@ -173,10 +172,8 @@ class MainActivity : ComponentActivity() {
         }
         if (state.screen == Screen.SiteSettings) {
             outState.putString(SITE_SETTINGS_ID, state.site?.id)
-            state.siteSettingsDraft?.let {
-                outState.putString(SITE_SETTINGS_TITLE, it.title)
-                outState.putString(SITE_SETTINGS_TAGLINE, it.tagline)
-            }
+            outState.putString(SITE_SETTINGS_TITLE, state.siteSettingsDraft.title)
+            outState.putString(SITE_SETTINGS_TAGLINE, state.siteSettingsDraft.tagline)
         }
     }
 }

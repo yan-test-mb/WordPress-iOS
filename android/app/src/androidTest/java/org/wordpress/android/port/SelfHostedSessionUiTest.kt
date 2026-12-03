@@ -1,16 +1,35 @@
 package org.wordpress.android.port
 
+import android.app.Activity
+import android.app.Application
+import android.os.Bundle
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import java.util.concurrent.atomic.AtomicReference
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -70,6 +89,82 @@ class SelfHostedSessionUiTest {
                 assertConnected()
             }
         } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun restoringDraftDoesNotOverwriteSiteTitleChangedOnTheServer() {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val store = SelfHostedSessionStore(application)
+        val serverTitle = AtomicReference("Original title")
+        val savedSettings = AtomicReference<String>()
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val response = when (request.url.encodedPath) {
+                "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/settings" -> {
+                    val settings = JSONObject().put("title", serverTitle.get()).put("description", "Original tagline")
+                    request.body?.let {
+                        val buffer = Buffer()
+                        it.writeTo(buffer)
+                        val submitted = buffer.readUtf8()
+                        savedSettings.set(submitted)
+                        val patch = JSONObject(submitted)
+                        for (key in patch.keys()) settings.put(key, patch.getString(key))
+                    }
+                    settings.toString()
+                }
+                else -> error("Unexpected route: ${request.url.encodedPath}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build()
+        val factory = viewModelFactory {
+            initializer {
+                PostingViewModel(application, WordPressComOAuth("", "", ""), restoreSite = {
+                    WordPressPosts.restore(it, transport)
+                })
+            }
+        }
+        val callbacks = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
+                if (activity is MainActivity) ViewModelProvider(activity, factory)[PostingViewModel::class]
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        }
+        store.save(SelfHostedCredentials("https://example.org/wp-json/", "test-user", "test-app-password", userId = 1))
+        application.registerActivityLifecycleCallbacks(callbacks)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor("My Site")
+                compose.onNodeWithText("Site settings").performClick()
+                waitFor("Tagline")
+                val tagline = compose.onNode(hasSetTextAction() and hasText("Tagline"))
+                tagline.performScrollTo().performTextReplacement("Edited tagline")
+
+                serverTitle.set("Renamed elsewhere")
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+
+                waitFor("Edited tagline")
+                compose.onNodeWithText("Save changes").performScrollTo().performClick()
+                waitFor("My Site")
+                val submitted = JSONObject(checkNotNull(savedSettings.get()))
+                assertEquals("Edited tagline", submitted.getString("description"))
+                assertEquals(setOf("description"), submitted.keys().asSequence().toSet())
+                compose.onAllNodesWithText("Renamed elsewhere")[0].assertIsDisplayed()
+            }
+        } finally {
+            application.unregisterActivityLifecycleCallbacks(callbacks)
             store.clear()
         }
     }

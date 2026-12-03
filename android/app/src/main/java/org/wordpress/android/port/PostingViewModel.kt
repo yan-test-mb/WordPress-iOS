@@ -34,7 +34,7 @@ data class PostingState(
     val waitingForWordPressCom: Boolean = false,
     val reconnectWordPressCom: Boolean = false,
     val siteSettings: SiteSettings? = null,
-    val siteSettingsDraft: SiteSettings? = null,
+    val siteSettingsDraft: SiteSettingsDraft = SiteSettingsDraft(),
     val account: SiteAccount? = null,
     val accountEmailError: String? = null,
     val posts: List<Post> = emptyList(),
@@ -53,6 +53,7 @@ data class PostingState(
 class PostingViewModel internal constructor(
     application: Application,
     private val wordPressCom: WordPressComOAuth,
+    private val restoreSite: (SelfHostedCredentials) -> WordPressPosts = { WordPressPosts.restore(it) },
     private val connectToSite: (String, String, String) -> WordPressPosts = { site, username, password ->
         WordPressPosts.connect(site, username, password)
     },
@@ -117,7 +118,10 @@ class PostingViewModel internal constructor(
     var appearance by mutableStateOf(AppAppearance.fromPreference(appPreferences.getString("appearance", null)))
         private set
 
-    internal fun restoreSavedConnections(settingsSite: String? = null, settingsDraft: SiteSettings? = null) {
+    internal fun restoreSavedConnections(
+        settingsSite: String? = null,
+        settingsDraft: SiteSettingsDraft = SiteSettingsDraft(),
+    ) {
         if (restoredConnections) return
         restoredConnections = true
         val startupWork = activeWork
@@ -274,11 +278,11 @@ class PostingViewModel internal constructor(
         )
     }
 
-    private fun restoreSelfHosted(select: Boolean, settingsSite: String?, settingsDraft: SiteSettings?) = work(
+    private fun restoreSelfHosted(select: Boolean, settingsSite: String?, settingsDraft: SiteSettingsDraft) = work(
         reconnectOnRejection = select,
         load = {
             selfHostedSession.read()?.let { credentials ->
-                val restored = WordPressPosts.restore(credentials)
+                val restored = restoreSite(credentials)
                 var posts = restored
                 val firstPage = if (select) runCatching {
                     posts = credentials.verifyAccount(restored, selfHostedSession::save)
@@ -422,7 +426,7 @@ class PostingViewModel internal constructor(
         work(preferences::settings) { updateSiteSettings(session, it) }
     }
 
-    fun editSiteSettings(draft: SiteSettings) {
+    fun editSiteSettings(draft: SiteSettingsDraft) {
         state = state.copy(siteSettingsDraft = draft)
     }
 
@@ -432,7 +436,7 @@ class PostingViewModel internal constructor(
         val previous = state.siteSettings ?: return
         work({ preferences.saveSettings(previous, updated) }) {
             updateSiteSettings(session, it)
-            state = state.copy(screen = Screen.Dashboard, siteSettings = null, siteSettingsDraft = null)
+            state = state.copy(screen = Screen.Dashboard, siteSettings = null, siteSettingsDraft = SiteSettingsDraft())
         }
     }
 
@@ -711,7 +715,7 @@ class PostingViewModel internal constructor(
                 page = 1,
                 hasMore = false,
                 siteSettings = null,
-                siteSettingsDraft = null,
+                siteSettingsDraft = SiteSettingsDraft(),
                 error = null,
             )
             Screen.Reconnect -> if (state.sites.isNotEmpty()) PostingState(
