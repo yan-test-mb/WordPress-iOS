@@ -38,6 +38,7 @@ internal data class LocalPostEdit(
     val baseModifiedGmt: Instant?,
     val modifiedGmt: Instant,
     val validationError: String? = null,
+    val creationToken: String? = null,
 ) {
     fun asPost() = Post(
         id, title, body, status,
@@ -65,6 +66,13 @@ internal data class LocalPostEdit(
                 competingChange(baseSettings?.tagIds.orEmpty().toSet(), options.tagIds?.toSet(), remote.tagIds.toSet()) ||
                 competingChange(baseSettings?.authorId, options.authorId, remote.authorId)
             )
+
+    fun matchesUpload(remote: Post): Boolean {
+        val settings = remote.offlineSettings()
+        val uploadedOptions = options.copy(slug = options.slug?.takeUnless(String::isBlank))
+        return title == remote.title && body == remote.body && status == remote.status &&
+            settings.overlay(uploadedOptions).copy(clearDateGmt = false, explicitlySticksWithPassword = false) == settings
+    }
 
     fun upload(posts: Posts, remote: Post?): Post {
         val uploadOptions = if (remote != null && baseSettings != null &&
@@ -95,6 +103,7 @@ internal data class LocalPostEdit(
         .put("baseModifiedGmt", baseModifiedGmt?.toString())
         .put("modifiedGmt", modifiedGmt.toString())
         .put("validationError", validationError)
+        .put("creationToken", creationToken)
 
     companion object {
         private fun <T> competingChange(base: T?, local: T?, remote: T?): Boolean =
@@ -114,6 +123,7 @@ internal data class LocalPostEdit(
             data.optionalString("baseModifiedGmt")?.let(Instant::parse),
             Instant.parse(data.getString("modifiedGmt")),
             data.optionalString("validationError"),
+            data.optionalString("creationToken"),
         )
     }
 }
@@ -127,7 +137,11 @@ internal data class OfflinePostPage(
     val conflicts: List<PostConflict> = emptyList(),
 )
 
-internal class OfflinePostSync(private val edits: LocalPostEdits) {
+internal class OfflinePostSync(
+    private val edits: LocalPostEdits,
+    private val recordedCreation: (String) -> Long? = { null },
+    private val recordCreation: (String, Long) -> Unit = { _, _ -> },
+) {
     fun hasPending(posts: Posts): Boolean = posts.offlineEditsKey?.let { edits.list(it).isNotEmpty() } == true
 
     fun list(posts: Posts, page: Int, fallback: PostPage? = null): OfflinePostPage {
@@ -177,7 +191,17 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
         return if (edit == null) PostSyncResult(posts.open(id)) else sync(posts, edit)
     }
 
-    fun save(posts: Posts, previous: Post?, title: String, body: String, options: PostSaveOptions): PostSyncResult {
+    fun queuedCreation(posts: Posts, token: String): Post? =
+        posts.offlineEditsKey?.let(edits::list)?.firstOrNull { it.creationToken == token }?.asPost()
+
+    fun save(
+        posts: Posts,
+        previous: Post?,
+        title: String,
+        body: String,
+        options: PostSaveOptions,
+        creationToken: String? = null,
+    ): PostSyncResult {
         val key = posts.offlineEditsKey ?: return PostSyncResult(posts.save(previous, title, body, options))
         val stored = previous?.let { pending(posts, it.id) }
         val previousSettings = previous?.offlineSettings() ?: PostSaveOptions()
@@ -199,6 +223,7 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
             baseBody = if (stored != null) stored.baseBody else previous?.body,
             baseModifiedGmt = if (stored != null) stored.baseModifiedGmt else previous?.modifiedGmt,
             modifiedGmt = Instant.now(),
+            creationToken = stored?.creationToken ?: creationToken,
         )
         if (stored != null) {
             edits.put(key, edit)
@@ -216,7 +241,7 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
     fun resolve(posts: Posts, conflict: PostConflict, keepLocal: Boolean): PostSyncResult {
         val edit = checkNotNull(pending(posts, conflict.local.id))
         val chosen = if (keepLocal) {
-            val remote = posts.open(edit.id)
+            val remote = posts.open(checkNotNull(remoteId(edit)))
             if (remote.modifiedGmt != conflict.remote.modifiedGmt) {
                 val local = edit.asPost()
                 return PostSyncResult(local, PostConflict(local, remote))
@@ -233,14 +258,20 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
     private fun sync(posts: Posts, edit: LocalPostEdit): PostSyncResult {
         edit.validationError?.let { return PostSyncResult(edit.asPost(), validationError = it) }
         return try {
+            val remoteId = remoteId(edit)
             val remote = try {
-                if (edit.id < 0) null else posts.open(edit.id)
+                remoteId?.let(posts::open)
             } catch (error: WordPressRequestException) {
                 if (error.status != 404 && error.status != 410) throw error
                 return PostSyncResult(edit.asPost())
             }
+            if (edit.id < 0 && remote != null) {
+                if (!edit.matchesUpload(remote)) return PostSyncResult(edit.asPost(), PostConflict(edit.asPost(), remote))
+                edits.remove(checkNotNull(posts.offlineEditsKey), edit.id)
+                return PostSyncResult(remote)
+            }
             if (remote?.isEditable == false) throw WordPressRequestException(403)
-            if (remote != null && edit.conflictsWith(remote)) {
+            if (edit.id >= 0 && remote != null && edit.conflictsWith(remote)) {
                 val local = edit.asPost()
                 return PostSyncResult(local, PostConflict(local, remote))
             }
@@ -251,6 +282,7 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
                 edits.put(checkNotNull(posts.offlineEditsKey), edit.copy(validationError = message))
                 return PostSyncResult(edit.asPost(), validationError = message)
             }
+            if (remoteId == null) edit.creationToken?.let { recordCreation(it, saved.id) }
             edits.remove(checkNotNull(posts.offlineEditsKey), edit.id)
             PostSyncResult(saved)
         } catch (error: IOException) {
@@ -258,6 +290,9 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
             PostSyncResult(edit.asPost())
         }
     }
+
+    private fun remoteId(edit: LocalPostEdit): Long? =
+        edit.id.takeIf { it > 0 } ?: edit.creationToken?.let(recordedCreation)
 
     private fun pending(posts: Posts, id: Long): LocalPostEdit? =
         posts.offlineEditsKey?.let(edits::list)?.firstOrNull { it.id == id }

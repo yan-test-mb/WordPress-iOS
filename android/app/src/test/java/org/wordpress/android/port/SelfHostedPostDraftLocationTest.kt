@@ -5,9 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class CustomPostDraftLocationTest {
+class SelfHostedPostDraftLocationTest {
     private val root = "https://example.org/sub/wp-json/"
-    private val draft = CustomPostDraftLocation(root, 42L, "editor-id", "book", CustomPostFilter.All)
+    private val draft = SelfHostedPostDraftLocation(root, 42L, "editor-id", "book", CustomPostFilter.All)
 
     @Test
     fun distinctRestRootsDoNotMatchEvenWithTheSameSiteAddressAndUserId() {
@@ -26,6 +26,20 @@ class CustomPostDraftLocationTest {
         assertTrue(draft.belongsTo(renewed))
         assertFalse(draft.belongsTo(session(root, userId = 7L)))
         assertFalse(draft.belongsTo(session(root, userId = null)))
+    }
+
+    @Test
+    fun standardAndQueuedDraftsUseTheSameRestRootBinding() {
+        val standard = draft.copy(typeSlug = null)
+        val queued = standard.copy(queuedEditorId = -1L)
+        val renewed = session(root, "renewed-credential")
+        val other = session("https://example.org/sub/index.php?rest_route=/")
+
+        for (location in listOf(standard, queued)) {
+            assertTrue(location.belongsTo(renewed))
+            assertFalse(location.belongsTo(other))
+            assertFalse(location.belongsTo(session(root, userId = null)))
+        }
     }
 
     private fun session(root: String, password: String = "original-credential", userId: Long? = 42L): SiteSession {

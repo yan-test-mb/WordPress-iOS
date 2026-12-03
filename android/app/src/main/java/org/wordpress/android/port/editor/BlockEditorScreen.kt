@@ -88,6 +88,7 @@ internal fun BlockEditorScreen(
     mediaRepository: MediaRepository? = null,
     initialTitle: String = post?.title.orEmpty(),
     initialBody: String = post?.body.orEmpty(),
+    draftPostId: Long? = post?.id,
 ) {
     val scheduleZone = siteTimeZone ?: post?.siteDateOffset ?: ZoneId.systemDefault()
     val customTypeName = customType?.name
@@ -95,7 +96,7 @@ internal fun BlockEditorScreen(
     val initialSettings = remember(post) { PostSettingsDraft.fromPost(post) }
     val choices = remember(organization) { PostChoiceCatalog(organization) }
 
-    var draft by rememberSaveable(stateSaver = postEditDraftSaver(post?.id)) {
+    var draft by rememberSaveable(stateSaver = postEditDraftSaver(draftPostId)) {
         mutableStateOf(
             PostEditDraft(
                 title = initialTitle,

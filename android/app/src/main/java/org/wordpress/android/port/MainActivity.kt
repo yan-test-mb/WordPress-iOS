@@ -69,6 +69,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Typography
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -104,6 +105,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -126,6 +128,9 @@ private const val CUSTOM_POST_DRAFT = "customPostDraftByRestRoot"
 private const val SELF_HOSTED_MEDIA_SITE = "selfHostedMediaSite"
 private const val SELF_HOSTED_MEDIA_QUERY = "selfHostedMediaQuery"
 private const val MEDIA_DETAIL_DRAFT = "mediaDetailDraft"
+private const val NOTIFICATION_INBOX = "notificationInbox"
+private const val SELF_HOSTED_GATE_SITE = "selfHostedGateSite"
+private const val SELF_HOSTED_STATS_GATE = "selfHostedStatsGate"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
@@ -153,18 +158,25 @@ class MainActivity : ComponentActivity() {
             title = savedInstanceState?.getString(SITE_SETTINGS_TITLE),
             tagline = savedInstanceState?.getString(SITE_SETTINGS_TAGLINE),
         )
-        val customPostDraft = savedInstanceState?.getStringArrayList(CUSTOM_POST_DRAFT)
-            ?.takeIf { it.size == 5 }
+        val selfHostedPostDraft = savedInstanceState?.getStringArrayList(CUSTOM_POST_DRAFT)
+            ?.takeIf { it.size in 5..6 }
             ?.let { fields ->
                 val (restRoot, account, token, type, filterName) = fields
                 val userId = account.toLongOrNull() ?: return@let null
                 val filter = CustomPostFilter.entries.firstOrNull { it.name == filterName } ?: return@let null
-                CustomPostDraftLocation(restRoot, userId, token, type, filter)
+                SelfHostedPostDraftLocation(
+                    restRoot, userId, token, type.ifEmpty { null }, filter, fields.getOrNull(5)?.toLongOrNull(),
+                )
             }
         val mediaSearch = savedInstanceState?.getString(SELF_HOSTED_MEDIA_SITE)?.let {
             it to savedInstanceState.getString(SELF_HOSTED_MEDIA_QUERY).orEmpty()
         }
-        posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft, mediaDetail, mediaSearch)
+        notifications.restoreInboxState(savedInstanceState?.getBundle(NOTIFICATION_INBOX))
+        posting.restoreSavedConnections(
+            settingsSite, settingsDraft, selfHostedPostDraft, mediaDetail, mediaSearch,
+            gateSite = savedInstanceState?.getString(SELF_HOSTED_GATE_SITE),
+            statsGate = savedInstanceState?.getBoolean(SELF_HOSTED_STATS_GATE) == true,
+        )
         setContent {
             val dark = when (posting.appearance) {
                 AppAppearance.System -> isSystemInDarkTheme()
@@ -217,15 +229,26 @@ class MainActivity : ComponentActivity() {
             state.demoCreationToken?.let { outState.putString(DEMO_CREATION_TOKEN, it) }
             state.search?.let { outState.putString(DEMO_SEARCH_QUERY, it.query) }
         }
+        outState.putBundle(NOTIFICATION_INBOX, notifications.saveInboxState())
+        val site = state.site
+        if (!state.isDemo && site != null && site.wordpressComId == null &&
+            (state.screen == Screen.Stats || state.screen == Screen.Posts && notifications.openInbox == NotificationInboxSource.Gate)
+        ) {
+            outState.putString(SELF_HOSTED_GATE_SITE, site.id)
+            outState.putBoolean(SELF_HOSTED_STATS_GATE, state.screen == Screen.Stats)
+        }
         if (state.screen == Screen.SiteSettings) {
             outState.putString(SITE_SETTINGS_ID, state.site?.id)
             outState.putString(SITE_SETTINGS_TITLE, state.siteSettingsDraft.title)
             outState.putString(SITE_SETTINGS_TAGLINE, state.siteSettingsDraft.tagline)
         }
-        posting.customPostDraftLocation()?.let { draft ->
+        posting.selfHostedPostDraftLocation()?.let { draft ->
             outState.putStringArrayList(
                 CUSTOM_POST_DRAFT,
-                arrayListOf(draft.restRoot, draft.userId.toString(), draft.token, draft.typeSlug, draft.filter.name),
+                arrayListOf(
+                    draft.restRoot, draft.userId.toString(), draft.token, draft.typeSlug.orEmpty(),
+                    draft.filter.name, draft.queuedEditorId?.toString().orEmpty(),
+                ),
             )
         }
         posting.selfHostedMediaSearch()?.let { (site, query) ->
@@ -252,6 +275,26 @@ private val WordPressDarkColors = darkColorScheme(
     onPrimary = Color(0xFF123355),
 )
 
+private val WordPressTypography = Typography().run {
+    copy(
+        displayLarge = displayLarge.copy(textDirection = TextDirection.Content),
+        displayMedium = displayMedium.copy(textDirection = TextDirection.Content),
+        displaySmall = displaySmall.copy(textDirection = TextDirection.Content),
+        headlineLarge = headlineLarge.copy(textDirection = TextDirection.Content),
+        headlineMedium = headlineMedium.copy(textDirection = TextDirection.Content),
+        headlineSmall = headlineSmall.copy(textDirection = TextDirection.Content),
+        titleLarge = titleLarge.copy(textDirection = TextDirection.Content),
+        titleMedium = titleMedium.copy(textDirection = TextDirection.Content),
+        titleSmall = titleSmall.copy(textDirection = TextDirection.Content),
+        bodyLarge = bodyLarge.copy(textDirection = TextDirection.Content),
+        bodyMedium = bodyMedium.copy(textDirection = TextDirection.Content),
+        bodySmall = bodySmall.copy(textDirection = TextDirection.Content),
+        labelLarge = labelLarge.copy(textDirection = TextDirection.Content),
+        labelMedium = labelMedium.copy(textDirection = TextDirection.Content),
+        labelSmall = labelSmall.copy(textDirection = TextDirection.Content),
+    )
+}
+
 @Composable
 internal fun WordPressApp(
     posting: PostingViewModel,
@@ -274,11 +317,11 @@ internal fun WordPressApp(
         key(state.connectionId) { rememberSaveable(saver = connectionFormSaver) { ConnectionForm() } }
     } else null
     val clockPreference = rememberClockPreference()
-    var showNotifications by rememberSaveable { mutableStateOf(false) }
+    val openInbox = notifications.openInbox
     var scheduledOnly by rememberSaveable(state.connectionId) { mutableStateOf(false) }
     var showPublishedActions by rememberSaveable { mutableStateOf(false) }
     val publishNotice = remember { SnackbarHostState() }
-    val publishedPost = state.publishedPost.takeIf { state.screen == Screen.Posts && !showNotifications }
+    val publishedPost = state.publishedPost.takeIf { state.screen == Screen.Posts && openInbox == null }
     LaunchedEffect(publishedPost, showPublishedActions) {
         if (publishedPost != null && !showPublishedActions) {
             val result = publishNotice.showSnackbar("Post published", actionLabel = "View", withDismissAction = true)
@@ -296,27 +339,31 @@ internal fun WordPressApp(
         ),
     ) { mutableStateOf<String?>(null) }
     val fromSites = state.screen == Screen.Sites
-    val inNotifications = showNotifications && (state.screen == Screen.Posts || fromSites && state.signedInToWordPressCom)
-    val demoNotifications = !fromSites && state.isDemo
-    val wordPressComNotifications = state.signedInToWordPressCom && (fromSites || state.site?.wordpressComId != null)
-    val openNotifications = { showNotifications = true }
+    val inboxSource = when {
+        fromSites && state.signedInToWordPressCom -> NotificationInboxSource.WordPressCom
+        state.screen != Screen.Posts -> null
+        state.isDemo -> NotificationInboxSource.Demo
+        state.signedInToWordPressCom && state.site?.wordpressComId != null -> NotificationInboxSource.WordPressCom
+        else -> NotificationInboxSource.Gate
+    }
+    val inNotifications = inboxSource != null && openInbox == inboxSource
+    val openNotifications = { notifications.openInbox = inboxSource }
     LaunchedEffect(state.signedInToWordPressCom) {
         if (!state.signedInToWordPressCom && reader.state.signedIn) reader.start(null)
     }
-    val waitingForNotificationHost = showNotifications && !inNotifications && state.busy
-    LaunchedEffect(inNotifications, demoNotifications, wordPressComNotifications, waitingForNotificationHost) {
-        if (inNotifications) {
-            val accessToken = if (wordPressComNotifications) posting::readWordPressComToken else null
-            notifications.enter(demoNotifications, accessToken, notificationDetail.value)
+    val waitingForNotificationHost = openInbox != null && !inNotifications && state.busy
+    LaunchedEffect(inNotifications, inboxSource, waitingForNotificationHost) {
+        if (inNotifications && inboxSource != null) {
+            notifications.enter(inboxSource, posting::readWordPressComToken, notificationDetail.value)
             notificationDetail.value = null
         } else if (!waitingForNotificationHost) {
-            showNotifications = false
+            notifications.openInbox = null
             notificationDetail.value = null
             notifications.close()
         }
     }
     fun backFromNotifications() {
-        if (notifications.state.selected != null) notifications.back() else showNotifications = false
+        if (notifications.state.selected != null) notifications.back() else notifications.openInbox = null
     }
     val handlesBack = when (state.screen) {
         Screen.Connect -> state.sites.isNotEmpty() || state.busy || state.waitingForWordPressCom || state.signedInToWordPressCom
@@ -330,7 +377,7 @@ internal fun WordPressApp(
     BackHandler(!showReader && (handlesBack || inNotifications)) {
         if (inNotifications) backFromNotifications() else posting.back()
     }
-    MaterialTheme(colorScheme = if (dark) WordPressDarkColors else WordPressColors) {
+    MaterialTheme(colorScheme = if (dark) WordPressDarkColors else WordPressColors, typography = WordPressTypography) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(
                 modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
@@ -428,7 +475,7 @@ internal fun WordPressApp(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    key(state.customPostDraftToken.takeIf { state.screen == Screen.Edit } ?: state.connectionId) {
+                    key(state.selfHostedPostDraftToken.takeIf { state.screen == Screen.Edit } ?: state.connectionId) {
                         when (state.screen) {
                             Screen.Connect -> ConnectScreen(
                                 checkNotNull(connectionForm), state, posting.wordPressComConfigured, openWordPressComSignIn,
@@ -455,9 +502,10 @@ internal fun WordPressApp(
                                 checkNotNull(state.current), posting::back, posting::edit, clockPreference,
                                 state.site?.timeZone, state.customPostType?.name,
                             )
-                            Screen.Edit -> key(if (state.customPostType == null) state.current?.id ?: state.demoCreationToken else null) {
+                            Screen.Edit -> key(if (state.customPostType == null) state.queuedDraftEditorId ?: state.current?.id ?: state.demoCreationToken else null) {
                                 BlockEditorScreen(
                                     post = state.current,
+                                    draftPostId = state.queuedDraftEditorId ?: state.current?.id,
                                     siteTimeZone = state.site?.timeZone,
                                     busy = state.busy,
                                     back = posting::back,
@@ -836,7 +884,7 @@ private fun PostsScreen(
                 when {
                     type != null -> {
                         CustomPostFilters(state.customPostFilter, state.busy, posting::filterCustomPosts)
-                        TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
+                        TextButton(posting::refresh, enabled = !state.busy) { Text("Refresh") }
                         if (posts.isEmpty() && !state.busy && state.error == null) {
                             Text(stringResource(R.string.custom_posts_empty), Modifier.padding(vertical = 18.dp))
                         }
@@ -851,7 +899,7 @@ private fun PostsScreen(
                     }
                     else -> {
                         FlowRow(Modifier.fillMaxWidth()) {
-                            TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
+                            TextButton(posting::refresh, enabled = !state.busy) { Text("Refresh") }
                             TextButton(posting::startSearch) { Text("Search") }
                             TextButton(posting::openMedia, enabled = !state.busy) { Text(stringResource(R.string.media_library)) }
                             TextButton(posting::openStats, enabled = !state.busy) { Text(stringResource(R.string.stats_title)) }

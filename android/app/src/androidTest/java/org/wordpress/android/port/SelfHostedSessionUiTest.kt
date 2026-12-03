@@ -3,15 +3,17 @@ package org.wordpress.android.port
 import android.app.Activity
 import android.app.Application
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.Bundle
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -32,6 +34,7 @@ import java.io.IOException
 import java.time.Instant
 import java.util.Date
 import java.util.TimeZone
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -186,6 +189,42 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun restoringWithoutAViewModelReopensTheNotificationsGate() {
+        assertGateIsRestored("Notifications", "Sign in to WordPress.com to view account notifications.")
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun restoringWithoutAViewModelReopensTheStatsGate() {
+        assertGateIsRestored(
+            "Stats",
+            "Stats require a WordPress.com session and a site with Jetpack Stats. " +
+                "A self-hosted application password can’t access WordPress.com stats.",
+        )
+    }
+
+    private fun assertGateIsRestored(destination: String, message: String) {
+        withRestoredSession(customPostTransport(hasBooks = { false })) { scenario ->
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("All posts")
+            val gate = hasText(destination) and isEnabled()
+            compose.waitUntil(5_000) { compose.onAllNodes(gate).fetchSemanticsNodes().size == 1 }
+            compose.onNode(gate).performScrollTo().performClick()
+            compose.onNodeWithText(message).assertIsDisplayed()
+
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor(message)
+            compose.onNodeWithText(message).assertIsDisplayed()
+            compose.onNodeWithText("Back to posts").performClick()
+            compose.onNodeWithText("All posts").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun backingOutOfRestoredMediaDoesNotOfferPostCreationToASubscriber() {
         withRestoredSession(customPostTransport(restrictPosts = { true })) { scenario ->
             waitFor("My Site")
@@ -278,6 +317,7 @@ class SelfHostedSessionUiTest {
             compose.onNodeWithText("Media library").performClick()
             waitFor("Diagram")
             compose.onNodeWithText("Diagram").performClick()
+            compose.onNodeWithText("Details").performClick()
             val title = compose.onNode(hasSetTextAction() and hasText("Title"))
             val caption = compose.onNode(hasSetTextAction() and hasText("Caption"))
             title.performScrollTo().performTextReplacement("Unsaved diagram")
@@ -405,6 +445,7 @@ class SelfHostedSessionUiTest {
         compose.onNodeWithText("Media library").performClick()
         waitFor("Diagram")
         compose.onNodeWithText("Diagram").performClick()
+        compose.onNodeWithText("Details").performClick()
         compose.onNode(hasSetTextAction() and hasText("Title")).performScrollTo().performTextReplacement("Unsaved diagram")
     }
 
@@ -427,6 +468,256 @@ class SelfHostedSessionUiTest {
                 .code(if (path == "/wp-json/wp/v2/posts") postsStatus() else 200).message("Test fixture")
                 .header("X-WP-Total", if (paged) "2" else "1").body(response.toResponseBody()).build()
         }.build()
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun restoringWithoutAViewModelKeepsAnUnsavedSelfHostedPost() {
+        withRestoredSession(customPostTransport(hasBooks = { false })) { scenario ->
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Unsaved article")
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor("Unsaved article")
+            compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+            compose.onNodeWithText("Save draft").performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun refreshingPostsRecoversThePendingDraftAfterAnOfflineLaunch() {
+        val online = AtomicBoolean(true)
+        withRestoredSession(customPostTransport(postRequest = { _, _ ->
+            if (!online.get()) throw IOException("Offline")
+            "[]"
+        })) { scenario ->
+            openNewArticle()
+            online.set(false)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Couldn't connect to the site. Check the address and connection.")
+            online.set(true)
+            compose.onNodeWithText("Refresh").performClick()
+
+            waitFor("Unsaved article")
+            compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun refreshingPostsRecoversThePendingDraftWhenCreationAccessReturns() {
+        val restricted = AtomicBoolean(false)
+        withRestoredSession(customPostTransport(restrictPosts = restricted::get)) { scenario ->
+            openNewArticle()
+            restricted.set(true)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("No published posts yet.")
+            compose.onNodeWithText("New post").assertDoesNotExist()
+
+            restricted.set(false)
+            compose.onNodeWithText("Refresh").performClick()
+            waitFor("Unsaved article")
+            compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun coldSyncDoesNotReuploadTheRecordedPostIfTheQueueWasNotCleared() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val queued = LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
+        val creations = context.getSharedPreferences("custom-post-creations", 0)
+        val credentials = SelfHostedCredentials("https://example.org/wp-json/", "test-user", "test-app-password", 1)
+        val offlinePosts = WordPressPosts.restore(credentials, customPostTransport(online = { false }))
+        val token = UUID.randomUUID().toString()
+        val pending = OfflinePostSync(queued)
+            .save(offlinePosts, null, "Queued article", "", PostSaveOptions(status = "draft"), token).post
+        check(creations.edit().putLong(token, 42L).commit())
+        val creates = AtomicInteger()
+        val updates = AtomicInteger()
+        val uploaded = bookResponse.replace("Unsaved manuscript", "Queued article")
+        val transport = customPostTransport(postRequest = { method, path ->
+            when {
+                method == "POST" && path.endsWith("/posts") -> {
+                    creates.incrementAndGet()
+                    uploaded
+                }
+                method == "POST" && path.endsWith("/posts/42") -> {
+                    updates.incrementAndGet()
+                    uploaded
+                }
+                path.endsWith("/posts/42") -> uploaded
+                else -> "[]"
+            }
+        })
+        try {
+            withRestoredSession(transport) {
+                waitFor("My Site")
+                compose.waitUntil(10_000) { queued.list(checkNotNull(offlinePosts.offlineEditsKey)).isEmpty() }
+                assertEquals(0, creates.get())
+                assertEquals(0, updates.get())
+            }
+        } finally {
+            queued.remove(checkNotNull(offlinePosts.offlineEditsKey), pending.id)
+            creations.edit().remove(token).commit()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun reopeningAnOfflineDraftTwiceKeepsNewerUnsavedEdits() {
+        val snapshot = AtomicReference<Bundle>()
+        val firstSaveStarted = CountDownLatch(1)
+        val releaseFirstSave = CountDownLatch(1)
+        val offline = AtomicBoolean(false)
+        val transport = customPostTransport(postRequest = { method, _ ->
+            if (method == "POST") {
+                firstSaveStarted.countDown()
+                check(releaseFirstSave.await(10, TimeUnit.SECONDS))
+                throw IOException("Offline")
+            }
+            if (offline.get()) throw IOException("Offline")
+            "[]"
+        })
+        withRestoredSession(transport, snapshot) { scenario ->
+            openNewArticle()
+            lateinit var posting: PostingViewModel
+            scenario.onActivity { posting = ViewModelProvider(it)[PostingViewModel::class] }
+            compose.onNodeWithText("Save draft").performScrollTo().performClick()
+            try {
+                assertTrue(firstSaveStarted.await(10, TimeUnit.SECONDS))
+                scenario.onActivity {
+                    snapshot.set(Bundle().also { saved ->
+                        InstrumentationRegistry.getInstrumentation().callActivityOnSaveInstanceState(it, saved)
+                    })
+                }
+            } finally {
+                releaseFirstSave.countDown()
+            }
+            compose.waitUntil(10_000) { posting.state.current?.hasOfflineChanges == true && !posting.state.busy }
+            val pendingId = checkNotNull(posting.state.current).id
+            try {
+                offline.set(true)
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+                waitFor("Save draft")
+                compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Newer unsaved title")
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+
+                waitFor("Newer unsaved title")
+                compose.onNodeWithText("Newer unsaved title").assertIsDisplayed()
+            } finally {
+                val context = InstrumentationRegistry.getInstrumentation().targetContext
+                LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
+                    .remove("https://example.org/wp-json/:user:1", pendingId)
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun offlineFirstSaveAfterSnapshotDoesNotCreateAnotherPost() {
+        val snapshot = AtomicReference<Bundle>()
+        val firstSaveStarted = CountDownLatch(1)
+        val releaseFirstSave = CountDownLatch(1)
+        val attempts = AtomicInteger()
+        val creates = AtomicInteger()
+        val updates = AtomicInteger()
+        val transport = customPostTransport(postRequest = { method, path ->
+            when {
+                method == "POST" && path.endsWith("/posts") -> {
+                    if (attempts.incrementAndGet() == 1) {
+                        firstSaveStarted.countDown()
+                        check(releaseFirstSave.await(10, TimeUnit.SECONDS))
+                        throw IOException("Offline")
+                    }
+                    creates.incrementAndGet()
+                    bookResponse
+                }
+                method == "POST" && path.endsWith("/posts/42") -> {
+                    updates.incrementAndGet()
+                    bookResponse
+                }
+                path.endsWith("/posts/42") -> bookResponse
+                else -> "[]"
+            }
+        })
+        withRestoredSession(transport, snapshot) { scenario ->
+            openNewArticle()
+            lateinit var posting: PostingViewModel
+            scenario.onActivity { posting = ViewModelProvider(it)[PostingViewModel::class] }
+            compose.onNodeWithText("Save draft").performScrollTo().performClick()
+            try {
+                assertTrue(firstSaveStarted.await(10, TimeUnit.SECONDS))
+                scenario.onActivity {
+                    snapshot.set(Bundle().also { saved ->
+                        InstrumentationRegistry.getInstrumentation().callActivityOnSaveInstanceState(it, saved)
+                    })
+                }
+            } finally {
+                releaseFirstSave.countDown()
+            }
+            compose.waitUntil(10_000) { posting.state.current?.hasOfflineChanges == true && !posting.state.busy }
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Save draft")
+            compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Revised article")
+            compose.onNodeWithText("Save draft").performScrollTo().performClick()
+            compose.waitUntil(10_000) { creates.get() + updates.get() == 2 }
+            assertEquals(1, creates.get())
+            assertEquals(1, updates.get())
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun retryingCategoryCreationAfterReconnectingClearsTheError() {
+        val offline = AtomicBoolean(true)
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val response = when (val path = request.url.encodedPath) {
+                "/wp-json/" -> "{}"
+                "/wp-json/wp/v2/posts", "/wp-json/wp/v2/categories" -> {
+                    if (request.method == "POST") {
+                        if (offline.get()) throw IOException("Offline")
+                        """{"id":42,"name":"Offline category","parent":0}"""
+                    } else "[]"
+                }
+                "/wp-json/wp/v2/settings" -> """{"title":"Category site","timezone":"UTC"}"""
+                "/wp-json/wp/v2/types" -> "{}"
+                "/wp-json/wp/v2/users/me" -> """{"id":1,"capabilities":{}}"""
+                else -> error("Unexpected route: $path")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build()
+        withRestoredSession(transport) {
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            compose.onNodeWithText("Draft · Public").performClick()
+            compose.onNodeWithText("Categories: None").performScrollTo().performClick()
+            waitFor("Search categories")
+            compose.onNode(hasText("Search categories") and hasSetTextAction())
+                .performTextReplacement("Offline category")
+            compose.onNodeWithText("Add category").performClick()
+            waitFor("Couldn't add category.")
+
+            offline.set(false)
+            compose.onNodeWithText("Add category").performClick()
+            waitFor("Offline category")
+            compose.onNodeWithText("Offline category").assertIsDisplayed()
+            compose.onNodeWithText("Couldn't add category.").assertDoesNotExist()
+        }
+    }
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
@@ -465,7 +756,6 @@ class SelfHostedSessionUiTest {
     @SdkSuppress(minSdkVersion = 29)
     fun customPostDraftRestoresWhenConnectivityReturns() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val device = UiDevice.getInstance(instrumentation)
         val connectivity = checkNotNull(instrumentation.targetContext.getSystemService(ConnectivityManager::class.java))
         val discoveryFailed = AtomicBoolean()
         withRestoredSession(customPostTransport {
@@ -476,23 +766,14 @@ class SelfHostedSessionUiTest {
             true
         }) { scenario ->
             openNewBook()
-            try {
-                device.executeShellCommand("svc data disable")
-                device.executeShellCommand("svc wifi disable")
-                compose.waitUntil(15_000) { connectivity.activeNetwork == null }
+            compose.withNetworkDisabled { reconnect ->
                 scenario.onActivity { it.viewModelStore.clear() }
                 scenario.recreate()
                 compose.waitUntil(10_000) { discoveryFailed.get() }
-            } finally {
-                device.executeShellCommand("svc wifi enable")
-                device.executeShellCommand("svc data enable")
-                compose.waitUntil("default network is validated", 25_000) {
-                    connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-                        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-                }
+                reconnect()
+                waitFor("New item in Books")
+                compose.onNodeWithText("Unsaved manuscript").assertIsDisplayed()
             }
-            waitFor("New item in Books")
-            compose.onNodeWithText("Unsaved manuscript").assertIsDisplayed()
         }
     }
 
@@ -616,6 +897,7 @@ class SelfHostedSessionUiTest {
         rejectPassword: () -> Boolean = { false },
         hasBooks: () -> Boolean = { true },
         restrictPosts: () -> Boolean = { false },
+        postRequest: (String, String) -> String = { _, _ -> "[]" },
         online: () -> Boolean = { true },
     ) =
         OkHttpClient.Builder().addInterceptor { chain ->
@@ -628,7 +910,7 @@ class SelfHostedSessionUiTest {
                 else -> 200
             }
             val body = when (request.url.encodedPath) {
-                "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/posts", "/wp-json/wp/v2/posts/42" -> postRequest(request.method, request.url.encodedPath)
                 "/wp-json/wp/v2/media" -> "[]"
                 "/wp-json/wp/v2/books", "/wp-json/wp/v2/books/42" -> bookRequest(request.method, request.url.encodedPath)
                 "/wp-json/wp/v2/settings" -> """{"title":"Bookstore","timezone":"UTC"}"""
@@ -650,6 +932,14 @@ class SelfHostedSessionUiTest {
         compose.onNodeWithText("Add new").performClick()
         waitFor("New item in Books")
         compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Unsaved manuscript")
+    }
+
+    private fun openNewArticle() {
+        waitFor("My Site")
+        compose.onNodeWithText("Posts").performClick()
+        waitFor("New post")
+        compose.onNodeWithText("New post").performClick()
+        compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Unsaved article")
     }
 
     @Test
@@ -698,6 +988,43 @@ class SelfHostedSessionUiTest {
             assertEquals("Edited tagline", submitted.getString("description"))
             assertEquals(setOf("description"), submitted.keys().asSequence().toSet())
             compose.onAllNodesWithText("Renamed elsewhere")[0].assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun offlineCategoryCreationErrorIsAnnouncedWithoutMovingFocus() {
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val response = when (val path = request.url.encodedPath) {
+                "/wp-json/wp/v2/categories" -> {
+                    if (request.method == "POST") throw IOException("Offline")
+                    "[]"
+                }
+                "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/settings" -> """{"title":"Category site","timezone":"UTC"}"""
+                "/wp-json/wp/v2/types" -> "{}"
+                "/wp-json/wp/v2/users/me" -> """{"id":1,"capabilities":{}}"""
+                else -> error("Unexpected route: $path")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build()
+        withRestoredSession(transport) {
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            compose.onNodeWithText("Draft · Public").performClick()
+            compose.onNodeWithText("Categories: None").performScrollTo().performClick()
+            waitFor("Search categories")
+            compose.onNode(hasText("Search categories") and hasSetTextAction())
+                .performTextReplacement("Offline category")
+            compose.onNodeWithText("Add category").performClick()
+            waitFor("Couldn't add category.")
+
+            compose.onNodeWithText("Couldn't add category.")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         }
     }
 

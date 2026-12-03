@@ -57,7 +57,8 @@ data class PostingState(
     val posts: List<Post> = emptyList(),
     val current: Post? = null,
     val demoCreationToken: String? = null,
-    internal val customPostDraftToken: String? = null,
+    internal val selfHostedPostDraftToken: String? = null,
+    internal val queuedDraftEditorId: Long? = null,
     val page: Int = 1,
     val hasMore: Boolean = false,
     val busy: Boolean = false,
@@ -78,12 +79,13 @@ data class PostingState(
         get() = if (customPostType == null) site?.canCreatePost == true else canCreateCustomPost
 }
 
-internal data class CustomPostDraftLocation(
+internal data class SelfHostedPostDraftLocation(
     val restRoot: String,
     val userId: Long,
     val token: String,
-    val typeSlug: String,
+    val typeSlug: String?,
     val filter: CustomPostFilter,
+    val queuedEditorId: Long? = null,
 ) {
     fun belongsTo(session: SiteSession?): Boolean {
         val posts = session?.posts as? WordPressPosts ?: return false
@@ -123,7 +125,11 @@ class PostingViewModel internal constructor(
     private var meParent = Screen.Connect
     private var sitesParent = Screen.Dashboard
     private val selfHostedSession = SelfHostedSessionStore(application)
-    private val offline = OfflinePostSync(LocalPostEdits(application.getSharedPreferences("offline-post-edits", 0)))
+    private val offline = OfflinePostSync(
+        LocalPostEdits(application.getSharedPreferences("offline-post-edits", 0)),
+        recordedCreation = { customPostCreations.getLong(it, 0L).takeIf { id -> id > 0 } },
+        recordCreation = { token, id -> customPostCreations.edit().putLong(token, id).commit() },
+    )
     private val connectivity = checkNotNull(application.getSystemService(ConnectivityManager::class.java))
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         private var validatedNetwork: Network? = null
@@ -148,7 +154,7 @@ class PostingViewModel internal constructor(
     private var restoredConnections = false
     private var activeWork: Job? = null
     private var customTypeDiscovery: Job? = null
-    private var pendingCustomPostDraft: CustomPostDraftLocation? = null
+    private var pendingSelfHostedPostDraft: SelfHostedPostDraftLocation? = null
     internal val mediaLibrary = MediaLibraryViewModel(viewModelScope)
     private var pendingMediaDetail: MediaDetailLocation? = null
     private var loadPostsOnMediaExit = false
@@ -211,20 +217,22 @@ class PostingViewModel internal constructor(
     internal fun restoreSavedConnections(
         settingsSite: String? = null,
         settingsDraft: SiteSettingsDraft = SiteSettingsDraft(),
-        customPostDraft: CustomPostDraftLocation? = null,
+        selfHostedPostDraft: SelfHostedPostDraftLocation? = null,
         mediaDetail: MediaDetailLocation? = null,
         mediaSearch: Pair<String, String>? = null,
+        gateSite: String? = null,
+        statsGate: Boolean = false,
     ) {
         if (restoredConnections) return
         restoredConnections = true
         val startupWork = activeWork
         val selectSelfHosted = startupWork == null && !state.isDemo
-        pendingCustomPostDraft = customPostDraft.takeIf { selectSelfHosted }
+        pendingSelfHostedPostDraft = selfHostedPostDraft.takeIf { selectSelfHosted }
         pendingMediaDetail = mediaDetail
         viewModelScope.launch {
             startupWork?.join()
             if (selfHostedSession.hasCredentials()) {
-                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft, mediaSearch)
+                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft, mediaSearch, gateSite, statsGate)
                 activeWork?.join()
                 if (state.screen == Screen.SiteSettings) loadSiteSettings()
             }
@@ -232,52 +240,66 @@ class PostingViewModel internal constructor(
         }
     }
 
-    internal fun customPostDraftLocation(): CustomPostDraftLocation? {
+    internal fun selfHostedPostDraftLocation(): SelfHostedPostDraftLocation? {
         val siteId = state.site?.id
         val type = state.customPostType?.slug
-        val token = state.customPostDraftToken
+        val token = state.selfHostedPostDraftToken
         val posts = activeSession?.posts as? WordPressPosts
         val restRoot = posts?.selfHostedRestRoot
         val userId = posts?.userId
-        if (state.screen == Screen.Edit && state.current == null &&
-            restRoot != null && userId != null && type != null && token != null
+        if (state.screen == Screen.Edit && (state.current == null || state.queuedDraftEditorId != null) &&
+            restRoot != null && userId != null && token != null
         ) {
-            return CustomPostDraftLocation(restRoot, userId, token, type, state.customPostFilter)
+            return SelfHostedPostDraftLocation(
+                restRoot, userId, token, type, state.customPostFilter, state.queuedDraftEditorId,
+            )
         }
-        return pendingCustomPostDraft?.takeIf {
-            siteId == null || canResumeCustomPostDraft(it)
+        return pendingSelfHostedPostDraft?.takeIf {
+            siteId == null || canResumeSelfHostedPostDraft(it)
         }
     }
 
-    private fun canResumeCustomPostDraft(draft: CustomPostDraftLocation): Boolean =
+    private fun canResumeSelfHostedPostDraft(draft: SelfHostedPostDraftLocation): Boolean =
         draft.belongsTo(activeSession) &&
             (state.screen == Screen.Dashboard ||
             state.screen == Screen.Posts && state.customPostType?.slug == draft.typeSlug &&
             state.customPostFilter == draft.filter)
 
-    private suspend fun restoreCustomPostDraft(types: List<CustomPostType>) {
-        val draft = pendingCustomPostDraft ?: return
+    private suspend fun restoreSelfHostedPostDraft(types: List<CustomPostType>?, pulled: Boolean = false) {
+        val draft = pendingSelfHostedPostDraft ?: return
         activeWork?.join()
-        if (!canResumeCustomPostDraft(draft) || state.busy) return
-        val type = types.firstOrNull { it.slug == draft.typeSlug }
-        if (type == null) {
-            pendingCustomPostDraft = null
-            return
+        if (pendingSelfHostedPostDraft != draft || !canResumeSelfHostedPostDraft(draft) || state.busy) return
+        if (state.screen == Screen.Posts || draft.typeSlug == null) {
+            navigate(Screen.Posts)
+            loadPosts(pulled = pulled)
+        } else {
+            val type = types?.firstOrNull { it.slug == draft.typeSlug }
+            if (type == null) {
+                if (types != null) pendingSelfHostedPostDraft = null
+                return
+            }
+            navigate(Screen.Posts)
+            changePostList(type, draft.filter)
         }
-        navigate(Screen.Posts)
-        changePostList(type, draft.filter)
         activeWork?.join()
-        if (!canResumeCustomPostDraft(draft) || state.busy || state.error != null) return
+        if (!canResumeSelfHostedPostDraft(draft) || state.busy || state.error != null) return
         val createdId = customPostCreations.getLong(draft.token, 0L)
-        if (createdId != 0L) {
-            val posts = currentPosts() ?: return
+        val posts = currentPosts() ?: return
+        val queuedPost = if (createdId == 0L) offline.queuedCreation(posts, draft.token) else null
+        if (createdId != 0L || queuedPost != null) {
             work(
-                load = { posts.open(createdId) },
+                load = { queuedPost ?: posts.open(createdId) },
                 reconnectOnRejection = true,
                 update = { post ->
-                    pendingCustomPostDraft = null
+                    pendingSelfHostedPostDraft = null
                     if (post.isEditable && post.status == "draft") {
-                        state = state.copy(screen = Screen.Edit, current = post, customPostDraftToken = null)
+                        val editorId = draft.queuedEditorId ?: queuedPost?.id
+                        state = state.copy(
+                            screen = Screen.Edit,
+                            current = post,
+                            selfHostedPostDraftToken = draft.token.takeIf { editorId != null },
+                            queuedDraftEditorId = editorId,
+                        )
                     } else {
                         showPost(post, post.id)
                     }
@@ -285,8 +307,10 @@ class PostingViewModel internal constructor(
             )
             return
         }
-        pendingCustomPostDraft = null
         create(draft.token)
+        if (state.screen == Screen.Edit && state.selfHostedPostDraftToken == draft.token) {
+            pendingSelfHostedPostDraft = null
+        }
     }
 
     private fun restoreWordPressCom() {
@@ -304,7 +328,7 @@ class PostingViewModel internal constructor(
             return
         }
         if (state.conflict != null) return
-        if (pendingCustomPostDraft?.let(::canResumeCustomPostDraft) == true) {
+        if (pendingSelfHostedPostDraft?.let(::canResumeSelfHostedPostDraft) == true) {
             if (customTypeDiscovery?.isActive != true) discoverCustomPostTypes()
             return
         }
@@ -416,7 +440,7 @@ class PostingViewModel internal constructor(
             session
         },
         update = {
-            pendingCustomPostDraft = pendingCustomPostDraft?.takeIf { draft -> draft.belongsTo(it) }
+            pendingSelfHostedPostDraft = pendingSelfHostedPostDraft?.takeIf { draft -> draft.belongsTo(it) }
             pendingMediaDetail = pendingMediaDetail?.takeIf { draft ->
                 (it.posts as? WordPressPosts)?.let(draft::belongsTo) == true
             }
@@ -446,6 +470,8 @@ class PostingViewModel internal constructor(
         settingsSite: String?,
         settingsDraft: SiteSettingsDraft,
         mediaSearch: Pair<String, String>?,
+        gateSite: String?,
+        statsGate: Boolean,
     ) = work(
         reconnectOnRejection = select,
         load = {
@@ -492,7 +518,21 @@ class PostingViewModel internal constructor(
                             return@work
                         }
                     }
-                    firstPage?.getOrThrow()
+                    val page = firstPage?.getOrThrow()
+                    if (session.summary.id == gateSite && page != null) {
+                        val summary = page.page.canCreatePost?.let { session.summary.copy(canCreatePost = it) }
+                            ?: session.summary
+                        sessions.put(session.copy(summary = summary))
+                        state = state.copy(
+                            screen = Screen.Posts,
+                            site = summary,
+                            sites = sessions.summaries,
+                            posts = page.page.posts,
+                            hasMore = page.page.hasMore,
+                            postConflicts = page.conflicts.associateBy { it.local.id },
+                        )
+                        if (statsGate) showStats(null)
+                    }
                 } else {
                     sessions.put(session)
                     state = state.copy(sites = sessions.summaries)
@@ -586,9 +626,9 @@ class PostingViewModel internal constructor(
                     null
                 }
             }
-            if (state.connectionId == connectionId && types != null) {
-                state = state.copy(customPostTypes = types)
-                restoreCustomPostDraft(types)
+            if (state.connectionId == connectionId) {
+                if (types != null) state = state.copy(customPostTypes = types)
+                restoreSelfHostedPostDraft(types)
             }
         }
     }
@@ -627,7 +667,7 @@ class PostingViewModel internal constructor(
         if (state.site?.wordpressComId != null) return
         val id = state.site?.id ?: return
         val restRoot = (activeSession?.posts as? WordPressPosts)?.selfHostedRestRoot
-        if (pendingCustomPostDraft?.restRoot == restRoot) pendingCustomPostDraft = null
+        if (pendingSelfHostedPostDraft?.restRoot == restRoot) pendingSelfHostedPostDraft = null
         if (pendingMediaDetail?.siteId == id) pendingMediaDetail = null
         if (id == savedSelfHostedId) {
             work(load = selfHostedSession::clear) {
@@ -828,8 +868,13 @@ class PostingViewModel internal constructor(
     fun refresh() {
         if (state.busy || state.screen != Screen.Posts) return
         val search = state.search
-        if (search?.active == true) runSearch(search.term, page = 1, delayMs = 0, pulled = true)
-        else loadPosts(pulled = true)
+        if (search?.active == true) {
+            runSearch(search.term, page = 1, delayMs = 0, pulled = true)
+        } else if (pendingSelfHostedPostDraft?.let(::canResumeSelfHostedPostDraft) == true) {
+            viewModelScope.launch { restoreSelfHostedPostDraft(types = null, pulled = true) }
+        } else {
+            loadPosts(pulled = true)
+        }
     }
 
     fun loadPosts(more: Boolean = false, pulled: Boolean = false) {
@@ -1007,9 +1052,10 @@ class PostingViewModel internal constructor(
                 screen = Screen.Edit,
                 current = null,
                 demoCreationToken = if (state.isDemo) UUID.randomUUID().toString() else null,
-                customPostDraftToken = if (state.customPostType != null && state.site?.wordpressComId == null) {
+                selfHostedPostDraftToken = if ((activeSession?.posts as? WordPressPosts)?.selfHostedUsername != null) {
                     restoredToken ?: UUID.randomUUID().toString()
                 } else null,
+                queuedDraftEditorId = null,
                 error = null,
                 customPostSaveNotice = null,
             )
@@ -1038,13 +1084,13 @@ class PostingViewModel internal constructor(
         val previous = state.current
         if (previous == null && !state.canCreateInCurrentList) return
         val creationToken = state.demoCreationToken
-        val customCreationToken = state.customPostDraftToken.takeIf { previous == null }
+        val selfHostedCreationToken = state.selfHostedPostDraftToken.takeIf { previous == null }
         work(
             load = {
                 if (creationToken == null) {
-                    offline.save(posts, previous, title, body, options).also { result ->
-                        if (customCreationToken != null && result.post.id > 0L) {
-                            customPostCreations.edit().putLong(customCreationToken, result.post.id).commit()
+                    offline.save(posts, previous, title, body, options, selfHostedCreationToken).also { result ->
+                        if (selfHostedCreationToken != null && result.post.id > 0L) {
+                            customPostCreations.edit().putLong(selfHostedCreationToken, result.post.id).commit()
                         }
                     }
                 } else {
@@ -1098,7 +1144,8 @@ class PostingViewModel internal constructor(
     private fun showPost(post: Post, previousId: Long) {
         state = state.copy(
             screen = Screen.Preview, current = post, posts = updatedPosts(post, previousId),
-            demoCreationToken = null, customPostSaveNotice = null, publishedPost = null,
+            demoCreationToken = null, selfHostedPostDraftToken = null, queuedDraftEditorId = null,
+            customPostSaveNotice = null, publishedPost = null,
         )
     }
 
@@ -1178,7 +1225,8 @@ class PostingViewModel internal constructor(
                     current = state.current.takeUnless { returnToList },
                     customPostSaveNotice = null,
                     demoCreationToken = null,
-                    customPostDraftToken = null,
+                    selfHostedPostDraftToken = null,
+                    queuedDraftEditorId = null,
                     error = null,
                 )
             }

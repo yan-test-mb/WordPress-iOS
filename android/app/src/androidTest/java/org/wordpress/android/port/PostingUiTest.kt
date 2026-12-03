@@ -3,6 +3,7 @@ package org.wordpress.android.port
 import android.app.Activity
 import android.app.Application
 import android.app.Instrumentation
+import android.app.LocaleManager
 import android.content.Intent
 import android.net.Uri
 import android.content.pm.ActivityInfo
@@ -10,12 +11,15 @@ import android.content.res.Configuration
 import android.icu.text.DateFormat
 import android.icu.util.TimeZone
 import android.os.Bundle
+import android.os.LocaleList
 import android.os.SystemClock
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -28,10 +32,12 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -52,6 +58,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.swipeDown
 import org.json.JSONArray
@@ -362,6 +369,7 @@ class PostingUiTest {
         click("Media library")
         waitFor("Site photos")
         click("Site photos")
+        click("Details")
         val title = field("Title")
         val caption = field("Caption")
         val alt = field("Alt text")
@@ -397,6 +405,7 @@ class PostingUiTest {
         click("Back to library")
         waitFor("Media library")
         click("Site image")
+        click("Details")
         title.assertTextContains("Site image")
         caption.assertTextContains("Site media notes")
         alt.assertTextContains("Site logo")
@@ -407,6 +416,7 @@ class PostingUiTest {
         click("Discard")
         waitFor("Media library")
         click("Site image")
+        click("Details")
         caption.assertTextContains("Site media notes")
         node("Save").assertIsNotEnabled()
     }
@@ -499,6 +509,7 @@ class PostingUiTest {
             waitFor("Uploaded $title")
             compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(title))
             node(title).assertIsDisplayed().performClick()
+            click("Details")
             node("Back to library").assertIsDisplayed()
         }
     }
@@ -627,6 +638,58 @@ class PostingUiTest {
     }
 
     @Test
+    fun scheduleTimeCanBeEditedInLandscapeOnANarrowScreenWithLargeText() {
+        val previousConfig = Configuration(compose.activity.resources.configuration)
+        val previousSize = device.executeShellCommand("wm size").lineSequence()
+            .firstOrNull { it.startsWith("Override size: ") }
+            ?.substringAfter(": ") ?: "reset"
+        val previousFontScale = device.executeShellCommand("settings get system font_scale").trim()
+        val previousOrientation = device.executeShellCommand("wm user-rotation").trim()
+        try {
+            openDemo()
+            click("New post")
+            click("Draft · Public")
+            node("Tomorrow 09:00").performScrollTo().performClick()
+            node("Choose date and time").performScrollTo().performClick()
+            click("Next")
+            waitFor("Select time")
+
+            device.executeShellCommand("wm user-rotation lock 1")
+            device.executeShellCommand("wm size 320dpx569dp")
+            device.executeShellCommand("settings put system font_scale 2.0")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                    config.screenHeightDp <= 320 && config.fontScale == 2f
+            }
+            val timeDialog = isDialog() and hasAnyDescendant(hasText("Select time"))
+            val scrollArea = compose.onNode(hasScrollAction() and hasAnyAncestor(timeDialog), useUnmergedTree = true)
+            val hour = compose.onNodeWithContentDescription("6 o'clock", useUnmergedTree = true)
+            repeat(3) {
+                scrollArea.performTouchInput {
+                    val x = right - 8f
+                    swipe(Offset(x, bottom - 5f), Offset(x, top + 5f))
+                }
+            }
+            hour.assertIsDisplayed().performTouchInput { click() }
+            node("Set date and time").assertIsDisplayed()
+        } finally {
+            device.executeShellCommand("wm size $previousSize")
+            device.executeShellCommand(
+                if (previousFontScale == "null") "settings delete system font_scale"
+                else "settings put system font_scale $previousFontScale",
+            )
+            device.executeShellCommand("wm user-rotation $previousOrientation")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp == previousConfig.screenWidthDp &&
+                    config.screenHeightDp == previousConfig.screenHeightDp &&
+                    config.fontScale == previousConfig.fontScale
+            }
+        }
+    }
+
+    @Test
     fun recreationKeepsUnappliedSchedulingSettings() {
         openDemo()
         click("New post")
@@ -715,6 +778,54 @@ class PostingUiTest {
         if (InstrumentationRegistry.getArguments().getString("captureScheduleScreenshots") != "true") return
         val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
         check(device.takeScreenshot(File(directory, "$name.png")))
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 33)
+    fun postSettingsStatusChoicesFollowArabicLayoutDirection() {
+        val locales = checkNotNull(instrumentation.targetContext.getSystemService(LocaleManager::class.java))
+        val previous = locales.applicationLocales
+        try {
+            openDemo()
+            click("New post")
+            locales.applicationLocales = LocaleList.forLanguageTags("ar")
+            compose.waitUntil(10_000) {
+                var isArabic = false
+                compose.activityRule.scenario.onActivity {
+                    isArabic = it.resources.configuration.locales[0].language == "ar"
+                }
+                isArabic
+            }
+            waitFor("Draft · Public")
+            click("Draft · Public")
+
+            val draft = node("Draft").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val published = node("Published").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("The first status choice should start on the right in Arabic", draft.left > published.left)
+
+            fun layoutFor(label: String): TextLayoutResult {
+                val layouts = mutableListOf<TextLayoutResult>()
+                node(label).assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                    it(layouts)
+                }
+                return layouts.single()
+            }
+            val featured = layoutFor("No featured image set.")
+            val shortcut = layoutFor("+1 hour")
+            assertEquals(TextDirection.Content, featured.layoutInput.style.textDirection)
+            assertEquals(TextDirection.Content, shortcut.layoutInput.style.textDirection)
+            assertEquals(ResolvedTextDirection.Ltr, featured.getParagraphDirection(0))
+            assertEquals(ResolvedTextDirection.Ltr, shortcut.getParagraphDirection(0))
+            val periodIndex = "No featured image set.".lastIndex
+            val period = featured.getBoundingBox(periodIndex).left
+            val plus = shortcut.getBoundingBox(0).left
+            val digit = shortcut.getBoundingBox(1).left
+            val hour = shortcut.getBoundingBox(3).left
+            assertTrue("The period should follow the English sentence", period > featured.getBoundingBox(periodIndex - 1).left)
+            assertTrue("The signed number should precede the English unit", plus < digit && digit < hour)
+        } finally {
+            locales.applicationLocales = previous
+        }
     }
 
     @Test
