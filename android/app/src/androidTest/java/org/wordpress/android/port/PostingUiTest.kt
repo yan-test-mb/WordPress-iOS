@@ -919,6 +919,8 @@ class PostingUiTest {
         field("Title").performTextReplacement("Orbit Preview")
         field("Content").performTextReplacement("Nothing to see")
         click("Update", scroll = true)
+        waitFor("Post updated.")
+        click("Cancel", scroll = true)
         waitFor("Back to posts")
         click("Back to posts")
         waitFor("No posts match “hELLo”.")
