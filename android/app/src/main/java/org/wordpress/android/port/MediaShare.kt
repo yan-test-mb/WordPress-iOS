@@ -11,6 +11,7 @@ import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -19,8 +20,13 @@ class MediaShareProvider : FileProvider()
 
 internal object MediaShare {
     private val client = OkHttpClient.Builder().followSslRedirects(false).build()
+    private val authenticatedClient = client.newBuilder().followRedirects(false).build()
 
-    suspend fun prepare(context: Context, items: List<MediaItem>): Intent = withContext(Dispatchers.IO) {
+    suspend fun prepare(
+        context: Context,
+        items: List<MediaItem>,
+        authorization: (HttpUrl) -> String? = { null },
+    ): Intent = withContext(Dispatchers.IO) {
         val root = File(context.cacheDir, "media-share")
         root.mkdirs()
         val expiry = System.currentTimeMillis() - 86_400_000
@@ -41,7 +47,11 @@ internal object MediaShare {
                     val url = item.sourceUrl?.toHttpUrlOrNull()?.takeIf {
                         it.isHttps && it.username.isEmpty() && it.password.isEmpty()
                     } ?: throw IOException("Media unavailable")
-                    client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                    val auth = authorization(url)
+                    val request = Request.Builder().url(url).apply {
+                        if (auth != null) header("Authorization", auth)
+                    }.build()
+                    (if (auth == null) client else authenticatedClient).newCall(request).execute().use { response ->
                         val body = response.body
                         if (!response.isSuccessful || body == null) throw IOException("Media unavailable")
                         body.byteStream().use { input -> target.outputStream().use { input.copyTo(it) } }

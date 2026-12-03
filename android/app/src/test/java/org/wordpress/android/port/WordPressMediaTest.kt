@@ -1,5 +1,7 @@
 package org.wordpress.android.port
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
+
 import java.time.LocalDateTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +22,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WordPressMediaTest {
+    @Test
+    fun mediaAuthorizationIsRestrictedToWordPressComInfrastructure() {
+        val site = SiteSummary("wordpress.com:123", "Example", "https://example.wordpress.com", wordpressComId = 123)
+        val media = WordPressPosts.forWordPressCom(site, "test-token", OkHttpClient(), userId = 1).mediaRepository()
+
+        assertEquals("Bearer test-token", media.mediaAuthorization("https://public-api.wordpress.com/file.mp4".toHttpUrl()))
+        assertNull(media.mediaAuthorization("https://public-api.wordpress.com:8443/file.mp4".toHttpUrl()))
+        assertEquals("Bearer test-token", media.mediaAuthorization("https://example.files.wordpress.com/file.mp4".toHttpUrl()))
+        assertEquals("Bearer test-token", media.mediaAuthorization("https://video.wp.com/file.mp4".toHttpUrl()))
+        assertNull(media.mediaAuthorization("https://example.org/file.mp4".toHttpUrl()))
+        assertNull(media.mediaAuthorization("https://wordpress.com.example.org/file.mp4".toHttpUrl()))
+        assertNull(media.mediaAuthorization("http://public-api.wordpress.com/file.mp4".toHttpUrl()))
+    }
+
     @Test
     fun loadsFilteredMediaFromTheAuthenticatedSiteWithPagingAndRawMetadata() = withSite { site, media ->
         site.enqueue(ok("[$image]").addHeader("X-WP-Total", "70"))

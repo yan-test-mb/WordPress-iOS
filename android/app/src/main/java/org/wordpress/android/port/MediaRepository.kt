@@ -66,6 +66,7 @@ internal data class MediaUpload(
 )
 
 internal interface MediaRepository {
+    fun mediaAuthorization(url: HttpUrl): String? = null
     fun list(offset: Int, kind: MediaKind?): MediaPage
     fun update(item: MediaItem, metadata: MediaMetadata): MediaItem
     fun delete(id: Long)
@@ -78,6 +79,16 @@ internal class WordPressMedia(
     private val wordpressCom: Boolean,
     private val endpoint: (String) -> HttpUrl,
 ) : MediaRepository {
+    override fun mediaAuthorization(url: HttpUrl): String? {
+        val host = url.host
+        val wordpressHost = host == "wordpress.com" || host.endsWith(".wordpress.com") ||
+            host == "wp.com" || host.endsWith(".wp.com")
+        return authorization.takeIf {
+            wordpressCom && wordpressHost && url.isHttps && url.port == 443 &&
+                url.username.isEmpty() && url.password.isEmpty()
+        }
+    }
+
     override fun list(offset: Int, kind: MediaKind?): MediaPage {
         val url = endpoint("media").newBuilder()
             .addQueryParameter("context", "edit")

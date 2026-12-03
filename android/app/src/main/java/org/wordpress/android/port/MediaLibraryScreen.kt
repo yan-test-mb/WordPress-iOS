@@ -180,7 +180,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                         shareFailed = false
                         scope.launch {
                             try {
-                                context.startActivity(Intent.createChooser(MediaShare.prepare(context, items), null))
+                                context.startActivity(Intent.createChooser(MediaShare.prepare(context, items, library::mediaAuthorization), null))
                             } catch (error: CancellationException) {
                                 throw error
                             } catch (_: Exception) {
