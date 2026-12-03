@@ -144,6 +144,7 @@ class ReaderApiTest {
     @Test
     fun bookmarkJsonRoundTripPreservesArticleContentAndIdentity() {
         val post = ReaderPost.fromJson(JSONObject(article))!!
+        assertEquals("2019-05-23T06:00-04:00", post.publishedAt.toString())
         assertEquals(post, ReaderPost.fromJson(JSONObject(post.toJson().toString())))
     }
 
@@ -240,6 +241,6 @@ class ReaderApiTest {
 
     private val article = """{"ID":125073,"site_ID":70135762,"site_name":"Longreads",
         "title":"Optimizing Meat 2.0","author":{"name":"Aaron Gilbreath"},
-        "excerpt":"An excerpt.","content":"<p>Full article.</p>","URL":"https://longreads.com/article/",
+        "excerpt":"An excerpt.","content":"<p>Full article.</p>","URL":"https://longreads.com/article/","date":"2019-05-23T06:00:00-04:00",
         "likes_enabled":true,"like_count":34,"i_like":false,"is_following":true}"""
 }

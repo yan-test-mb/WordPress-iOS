@@ -1,6 +1,7 @@
 package org.wordpress.android.port
 
 import java.io.IOException
+import java.time.OffsetDateTime
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -60,6 +61,7 @@ internal data class ReaderPost(
     val titleHtml: String,
     val siteNameHtml: String,
     val authorNameHtml: String,
+    val publishedAt: OffsetDateTime?,
     val excerptHtml: String,
     val contentHtml: String,
     val image: String,
@@ -91,6 +93,7 @@ internal data class ReaderPost(
     fun withDetail(detail: ReaderPost): ReaderPost = detail.copy(
         contentHtml = detail.contentHtml.ifBlank { contentHtml },
         excerptHtml = detail.excerptHtml.ifBlank { excerptHtml },
+        publishedAt = detail.publishedAt ?: publishedAt,
         useExcerpt = useExcerpt || detail.useExcerpt,
     )
 
@@ -102,6 +105,7 @@ internal data class ReaderPost(
         .put("title", titleHtml)
         .put("site_name", siteNameHtml)
         .put("author", JSONObject().put("name", authorNameHtml))
+        .put("date", publishedAt?.toString())
         .put("excerpt", excerptHtml)
         .put("content", contentHtml)
         .put("featured_image", image)
@@ -131,6 +135,9 @@ internal data class ReaderPost(
                 titleHtml = post.string("title"),
                 siteNameHtml = post.string("site_name").ifBlank { url.toHttpUrlOrNull()?.host.orEmpty() },
                 authorNameHtml = post.optJSONObject("author")?.string("name").orEmpty(),
+                publishedAt = post.string("date").takeIf(String::isNotBlank)?.let {
+                    runCatching { OffsetDateTime.parse(it) }.getOrNull()
+                },
                 excerptHtml = post.string("excerpt"),
                 contentHtml = post.string("content"),
                 image = post.string("featured_image").ifBlank {

@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.text.HtmlCompat
 import java.io.IOException
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -253,15 +256,25 @@ private fun ReaderCard(post: ReaderPost, open: () -> Unit) {
             if (post.excerptHtml.isNotBlank()) {
                 Text(readerText(post.excerptHtml), maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-            ReaderByline(post)
+            ReaderByline(post, showTime = false)
         }
     }
 }
 
 @Composable
-private fun ReaderByline(post: ReaderPost) {
-    if (post.authorNameHtml.isNotBlank()) {
-        Text("By ${readerText(post.authorNameHtml)}", style = MaterialTheme.typography.bodySmall)
+private fun ReaderByline(post: ReaderPost, showTime: Boolean) {
+    val locale = LocalConfiguration.current.locales[0]
+    val byline = buildList {
+        val author = readerText(post.authorNameHtml)
+        if (author.isNotBlank()) add("By $author")
+        post.publishedAt?.let {
+            val formatter = if (showTime) DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+            else DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+            add(it.format(formatter.withLocale(locale)))
+        }
+    }.joinToString(" · ")
+    if (byline.isNotEmpty()) {
+        Text(byline, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -273,7 +286,7 @@ private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderVi
             Text(readerText(post.siteNameHtml), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             Text(readerText(post.titleHtml).ifBlank { "Untitled article" }, style = MaterialTheme.typography.headlineSmall,
                 maxLines = 4, overflow = TextOverflow.Ellipsis)
-            ReaderByline(post)
+            ReaderByline(post, showTime = true)
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
             val canUpdate = state.signedIn && !state.updating && !state.loadingArticle
