@@ -23,6 +23,21 @@ class MediaGridUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun findsMediaByAWordOnlyInItsTitle() {
+        val library = MediaLibraryViewModel(compose.activity.lifecycleScope)
+        compose.runOnUiThread { library.open(DemoMedia()) }
+        compose.setContent { MediaLibraryScreen(library) {} }
+
+        compose.waitUntil(5_000) { library.state.items.size == 4 && !library.state.busy }
+        compose.onNode(hasSetTextAction() and hasText("Search media")).performTextReplacement("introduction")
+        compose.waitUntil(5_000) { library.state.query == "introduction" && !library.state.busy }
+
+        compose.onNodeWithText("Audio introduction").assertIsDisplayed()
+        compose.onNodeWithText("Site photos").assertDoesNotExist()
+        compose.onNodeWithText("No Results for “introduction”").assertDoesNotExist()
+    }
+
+    @Test
     fun scrollingAndPullingLoadMediaAndSearchUsesFilenames() {
         val media = DemoMedia()
         repeat(57) { media.upload(image("sample-$it.jpg")) }
