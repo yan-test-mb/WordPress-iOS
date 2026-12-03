@@ -223,6 +223,7 @@ class RevokedCredentialsUiTest {
     fun replacingStickyWithPasswordShowsWordPressValidationMessage() {
         setUpSelfHostedApp()
         connect("oldpassword")
+        openPosts()
         waitFor("Cached post")
         compose.onNodeWithText("Cached post").performClick()
         waitFor("Edit post")
