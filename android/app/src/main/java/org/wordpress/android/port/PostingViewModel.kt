@@ -304,11 +304,8 @@ class PostingViewModel internal constructor(
     fun refresh() {
         if (state.busy || state.screen != Screen.Posts) return
         val search = state.search
-        if (search != null) {
-            if (search.active) runSearch(search.term, page = 1, delayMs = 0, pulled = true)
-        } else {
-            loadPosts(pulled = true)
-        }
+        if (search?.active == true) runSearch(search.term, page = 1, delayMs = 0, pulled = true)
+        else loadPosts(pulled = true)
     }
 
     fun loadPosts(more: Boolean = false, pulled: Boolean = false) {
