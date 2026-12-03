@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -317,7 +318,8 @@ class RevokedCredentialsUiTest {
             }
             val reader = ReaderViewModel(activity.application, ReaderApi(transport))
             val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
-            compose.setContent { WordPressApp(posting, reader, notifications) {} }
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent { WordPressApp(posting, reader, notifications) {} }
 
             waitFor("First site")
             compose.onNodeWithText("Reader").performClick()
@@ -330,11 +332,15 @@ class RevokedCredentialsUiTest {
 
             compose.onNodeWithText("New post").assertIsDisplayed()
             compose.onNodeWithText("A reader article").assertExists()
+            field("Title").performTextReplacement("Edited reblog")
+            restoration.emulateSavedInstanceStateRestore()
+            compose.onNodeWithText("New post").assertIsDisplayed()
+            compose.onNodeWithText("Edited reblog").assertExists()
             compose.onNodeWithText("Save draft").performScrollTo().performClick()
             waitFor("Reblog")
             compose.onNodeWithText("New post").assertDoesNotExist()
             val post = checkNotNull(saved.get())
-            check(post.getString("title") == "A reader article")
+            check(post.getString("title") == "Edited reblog")
             check(post.getString("status") == "draft")
             check("Quote me." in post.getString("content"))
             check("https://example.org/article" in post.getString("content"))

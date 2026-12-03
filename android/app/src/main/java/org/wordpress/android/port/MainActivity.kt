@@ -208,6 +208,7 @@ internal fun WordPressApp(
     val state = posting.state
     var showReader by rememberSaveable { mutableStateOf(false) }
     var reblogPostKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var reblogDraft by rememberSaveable(stateSaver = readerReblogDraftSaver) { mutableStateOf<ReaderReblogDraft?>(null) }
     SideEffect { onConnectVisibilityChanged(state.screen == Screen.Connect && !showReader) }
     val connectionForm = if (state.screen == Screen.Connect) {
         key(state.connectionId) { rememberSaveable(saver = connectionFormSaver) { ConnectionForm() } }
@@ -254,17 +255,33 @@ internal fun WordPressApp(
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
                     if (showReader) {
-                        val draft = posting.readerReblogDraft
+                        val draft = reblogDraft
                         if (draft != null) {
+                            LaunchedEffect(draft.siteId, state.busy, state.error, state.signedInToWordPressCom) {
+                                if (state.signedInToWordPressCom && !state.busy && state.error == null) {
+                                    posting.prepareReaderReblogSites()
+                                }
+                            }
                             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                            state.error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+                            state.error?.let {
+                                Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+                                if (!posting.readerReblogSitesLoaded && state.signedInToWordPressCom) {
+                                    TextButton(posting::refreshWordPressComSites, enabled = !state.busy) { Text("Try again") }
+                                }
+                            }
                             BlockEditorScreen(
                                 post = null,
                                 busy = state.busy,
-                                back = posting::closeReaderReblog,
-                                save = posting::saveReaderReblog,
+                                back = {
+                                    posting.closeReaderReblog()
+                                    reblogDraft = null
+                                },
+                                save = { title, body, options ->
+                                    posting.saveReaderReblog(draft.siteId, title, body, options) { reblogDraft = null }
+                                },
                                 initialTitle = draft.title,
                                 initialBody = draft.body,
+                                savePasswordInDraft = false,
                             )
                             return@Column
                         }
@@ -281,6 +298,10 @@ internal fun WordPressApp(
                             ReaderReblogPicker(
                                 post,
                                 posting,
+                                openDraft = {
+                                    reblogDraft = it
+                                    reblogPostKey = null
+                                },
                                 dismiss = { reblogPostKey = null },
                                 manageSites = {
                                     reblogPostKey = null

@@ -12,7 +12,7 @@ internal data class PostEditDraft(
     val settings: PostSettingsDraft = PostSettingsDraft(),
 )
 
-internal fun postEditDraftSaver(postId: Long?) = listSaver<PostEditDraft, Any>(
+internal fun postEditDraftSaver(postId: Long?, savePassword: Boolean = true) = listSaver<PostEditDraft, Any>(
     save = {
         listOf(
             postId?.toString().orEmpty(),
@@ -21,7 +21,9 @@ internal fun postEditDraftSaver(postId: Long?) = listSaver<PostEditDraft, Any>(
             it.confirmDiscard,
             it.confirmPublish,
             it.codeMode,
-        ) + it.settings.savedFields()
+        ) + it.settings.let { settings ->
+            if (savePassword) settings.savedFields() else settings.copy(password = "").savedFields()
+        }
     },
     restore = {
         if (it[0] == postId?.toString().orEmpty()) {
