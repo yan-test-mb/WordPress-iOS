@@ -458,10 +458,12 @@ class WordPressPostsTest {
         assertTrue(requests.isEmpty())
 
         posts.list(1)
-        val request = requests.single()
-        assertEquals("/blog/", request.url.encodedPath)
-        assertEquals("/wp/v2/posts", request.url.queryParameter("rest_route"))
-        assertEquals(Credentials.basic("writer", "abcdefgh"), request.header("Authorization"))
+        assertEquals(listOf("any", "future"), requests.map { it.url.queryParameter("status") })
+        for (request in requests) {
+            assertEquals("/blog/", request.url.encodedPath)
+            assertEquals("/wp/v2/posts", request.url.queryParameter("rest_route"))
+            assertEquals(Credentials.basic("writer", "abcdefgh"), request.header("Authorization"))
+        }
     }
 
     @Test
