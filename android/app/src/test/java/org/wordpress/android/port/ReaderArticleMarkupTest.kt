@@ -53,4 +53,23 @@ class ReaderArticleMarkupTest {
         assertEquals("/second-large.jpg", gallery.photos[1].bestSource(1000).encodedPath)
         assertEquals("/full.png", markup.photos.getValue(links[4]).photos.single().source.encodedPath)
     }
+
+    @Test
+    fun galleryUsesLinkedFullSizeFilesAndKeepsDuplicateThumbnailsAtTheirOwnIndices() {
+        val markup = ReaderArticleMarkup(
+            """<div class="gallery">
+                <img src="/thumb.jpg" alt="First">
+                <a href="/full.jpg"><img src="/thumb.jpg" alt="Second"></a>
+                <img src="/thumb.jpg" alt="Third">
+                <a href="/page"><img src="/fourth.jpg"></a>
+            </div>""",
+            "https://example.org/post",
+        )
+        assertEquals(listOf(0, 1, 2), markup.photos.values.map { it.index })
+        assertEquals(
+            listOf("/thumb.jpg", "/full.jpg", "/thumb.jpg", "/fourth.jpg"),
+            markup.photos.values.first().photos.map { it.source.encodedPath },
+        )
+        assertEquals("/page", Jsoup.parseBodyFragment(markup.html).select("a").last()?.attr("href"))
+    }
 }
