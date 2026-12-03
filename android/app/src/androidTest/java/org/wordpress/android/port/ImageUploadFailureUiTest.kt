@@ -67,13 +67,21 @@ class ImageUploadFailureUiTest {
         val offline = AtomicBoolean(true)
         val hold = AtomicReference<CountDownLatch?>()
         val uploads = AtomicInteger()
+        val stopped = AtomicInteger()
+        val delivered = AtomicInteger()
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val path = request.url.encodedPath
             if (path == "/wp-json/wp/v2/media" && request.method == "POST") {
                 uploads.incrementAndGet()
-                hold.get()?.await(20, TimeUnit.SECONDS)
+                try {
+                    hold.get()?.await(20, TimeUnit.SECONDS)
+                } catch (interrupted: InterruptedException) {
+                    stopped.incrementAndGet()
+                    throw interrupted
+                }
                 if (offline.get()) throw IOException("Offline")
+                delivered.incrementAndGet()
             }
             val response = when (path) {
                 "/wp-json/wp/v2/users/me" -> """{"id":1}"""
@@ -139,7 +147,7 @@ class ImageUploadFailureUiTest {
             node("From device").performScrollTo().assertIsDisplayed()
             assertImageUrl("")
 
-            // Stop upload while the upload is still running keeps the block empty, even if the upload later finishes.
+            // Stop upload while the upload is still running aborts the request and keeps the block empty.
             offline.set(false)
             val gate = CountDownLatch(1).also(hold::set)
             node("From device").performScrollTo().performClick()
@@ -147,10 +155,12 @@ class ImageUploadFailureUiTest {
             compose.onNodeWithContentDescription("Image being uploaded").performScrollTo().assertIsDisplayed()
             node("Stop upload").performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Uploading image…").fetchSemanticsNodes().isEmpty() }
+            compose.waitUntil(5_000) { stopped.get() == 1 }
             hold.set(null)
             gate.countDown()
-            compose.waitUntil(5_000) { uploads.get() == 2 }
             compose.waitForIdle()
+            assertEquals(2, uploads.get())
+            assertEquals(0, delivered.get())
             node("Image upload failed").assertDoesNotExist()
             assertImageUrl("")
 
@@ -164,6 +174,7 @@ class ImageUploadFailureUiTest {
             compose.onAllNodesWithContentDescription("Image that failed to upload").assertCountIsZero()
             assertImageUrl("https://photos.example/wp-content/uploads/flowers.png")
             assertEquals(4, uploads.get())
+            assertEquals(1, delivered.get())
         } finally {
             instrumentation.removeMonitor(monitor)
             hold.getAndSet(null)?.countDown()

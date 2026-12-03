@@ -62,6 +62,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.wordpress.android.port.CustomPostType
 import org.wordpress.android.port.MediaItem
@@ -197,7 +198,7 @@ internal fun BlockEditorScreen(
         failedUploads = failedUploads - targetId
         uploadJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val uploaded = withContext(Dispatchers.IO) { repo.upload(resolver.mediaUpload(uri)) }
+                val uploaded = runInterruptible(Dispatchers.IO) { repo.upload(resolver.mediaUpload(uri)) }
                 ensureActive()
                 applyPickedImageToBlock(targetId, uploaded)
             } catch (cancelled: CancellationException) {
