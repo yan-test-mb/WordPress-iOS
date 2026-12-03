@@ -35,6 +35,8 @@ internal data class NotificationsState(
     val selected: InboxNotification? get() = notes.firstOrNull { it.id == selectedId }
 }
 
+internal enum class NotificationInboxSource { Demo, WordPressCom, Gate }
+
 internal class NotificationsViewModel(
     private val liveNotifications: (() -> String) -> WordPressNotifications = { WordPressNotifications(it) },
 ) : ViewModel() {
@@ -45,13 +47,13 @@ internal class NotificationsViewModel(
     private var inboxRestored = false
     private var restoredFilter: NotificationFilter? = null
 
-    var isOpen by mutableStateOf(false)
+    var openInbox by mutableStateOf<NotificationInboxSource?>(null)
 
     var state by mutableStateOf(NotificationsState())
         private set
 
     fun saveInboxState(): Bundle = Bundle().apply {
-        putBoolean("open", isOpen)
+        putString("source", openInbox?.name)
         putString("filter", (restoredFilter ?: state.filter).name)
         putBundle("demoReadOverrides", Bundle().apply {
             demo.readOverrides.forEach { (id, read) -> putBoolean(id, read) }
@@ -62,19 +64,19 @@ internal class NotificationsViewModel(
         if (inboxRestored) return
         inboxRestored = true
         if (saved == null) return
-        isOpen = saved.getBoolean("open")
+        openInbox = NotificationInboxSource.entries.firstOrNull { it.name == saved.getString("source") }
         restoredFilter = NotificationFilter.entries.firstOrNull { it.name == saved.getString("filter") }
         saved.getBundle("demoReadOverrides")?.let { overrides ->
             demo.readOverrides = overrides.keySet().associateWith { overrides.getBoolean(it) }
         }
     }
 
-    fun enter(isDemo: Boolean, accessToken: (() -> String)?, selectedId: String? = null) {
-        val source = when {
-            isDemo -> demo
-            accessToken == null -> null
-            repository is WordPressNotifications -> repository
-            else -> liveNotifications(accessToken)
+    fun enter(inbox: NotificationInboxSource, accessToken: () -> String, selectedId: String? = null) {
+        if (inbox != openInbox) return
+        val source = when (inbox) {
+            NotificationInboxSource.Demo -> demo
+            NotificationInboxSource.WordPressCom -> repository as? WordPressNotifications ?: liveNotifications(accessToken)
+            NotificationInboxSource.Gate -> null
         }
         if (source !== repository) {
             loadGeneration++

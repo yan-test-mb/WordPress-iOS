@@ -220,7 +220,7 @@ class MainActivity : ComponentActivity() {
         outState.putBundle(NOTIFICATION_INBOX, notifications.saveInboxState())
         val site = state.site
         if (!state.isDemo && site != null && site.wordpressComId == null &&
-            (state.screen == Screen.Stats || state.screen == Screen.Posts && notifications.isOpen)
+            (state.screen == Screen.Stats || state.screen == Screen.Posts && notifications.openInbox == NotificationInboxSource.Gate)
         ) {
             outState.putString(SELF_HOSTED_GATE_SITE, site.id)
             outState.putBoolean(SELF_HOSTED_STATS_GATE, state.screen == Screen.Stats)
@@ -277,11 +277,11 @@ internal fun WordPressApp(
         key(state.connectionId) { rememberSaveable(saver = connectionFormSaver) { ConnectionForm() } }
     } else null
     val clockPreference = rememberClockPreference()
-    val showNotifications = notifications.isOpen
+    val openInbox = notifications.openInbox
     var scheduledOnly by rememberSaveable(state.connectionId) { mutableStateOf(false) }
     var showPublishedActions by rememberSaveable { mutableStateOf(false) }
     val publishNotice = remember { SnackbarHostState() }
-    val publishedPost = state.publishedPost.takeIf { state.screen == Screen.Posts && !showNotifications }
+    val publishedPost = state.publishedPost.takeIf { state.screen == Screen.Posts && openInbox == null }
     LaunchedEffect(publishedPost, showPublishedActions) {
         if (publishedPost != null && !showPublishedActions) {
             val result = publishNotice.showSnackbar("Post published", actionLabel = "View", withDismissAction = true)
@@ -299,27 +299,31 @@ internal fun WordPressApp(
         ),
     ) { mutableStateOf<String?>(null) }
     val fromSites = state.screen == Screen.Sites
-    val inNotifications = showNotifications && (state.screen == Screen.Posts || fromSites && state.signedInToWordPressCom)
-    val demoNotifications = !fromSites && state.isDemo
-    val wordPressComNotifications = state.signedInToWordPressCom && (fromSites || state.site?.wordpressComId != null)
-    val openNotifications = { notifications.isOpen = true }
+    val inboxSource = when {
+        fromSites && state.signedInToWordPressCom -> NotificationInboxSource.WordPressCom
+        state.screen != Screen.Posts -> null
+        state.isDemo -> NotificationInboxSource.Demo
+        state.signedInToWordPressCom && state.site?.wordpressComId != null -> NotificationInboxSource.WordPressCom
+        else -> NotificationInboxSource.Gate
+    }
+    val inNotifications = inboxSource != null && openInbox == inboxSource
+    val openNotifications = { notifications.openInbox = inboxSource }
     LaunchedEffect(state.signedInToWordPressCom) {
         if (!state.signedInToWordPressCom && reader.state.signedIn) reader.start(null)
     }
-    val waitingForNotificationHost = showNotifications && !inNotifications && state.busy
-    LaunchedEffect(inNotifications, demoNotifications, wordPressComNotifications, waitingForNotificationHost) {
-        if (inNotifications) {
-            val accessToken = if (wordPressComNotifications) posting::readWordPressComToken else null
-            notifications.enter(demoNotifications, accessToken, notificationDetail.value)
+    val waitingForNotificationHost = openInbox != null && !inNotifications && state.busy
+    LaunchedEffect(inNotifications, inboxSource, waitingForNotificationHost) {
+        if (inNotifications && inboxSource != null) {
+            notifications.enter(inboxSource, posting::readWordPressComToken, notificationDetail.value)
             notificationDetail.value = null
         } else if (!waitingForNotificationHost) {
-            notifications.isOpen = false
+            notifications.openInbox = null
             notificationDetail.value = null
             notifications.close()
         }
     }
     fun backFromNotifications() {
-        if (notifications.state.selected != null) notifications.back() else notifications.isOpen = false
+        if (notifications.state.selected != null) notifications.back() else notifications.openInbox = null
     }
     val handlesBack = when (state.screen) {
         Screen.Connect -> state.sites.isNotEmpty() || state.busy || state.waitingForWordPressCom || state.signedInToWordPressCom
