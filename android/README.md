@@ -1,6 +1,6 @@
 # WordPress for Android (preview)
 
-This preview lets you connect to a self-hosted site or sign in to WordPress.com when configured, and list, read, draft, edit, and publish posts. **Try demo** works without an account; demo posts stay on your device.
+This preview lets you connect to self-hosted sites, sign in to WordPress.com when configured, and list, read, draft, edit, and publish posts. **Try demo** works without an account; demo posts stay on your device.
 
 ## Install
 
@@ -26,16 +26,18 @@ Use an HTTPS self-hosted WordPress site that supports application passwords (Wor
 
 The WordPress REST API must be enabled. XML-RPC-only sites aren't supported.
 
-Self-hosted credentials are encrypted at rest using Android Keystore and restored when the app relaunches. **Disconnect** removes the saved connection from this device; it does not revoke the application password on the site.
+The last self-hosted connection is encrypted at rest using Android Keystore and restored when the app relaunches. Other self-hosted connections are kept for the current session. **Disconnect site** in **Me** removes that connection from this device; it does not revoke the application password on the site.
 
 The editor accepts plain text or raw HTML so it can preserve the markup in existing posts; it is not a block editor. New posts default to drafts. Publishing is a separate confirmed action; updates to already-published posts go live when saved.
+
+Choose **Switch site** in My Site to find both self-hosted and WordPress.com sites or add another connection. **Site settings** lets eligible self-hosted users change the site title and tagline. **Me** gives access to self-hosted account settings and app appearance.
 
 ## Sign in to WordPress.com
 
 1. Create a WordPress.com OAuth application for this Android preview in the [developer dashboard](https://developer.wordpress.com/apps/). Register `https://<callback-host>/oauth2-callback` exactly as its redirect URL, using an HTTPS domain you control.
 2. Set `WPCOM_CLIENT_ID`, `WPCOM_CLIENT_SECRET`, and `WPCOM_CALLBACK_HOST` (lowercase host only) through the build environment or your user's untracked `~/.gradle/gradle.properties`. Without all three, the app disables WordPress.com sign-in and still supports self-hosted sites and demo mode.
 3. On the callback host, publish [Digital Asset Links](https://developer.android.com/training/app-links/configure-assetlinks) at `/.well-known/assetlinks.json` for `org.wordpress.android.port` and the signing certificate of the APK you install. Confirm that the device has verified the domain before testing. Do not log or forward callback query parameters at the host.
-4. Choose **Sign in to WordPress.com**, authorize in the browser, then select a site. The access token is encrypted at rest using Android Keystore. **Sign out** removes the app's local token; it does not clear browser cookies or revoke the grant on WordPress.com.
+4. Choose **Sign in to WordPress.com**, authorize in the browser, then select a site from **My Sites**. The access token is encrypted at rest using Android Keystore. **Sign out of WordPress.com** in **Me** removes the app's local token and WordPress.com sites without disconnecting self-hosted sites. It does not clear browser cookies or revoke the grant on WordPress.com.
 
 The WordPress.com token endpoint requires a client secret and does not support PKCE. The configured client secret is embedded in the APK and can be extracted. Use a dedicated preview client; do not distribute a configured APK as a production app without moving the exchange behind a server.
 
