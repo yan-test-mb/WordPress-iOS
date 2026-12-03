@@ -52,7 +52,18 @@ data class PostSettingsDraft(
     val tagIds: List<Long> = emptyList(),
     val authorId: Long? = null,
     val featuredMediaId: Long = 0L,
+    val passwordNeedsReentry: Boolean = false,
 ) {
+    internal val hasPasswordProtection: Boolean get() = passwordNeedsReentry || password.isNotEmpty()
+    internal val isPasswordMissing: Boolean get() = passwordNeedsReentry && password.isEmpty()
+
+    internal fun withoutPassword() = copy(password = "", passwordNeedsReentry = false)
+
+    internal fun stickyAfterPasswordChange(saved: PostSettingsDraft, initial: PostSettingsDraft): Boolean {
+        val addingPassword = !saved.hasPasswordProtection && !initial.hasPasswordProtection && hasPasswordProtection
+        return sticky && !(saved.sticky && addingPassword)
+    }
+
     fun parsedScheduledInstant(): Instant? {
         val trimmed = scheduledDateGmt.trim()
         if (trimmed.isEmpty()) return null
@@ -67,11 +78,12 @@ data class PostSettingsDraft(
 
     fun visibilityLabel(): String = when {
         status == "private" -> "Private"
-        password.isNotBlank() -> "Password protected"
+        hasPasswordProtection -> "Password protected"
         else -> "Public"
     }
 
     fun validate(clock: Clock = Clock.systemUTC()): String? {
+        if (isPasswordMissing) return "Re-enter the post password or remove password protection."
         val trimmedDate = scheduledDateGmt.trim()
         if (trimmedDate.isNotEmpty()) {
             val parsed = parsedScheduledInstant()
@@ -82,7 +94,7 @@ data class PostSettingsDraft(
         } else if (status == "future") {
             return "Set a future publish date to schedule this post."
         }
-        if (status == "private" && password.isNotBlank()) {
+        if (status == "private" && password.isNotEmpty()) {
             return "Private posts cannot also have a password."
         }
         return null

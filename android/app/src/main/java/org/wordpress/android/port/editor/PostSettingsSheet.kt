@@ -61,9 +61,7 @@ internal fun PostSettingsDialog(
     var picker by rememberSaveable { mutableStateOf<PostChoiceKind?>(null) }
     var confirmDiscard by rememberSaveable(initial) { mutableStateOf(false) }
     var stickyOverride by rememberSaveable(initial) { mutableStateOf<Boolean?>(null) }
-    val unpinForNewPassword = savedSettings.sticky && savedSettings.password.isBlank() &&
-        initial.password.isBlank() && draft.password.isNotBlank()
-    val sticky = stickyOverride ?: (draft.sticky && !unpinForNewPassword)
+    val sticky = stickyOverride ?: draft.stickyAfterPasswordChange(savedSettings, initial)
     val validationError = draft.validate()
     val hasChanges = draft.copy(sticky = sticky) != initial
     val requestDismiss = {
@@ -90,15 +88,14 @@ internal fun PostSettingsDialog(
                         FilterChip(
                             selected = draft.status == option.apiValue,
                             onClick = {
-                                val nextPassword = if (option == PostStatusOption.PRIVATE) "" else draft.password
                                 val nextDate = if (option == PostStatusOption.FUTURE && draft.scheduledDateGmt.isBlank()) {
                                     PostSettingsDraft.formatUtc(Instant.now().plus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MINUTES))
                                 } else {
                                     draft.scheduledDateGmt
                                 }
-                                draft = draft.copy(
+                                val next = if (option == PostStatusOption.PRIVATE) draft.withoutPassword() else draft
+                                draft = next.copy(
                                     status = option.apiValue,
-                                    password = nextPassword,
                                     scheduledDateGmt = nextDate,
                                 )
                             },
@@ -201,6 +198,11 @@ internal fun PostSettingsDialog(
                         label = { Text("Post password (optional)") },
                         singleLine = true,
                     )
+                    if (draft.passwordNeedsReentry) {
+                        TextButton(onClick = { draft = draft.withoutPassword() }) {
+                            Text("Remove password protection")
+                        }
+                    }
                 }
 
                 if (customType.supports("post-formats")) {
@@ -252,7 +254,7 @@ internal fun PostSettingsDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    onApply(draft.copy(sticky = sticky))
+                    onApply(draft.copy(sticky = sticky, passwordNeedsReentry = false))
                 },
                 enabled = validationError == null,
             ) {
