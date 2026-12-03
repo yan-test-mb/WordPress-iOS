@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.SystemClock
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertCountEquals
@@ -18,12 +19,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -34,6 +34,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -61,6 +62,16 @@ class PostingUiTest {
         openDemo()
         click("Exit demo")
         node("Connect your site").assertIsDisplayed()
+    }
+
+    @Test
+    fun unconfiguredWordPressComSignInLeavesDemoAvailable() {
+        assumeTrue(BuildConfig.WPCOM_CLIENT_ID.isEmpty())
+        node("Sign in to WordPress.com").assertIsDisplayed().assertIsNotEnabled()
+        node("WordPress.com sign-in isn't configured in this build.").assertIsDisplayed()
+        openDemo()
+        device.pressBack()
+        node("Sign in to WordPress.com").assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test
