@@ -58,35 +58,53 @@ class ReaderScreenTest {
 
     @Test
     fun backFromRelatedArticleKeepsTheParentScrollPosition() {
-        val article = """{"ID":1,"site_ID":2,"title":"Parent article","content":"<div style='height:4000px'>Long article</div>"}"""
-        val related = """{"ID":3,"site_ID":2,"title":"Related article","content":"Related body","excerpt":"Related excerpt"}"""
+        launchRelatedArticles()
+        val parentScrollY = openRelatedFromBottomOfParent()
+        compose.onNodeWithText("Back").performClick()
+        waitFor("Parent article")
+        compose.waitUntil(10_000) {
+            compose.runOnUiThread { currentWebView()?.scrollY == parentScrollY }
+        }
+    }
+
+    @Test
+    fun reopeningArticleAfterLeavingItsRelatedChainStartsAtTheTop() {
+        launchRelatedArticles()
+        compose.onNodeWithText("Example site").performClick()
+        openRelatedFromBottomOfParent()
+
+        compose.onNodeWithText("Example site").performClick()
+        waitFor("Parent article")
+        compose.onNodeWithText("Parent article").performClick()
+
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        compose.waitUntil(10_000) {
+            device.findObject(By.text("Long article"))?.visibleBounds?.height()?.let { it > 0 } == true
+        }
+        assertEquals(0, compose.runOnUiThread { checkNotNull(currentWebView()).scrollY })
+    }
+
+    private fun launchRelatedArticles() {
+        val article = """{"ID":1,"site_ID":2,"site_name":"Example site","title":"Parent article","content":"<div style='height:4000px'>Long article</div>"}"""
+        val related = """{"ID":3,"site_ID":2,"site_name":"Example site","title":"Related article","content":"Related body","excerpt":"Related excerpt"}"""
         launchReader { path ->
             when (path) {
                 "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$article}]}"""
+                "/rest/v1.2/read/sites/2/posts" -> """{"posts":[$article]}"""
                 "/rest/v1.2/read/site/2/post/1/related" -> """{"posts":[$related]}"""
                 else -> """{"posts":[]}"""
             }
         }
         waitFor("Parent article")
+    }
+
+    private fun openRelatedFromBottomOfParent(): Int {
+        waitFor("Parent article")
         compose.onNodeWithText("Parent article").performClick()
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-
-        fun webView(group: ViewGroup): WebView? = (0 until group.childCount).firstNotNullOfOrNull { index ->
-            when (val view = group.getChildAt(index)) {
-                is WebView -> view
-                is ViewGroup -> webView(view)
-                else -> null
-            }
-        }
-        fun currentWebView() = webView(compose.activity.window.decorView as ViewGroup)
-        compose.waitUntil(10_000) {
-            compose.runOnUiThread {
-                currentWebView()?.apply { scrollTo(0, Int.MAX_VALUE) }?.scrollY?.let { it > 0 } == true
-            }
-        }
         lateinit var relatedLink: UiObject2
         compose.waitUntil(10_000) {
-            compose.runOnUiThread { currentWebView()?.scrollTo(0, 20_000) }
+            compose.runOnUiThread { currentWebView()?.pageDown(true) }
             val link = device.findObject(By.descContains("Related article")) ?: device.findObject(By.text("Related article"))
             if (link != null && link.visibleBounds.height() > 0) relatedLink = link
             link != null && link.visibleBounds.height() > 0
@@ -94,12 +112,17 @@ class ReaderScreenTest {
         val parentScrollY = compose.runOnUiThread { checkNotNull(currentWebView()).scrollY }
         relatedLink.click()
         waitFor("Related article")
-        compose.onNodeWithText("Back").performClick()
-        waitFor("Parent article")
-        compose.waitUntil(10_000) {
-            compose.runOnUiThread { currentWebView()?.scrollY == parentScrollY }
-        }
+        return parentScrollY
     }
+
+    private fun currentWebView(group: ViewGroup = compose.activity.window.decorView as ViewGroup): WebView? =
+        (0 until group.childCount).firstNotNullOfOrNull { index ->
+            when (val view = group.getChildAt(index)) {
+                is WebView -> view
+                is ViewGroup -> currentWebView(view)
+                else -> null
+            }
+        }
 
     @Test
     fun tagFieldLabelFitsOnOneLineOnANarrowScreenWithLargeText() {

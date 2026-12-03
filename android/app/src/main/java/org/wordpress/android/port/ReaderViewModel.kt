@@ -328,7 +328,7 @@ internal class ReaderViewModel(
 
     private fun closeArticle() {
         articleJob?.cancel()
-        forgetArticleScroll()
+        articleScrollPositions.keys.removeAll { it.streamDepth == previousStreams.size }
         state = state.copy(article = null, articleParents = emptyList(), loadingArticle = false, articleError = null)
     }
 
