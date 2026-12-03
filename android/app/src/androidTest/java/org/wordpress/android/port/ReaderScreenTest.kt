@@ -20,11 +20,15 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -37,6 +41,8 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -54,6 +60,170 @@ class ReaderScreenTest {
     @After
     fun closeReader() {
         if (::reader.isInitialized) reader.viewModelScope.cancel()
+    }
+
+    @Test
+    fun pullingDownRefreshesTheDiscoverFeed() {
+        val requests = AtomicInteger()
+        launchReader {
+            val request = requests.incrementAndGet()
+            """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Article version $request"}}]}"""
+        }
+        waitFor("Article version 1")
+        compose.onNodeWithTag("reader-feed").performTouchInput { swipeDown() }
+        waitFor("Article version 2")
+        compose.onNodeWithText("Article version 1").assertDoesNotExist()
+    }
+
+    @Test
+    fun offlineTagFeedReloadsAfterConnectivityReturns() {
+        val online = AtomicBoolean(false)
+        val connected = CompletableDeferred<Unit>()
+        launchReader(networkAvailable = online::get, awaitNetwork = { connected.await() }) { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
+                "/rest/v1.2/read/tags/photography/posts" -> {
+                    if (!online.get()) throw IOException("No network")
+                    """{"posts":[{"ID":1,"site_ID":2,"title":"Recovered tag article"}]}"""
+                }
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        compose.onNodeWithText("Tags").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("photography")
+        compose.onNodeWithText("Browse").performClick()
+        waitFor("No internet connection. Some content may be unavailable while offline.")
+        online.set(true)
+        connected.complete(Unit)
+        waitFor("Recovered tag article")
+        compose.onNodeWithText("No internet connection. Some content may be unavailable while offline.").assertDoesNotExist()
+    }
+
+    @Test
+    fun offlineDailyPromptsReloadsAfterConnectivityReturns() {
+        val online = AtomicBoolean(false)
+        val connected = CompletableDeferred<Unit>()
+        launchReader(networkAvailable = online::get, awaitNetwork = { connected.await() }) { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
+                "/rest/v1.2/read/tags/dailyprompt/posts" -> {
+                    if (!online.get()) throw IOException("No network")
+                    """{"posts":[{"ID":1,"site_ID":2,"title":"Recovered daily prompt"}]}"""
+                }
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        compose.onNodeWithText("Daily Prompts").performScrollTo().performClick()
+        waitFor("No internet connection. Some content may be unavailable while offline.")
+        online.set(true)
+        connected.complete(Unit)
+        waitFor("Recovered daily prompt")
+        compose.onNodeWithText("No internet connection. Some content may be unavailable while offline.").assertDoesNotExist()
+    }
+
+    @Test
+    fun searchSuggestsMatchingRecentTermsAndTappingOneSearchesAgain() {
+        val preferences = compose.activity.getSharedPreferences("reader_search", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        try {
+            launchReader { path ->
+                when (path) {
+                    "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
+                    "/rest/v1.2/read/search" -> """{"posts":[{"ID":1,"site_ID":2,"title":"Found article"}]}"""
+                    else -> error("Unexpected Reader request: $path")
+                }
+            }
+            compose.onNodeWithText("Search").performScrollTo().performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("Photography")
+            compose.onNodeWithText("Go").performClick()
+            waitFor("Found article")
+            compose.onNode(hasSetTextAction()).performTextReplacement("phot")
+            compose.onNodeWithText("Recent searches").assertIsDisplayed()
+            compose.onNodeWithText("Photography").performClick()
+            waitFor("Found article")
+            compose.onNodeWithText("Recent searches").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(ReaderFeed.Search("Photography", false), reader.state.feed) }
+        } finally {
+            preferences.edit().clear().commit()
+        }
+    }
+
+    @Test
+    fun recentSearchesAreClearedWhenReaderAccountChanges() {
+        val preferences = compose.activity.getSharedPreferences("reader_search", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        try {
+            launchReader(token = "first-session") { path ->
+                when (path) {
+                    "/wpcom/v2/read/streams/discover", "/rest/v1.3/read/menu" -> "{}"
+                    "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
+                    "/rest/v1.2/read/search" -> """{"posts":[{"ID":1,"site_ID":2,"title":"Found article"}]}"""
+                    else -> error("Unexpected Reader request: $path")
+                }
+            }
+            fun search(term: String) {
+                compose.onNode(hasSetTextAction()).performTextReplacement(term)
+                compose.onNodeWithText("Go").performClick()
+                waitFor("Found article")
+                compose.onNode(hasSetTextAction()).performTextReplacement("")
+                compose.onNodeWithText(term).assertIsDisplayed()
+            }
+            compose.runOnIdle { assertEquals(true, reader.state.signedIn) }
+            compose.onNodeWithText("Search").performScrollTo().performClick()
+            search("First account")
+
+            compose.runOnIdle { reader.start("second-session") }
+            compose.onNodeWithText("First account").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(false, preferences.contains("history")) }
+            search("Second account")
+
+            compose.runOnIdle {
+                WordPressComSessionStore(compose.activity).clearToken()
+                assertEquals(false, preferences.contains("history"))
+                reader.start(null)
+            }
+            compose.onNodeWithText("Search Reader").assertIsDisplayed()
+            compose.onNodeWithText("Second account").assertDoesNotExist()
+            compose.onNodeWithText("Recent searches").assertDoesNotExist()
+        } finally {
+            preferences.edit().clear().commit()
+        }
+    }
+
+    @Test
+    fun guestSearchesPersistAfterSignInAndSignOutOutsideReader() {
+        val preferences = compose.activity.getSharedPreferences("reader_search", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        val restoration = StateRestorationTester(compose)
+        try {
+            launchReader(restoration = restoration, recreateReader = true) { path ->
+                when (path) {
+                    "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
+                    "/rest/v1.2/read/search" -> """{"posts":[{"ID":1,"site_ID":2,"title":"Found article"}]}"""
+                    else -> error("Unexpected Reader request: $path")
+                }
+            }
+            compose.onNodeWithText("Search").performScrollTo().performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("Before sign-out")
+            compose.onNodeWithText("Go").performClick()
+            waitFor("Found article")
+            compose.runOnIdle {
+                val session = WordPressComSessionStore(compose.activity)
+                session.saveToken("unused-session")
+                session.clearToken()
+                reader.start(null)
+            }
+            compose.onNode(hasSetTextAction()).performTextReplacement("After sign-out")
+            compose.onNodeWithText("Go").performClick()
+            waitFor("Found article")
+
+            restoration.emulateSavedInstanceStateRestore()
+            compose.onNodeWithText("Search").performScrollTo().performClick()
+            waitFor("After sign-out")
+            compose.onNodeWithText("Before sign-out").assertDoesNotExist()
+        } finally {
+            preferences.edit().clear().commit()
+        }
     }
 
     @Test
@@ -438,9 +608,81 @@ class ReaderScreenTest {
         }
     }
 
+    @Test
+    fun articleDisplaySettingsSelectAndPersistMoreThemesAndFonts() {
+        val preferences = compose.activity.getSharedPreferences("reader_display", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        try {
+            launchReader {
+                """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Display article","content":"Body"}}]}"""
+            }
+            waitFor("Display article")
+            compose.onNodeWithText("Display article").performClick()
+            compose.onNodeWithText("More").performScrollTo().performClick()
+            compose.onNodeWithText("Display settings").performClick()
+            compose.onNodeWithText("Sepia").performScrollTo().performClick()
+            compose.onNodeWithText("Sepia").assertIsSelected()
+            compose.onNodeWithText("Monospace").performScrollTo().performClick()
+            compose.onNodeWithText("Monospace").assertIsSelected()
+            compose.onNodeWithText("Done").performClick()
+            compose.onNodeWithText("Back").performClick()
+            compose.onNodeWithText("Display article").performClick()
+            compose.onNodeWithText("More").performScrollTo().performClick()
+            compose.onNodeWithText("Display settings").performClick()
+            compose.onNodeWithText("Sepia").performScrollTo().assertIsSelected()
+            compose.onNodeWithText("Monospace").performScrollTo().assertIsSelected()
+        } finally {
+            preferences.edit().clear().commit()
+        }
+    }
+
+    @Test
+    fun moreMenuOffersReportBlockAndTranslateAndBlockingRemovesPosts() {
+        val preferences = compose.activity.getSharedPreferences("reader_blocks", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        val blockedSite = AtomicBoolean(false)
+        try {
+            val author = """{"ID":1,"site_ID":2,"title":"Article by author","URL":"https://example.org/a","author":{"ID":7}}"""
+            val site = """{"ID":2,"site_ID":2,"title":"Other article from site","URL":"https://example.org/b","author":{"ID":8}}"""
+            launchReader("test") { path ->
+                when (path) {
+                    "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$author},{"type":"post","data":$site}]}"""
+                    "/rest/v1.3/read/menu" -> "{}"
+                    "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
+                    "/rest/v1.1/me" -> """{"ID":42}"""
+                    "/rest/v1.1/me/block/sites/2/new" -> """{"success":${blockedSite.compareAndSet(false, true)}}"""
+                    else -> error("Unexpected Reader request: $path")
+                }
+            }
+            waitFor("Article by author")
+            compose.onNodeWithText("Article by author").performClick()
+            compose.onNodeWithText("More").performScrollTo().performClick()
+            compose.onNodeWithText("Translate").performScrollTo().performClick()
+            compose.onNodeWithText("Open in browser").assertIsDisplayed()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithText("More").performScrollTo().performClick()
+            compose.onNodeWithText("Report post").performScrollTo().performClick()
+            compose.onNodeWithText("Open form").assertIsDisplayed()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithText("More").performScrollTo().performClick()
+            compose.onNodeWithText("Block user").performScrollTo().performClick()
+            compose.onNodeWithText("Block").performClick()
+            waitFor("Other article from site")
+            compose.onNodeWithText("Article by author").assertDoesNotExist()
+            compose.onNodeWithText("More").performScrollTo().performClick()
+            compose.onNodeWithText("Block site").performScrollTo().performClick()
+            compose.onNodeWithText("Block").performClick()
+            waitFor("No articles found.")
+            assertEquals(true, blockedSite.get())
+        } finally {
+            preferences.edit().clear().commit()
+        }
+    }
+
     private fun launchReader(
         token: String? = null,
         networkAvailable: () -> Boolean = { true },
+        awaitNetwork: suspend () -> Unit = {},
         restoration: StateRestorationTester? = null,
         narrow: Boolean = false,
         recreateReader: Boolean = false,
@@ -452,7 +694,7 @@ class ReaderScreenTest {
                 .body(response(request.url.encodedPath).toResponseBody()).build()
         }.build()
         val application = compose.activity.application
-        fun newReader() = ReaderViewModel(application, ReaderApi(client), networkAvailable)
+        fun newReader() = ReaderViewModel(application, ReaderApi(client), networkAvailable, awaitNetwork)
         if (recreateReader) {
             checkNotNull(restoration).setContent {
                 val current = remember { newReader().also { reader = it } }

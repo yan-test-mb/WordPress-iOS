@@ -124,6 +124,7 @@ private const val SITE_SETTINGS_TAGLINE = "siteSettingsTagline"
 private const val CUSTOM_POST_DRAFT = "customPostDraft"
 private const val SELF_HOSTED_MEDIA_SITE = "selfHostedMediaSite"
 private const val SELF_HOSTED_MEDIA_QUERY = "selfHostedMediaQuery"
+private const val MEDIA_DETAIL_DRAFT = "mediaDetailDraft"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
@@ -133,6 +134,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT))
+        val mediaDetail = savedInstanceState?.getBundle(MEDIA_DETAIL_DRAFT)?.let(MediaDetailLocation::fromBundle)
         savedInstanceState?.getString(DEMO_SCREEN)?.let { name ->
             Screen.entries.firstOrNull { it.name == name }?.let { screen ->
                 val postId = savedInstanceState.getLong(DEMO_POST_ID).takeIf { savedInstanceState.containsKey(DEMO_POST_ID) }
@@ -161,7 +163,7 @@ class MainActivity : ComponentActivity() {
         val mediaSearch = savedInstanceState?.getString(SELF_HOSTED_MEDIA_SITE)?.let {
             it to savedInstanceState.getString(SELF_HOSTED_MEDIA_QUERY).orEmpty()
         }
-        posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft, mediaSearch)
+        posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft, mediaDetail, mediaSearch)
         setContent {
             val dark = when (posting.appearance) {
                 AppAppearance.System -> isSystemInDarkTheme()
@@ -229,6 +231,7 @@ class MainActivity : ComponentActivity() {
             outState.putString(SELF_HOSTED_MEDIA_SITE, site)
             outState.putString(SELF_HOSTED_MEDIA_QUERY, query)
         }
+        posting.mediaDetailLocation()?.let { outState.putBundle(MEDIA_DETAIL_DRAFT, it.toBundle()) }
     }
 }
 

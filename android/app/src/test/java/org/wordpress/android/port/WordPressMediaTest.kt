@@ -92,6 +92,26 @@ class WordPressMediaTest {
     }
 
     @Test
+    fun matchesDocumentMetadataAcrossPagesWithoutReturningOtherKinds() = withSite { site, media ->
+        site.enqueue(ok("""[
+            {"id":7,"mime_type":"image/jpeg","title":{"raw":"Orchard photo"}}
+        ]""").addHeader("X-WP-Total", "5"))
+        site.enqueue(ok("""[
+            {"id":8,"mime_type":"application/pdf","title":{"raw":"Orchard map"}},
+            {"id":9,"mime_type":"text/plain","caption":{"raw":"The orchard in spring"}},
+            {"id":10,"mime_type":"text/plain","description":{"raw":"Orchard planting instructions"}},
+            {"id":11,"mime_type":"text/plain","title":{"raw":"Unrelated notes"}}
+        ]""").addHeader("X-WP-Total", "5"))
+
+        val page = media.search(0, MediaKind.Document, "ORCHARD")
+
+        assertEquals(listOf(8L, 9L, 10L), page.items.map(MediaItem::id))
+        assertNull(page.nextOffset)
+        assertNull(site.takeRequest().requestUrl?.queryParameter("media_type"))
+        assertEquals("1", site.takeRequest().requestUrl?.queryParameter("offset"))
+    }
+
+    @Test
     fun resumesTheRestCollectionAtItsShiftedOffsetAfterDeletion() = withSite { site, media ->
         fun response(ids: IntRange, total: Int) = ok(ids.joinToString(prefix = "[", postfix = "]") {
             """{"id":$it,"mime_type":"image/jpeg"}"""
