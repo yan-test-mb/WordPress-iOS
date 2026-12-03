@@ -326,7 +326,7 @@ class PostingViewModel internal constructor(
         val page = if (more) state.page + 1 else 1
         val cached = PostPage(state.posts, state.hasMore)
         work(
-            reconnectOnRejection = !more,
+            reconnectOnRejection = true,
             load = {
                 val verified = if (posts is WordPressPosts && posts.needsSelfHostedUserId) {
                     selfHostedSession.read()?.verifyAccount(posts, selfHostedSession::save) ?: posts
@@ -483,10 +483,11 @@ class PostingViewModel internal constructor(
 
     fun leavePosts() {
         if (state.busy) return
-        if (!state.isWordPressCom) {
-            disconnect()
+        if (state.isDemo) {
+            leaveSession()
             return
         }
+        if (!state.isWordPressCom) return
         repository = null
         selectedWordPressComSiteId = null
         state = PostingState(
