@@ -65,5 +65,16 @@ class PostContentTest {
         assertTrue(parsePostContent("<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->").isEmpty())
     }
 
+    @Test
+    fun preSkipsEmbeddedContentAndOrderedListsKeepTheirStart() {
+        val blocks = parsePostContent(
+            """<pre>Visible <iframe src="about:blank">HIDDEN</iframe><script>x()</script>end<br>next</pre>""" +
+                """<ol start="8"><li>Eight</li><li>Nine</li></ol>""",
+        )
+        assertEquals("Visible end\nnext", (blocks[0] as ContentBlock.Code).text)
+        assertEquals(8, (blocks[1] as ContentBlock.Bullets).start)
+        assertEquals(1, (parsePostContent("<ol><li>One</li></ol>").single() as ContentBlock.Bullets).start)
+    }
+
     private fun ContentBlock.text() = (this as ContentBlock.Paragraph).text
 }

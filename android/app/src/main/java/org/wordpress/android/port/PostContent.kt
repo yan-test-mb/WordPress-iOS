@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -51,7 +52,11 @@ sealed interface ContentBlock {
     data class Paragraph(val text: AnnotatedString, val role: TextRole = TextRole.Body) : ContentBlock
     data class Quote(val blocks: List<ContentBlock>) : ContentBlock
     data class Code(val text: String) : ContentBlock
-    data class Bullets(val ordered: Boolean, val items: List<List<ContentBlock>>) : ContentBlock
+    data class Bullets(
+        val ordered: Boolean,
+        val items: List<List<ContentBlock>>,
+        val start: Int = 1,
+    ) : ContentBlock
     data class Image(val url: String, val alt: String) : ContentBlock
     data object Separator : ContentBlock
 }
@@ -119,17 +124,28 @@ private class ContentParser(private val styles: ContentStyles) {
     private fun block(element: Element, role: TextRole): List<ContentBlock> = when (val tag = element.normalName()) {
         "h1", "h2", "h3", "h4", "h5", "h6" -> blocks(element, TextRole.Heading(tag[1].digitToInt()))
         "blockquote" -> listOf(ContentBlock.Quote(blocks(element, TextRole.Body))).filter { it.blocks.isNotEmpty() }
-        "pre" -> listOf(ContentBlock.Code(element.wholeText().trimEnd('\n', '\r').trimStart('\n', '\r')))
+        "pre" -> listOf(ContentBlock.Code(preText(element).trimEnd('\n', '\r').trimStart('\n', '\r')))
             .filter { it.text.isNotBlank() }
         "ul", "ol" -> listOf(
             ContentBlock.Bullets(
                 tag == "ol",
                 element.children().filter { it.normalName() == "li" }.map { blocks(it, TextRole.Body) },
+                element.attr("start").trim().toIntOrNull() ?: 1,
             ),
         ).filter { it.items.isNotEmpty() }
         "hr" -> listOf(ContentBlock.Separator)
         "figcaption" -> blocks(element, TextRole.Caption)
         else -> blocks(element, role)
+    }
+
+    private fun preText(element: Element): String = buildString {
+        for (child in element.childNodes()) {
+            when {
+                child is TextNode -> append(child.wholeText)
+                child is Element && child.normalName() == "br" -> append('\n')
+                child is Element && child.normalName() !in skippedTags -> append(preText(child))
+            }
+        }
     }
 
     private fun image(element: Element): ContentBlock.Image? {
@@ -244,8 +260,8 @@ private fun ContentBlockView(block: ContentBlock) {
             block.items.forEachIndexed { index, item ->
                 Row {
                     Text(
-                        if (block.ordered) "${index + 1}." else "\u2022",
-                        Modifier.width(24.dp),
+                        if (block.ordered) "${block.start + index}." else "\u2022",
+                        Modifier.widthIn(min = 24.dp).padding(end = 8.dp),
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     ContentBlocks(item)
