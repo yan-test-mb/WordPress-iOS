@@ -15,15 +15,20 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import java.io.IOException
 import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.job
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
@@ -36,6 +41,7 @@ class RevokedCredentialsUiTest {
     private val revoked = AtomicBoolean()
     private val offline = AtomicBoolean()
     private val canListAllPosts = AtomicBoolean()
+    private var beforePostsResponse: (Request) -> Unit = {}
     private val transport = OkHttpClient.Builder().addInterceptor { chain ->
         if (offline.get()) throw IOException("Test connection is offline")
         val request = chain.request()
@@ -70,6 +76,7 @@ class RevokedCredentialsUiTest {
             }
             else -> error("Unexpected route: ${request.url}")
         }
+        if (request.url.encodedPath == "/wp-json/wp/v2/posts") beforePostsResponse(request)
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
             .code(status).message(status.toString()).header("X-WP-TotalPages", if (scheduled) "0" else "2")
             .body(body.toResponseBody()).build()
@@ -236,7 +243,47 @@ class RevokedCredentialsUiTest {
         compose.onNodeWithText("Reconnect").performScrollTo().assertIsDisplayed()
     }
 
-    private fun setUpSelfHostedApp() {
+    @Test
+    fun lateRefreshCannotRestoreSessionRejectedBySearch() {
+        val refreshStarted = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        val pauseRefresh = AtomicBoolean()
+        beforePostsResponse = { request ->
+            if (request.url.queryParameter("status") == "future" && pauseRefresh.compareAndSet(true, false)) {
+                refreshStarted.countDown()
+                check(releaseRefresh.await(30, TimeUnit.SECONDS))
+            }
+        }
+        val posting = setUpSelfHostedApp()
+        connect("oldpassword")
+        openPosts()
+        waitFor("Cached post")
+
+        pauseRefresh.set(true)
+        compose.onNodeWithText("Refresh").performScrollTo().performClick()
+        try {
+            check(refreshStarted.await(5, TimeUnit.SECONDS))
+            val pendingWork = compose.runOnIdle { posting.viewModelScope.coroutineContext.job.children.toList() }
+            check(pendingWork.isNotEmpty())
+            revoked.set(true)
+            compose.onNodeWithText("Search").performScrollTo().performClick()
+            compose.onNode(hasSetTextAction()).performTextReplacement("cached")
+            waitFor("Reconnect your site")
+            check(!selfHostedSession.hasCredentials())
+
+            releaseRefresh.countDown()
+            compose.waitUntil("refresh work completes", 5_000) { pendingWork.all { it.isCompleted } }
+            compose.runOnIdle {
+                check(posting.state.screen == Screen.Reconnect)
+                check(posting.state.sites.isEmpty()) { "A late refresh restored the rejected site" }
+                check(posting.state.posts.isEmpty()) { "A late refresh restored posts from the rejected site" }
+            }
+        } finally {
+            releaseRefresh.countDown()
+        }
+    }
+
+    private fun setUpSelfHostedApp(): PostingViewModel {
         val activity = compose.activity
         val factory = viewModelFactory {
             initializer {
@@ -247,9 +294,11 @@ class RevokedCredentialsUiTest {
         }
         val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
         val reader = ViewModelProvider(activity)[ReaderViewModel::class]
+        val posting = ViewModelProvider(activity, factory)[PostingViewModel::class]
         compose.setContent {
-            WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class], reader, notifications) {}
+            WordPressApp(posting, reader, notifications) {}
         }
+        return posting
     }
 
     @Test

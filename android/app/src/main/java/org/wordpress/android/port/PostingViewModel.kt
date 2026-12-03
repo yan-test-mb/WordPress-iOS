@@ -14,7 +14,10 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -634,7 +637,7 @@ class PostingViewModel internal constructor(
                         wordPressCom.posts(session.summary, token, wordPressCom.userId(token))
                     }
                     posts.needsSelfHostedUserId && session.summary.id == savedSelfHostedId ->
-                        selfHostedSession.read()?.verifyAccount(posts, selfHostedSession::save) ?: posts
+                        verifySavedAccount(posts)
                     else -> posts
                 }
                 val collection = verified.forCurrentType(type, filter)
@@ -675,6 +678,16 @@ class PostingViewModel internal constructor(
         )
     }
 
+    private suspend fun verifySavedAccount(posts: WordPressPosts): WordPressPosts {
+        val requestContext = currentCoroutineContext()
+        return selfHostedSession.read()?.verifyAccount(posts) { credentials ->
+            synchronized(selfHostedSession) {
+                requestContext.ensureActive()
+                selfHostedSession.save(credentials)
+            }
+        } ?: posts
+    }
+
     fun startSearch() {
         if (state.screen == Screen.Posts && activeSession != null && state.search == null && state.customPostType == null) {
             state = state.copy(search = PostSearch())
@@ -707,12 +720,12 @@ class PostingViewModel internal constructor(
 
     private fun runSearch(term: String, page: Int, delayMs: Long, pulled: Boolean = false) {
         val session = activeSession ?: return
-        val siteId = session.summary.id
-        fun current() = state.search?.takeIf { it.term == term && state.site?.id == siteId }
+        fun current() = state.search?.takeIf { it.term == term && activeSession?.connectionId == session.connectionId }
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             delay(delayMs)
-            current()?.let { state = state.copy(search = it.copy(loading = true, error = null), refreshing = pulled) }
+            val pending = current() ?: return@launch
+            state = state.copy(search = pending.copy(loading = true, error = null), refreshing = pulled)
             try {
                 val result = withContext(Dispatchers.IO) { offline.search(session.posts, page, term) }
                 val search = current() ?: return@launch
@@ -729,8 +742,13 @@ class PostingViewModel internal constructor(
                 val credentialsRejected = (error as? WordPressRequestException)?.credentialsRejected == true ||
                     (error as? WordPressComAuthException)?.credentialsRejected == true
                 if (credentialsRejected && state.screen == Screen.Posts && current() != null) {
-                    state = state.copy(search = null)
-                    showReconnect(session.summary.wordpressComId != null)
+                    activeWork?.cancel()
+                    state = state.copy(busy = true, search = null)
+                    try {
+                        showReconnect(session.summary.wordpressComId != null)
+                    } finally {
+                        finishWork()
+                    }
                     return@launch
                 }
                 current()?.let { state = state.copy(search = it.copy(loading = false, error = errorMessage(error))) }
@@ -942,7 +960,7 @@ class PostingViewModel internal constructor(
         try {
             withContext(Dispatchers.IO) {
                 if (wordPressComRejected) wordPressComSession.clearToken()
-                else if (clearSavedSite) selfHostedSession.clear()
+                else if (clearSavedSite) synchronized(selfHostedSession) { selfHostedSession.clear() }
             }
         } catch (error: IOException) {
             state = state.copy(error = error.message)
@@ -965,7 +983,7 @@ class PostingViewModel internal constructor(
     }
 
     private fun <T> work(
-        load: () -> T,
+        load: suspend () -> T,
         onFailure: () -> Unit = {},
         reconnectOnRejection: Boolean = false,
         wordPressComRequest: Boolean = state.site?.wordpressComId != null,
@@ -993,12 +1011,16 @@ class PostingViewModel internal constructor(
                     state = state.copy(error = errorMessage(error))
                 }
             } finally {
-                state = state.copy(busy = false, refreshing = false)
-                if (retryWhenIdle) {
-                    retryWhenIdle = false
-                    retryOfflineChanges()
-                }
+                if (isActive) finishWork()
             }
+        }
+    }
+
+    private fun finishWork() {
+        state = state.copy(busy = false, refreshing = false)
+        if (retryWhenIdle) {
+            retryWhenIdle = false
+            retryOfflineChanges()
         }
     }
 
