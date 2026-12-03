@@ -184,6 +184,25 @@ class GutenbergBlocksTest {
     }
 
     @Test
+    fun keepsUnlinkedImageWithSizeSlugEditableAndPreservesAttrs() {
+        val imageWithMeta = """
+            <!-- wp:image {"id":9,"sizeSlug":"large","linkDestination":"none"} -->
+            <figure class="wp-block-image"><img src="https://example.com/photo.jpg" alt="Old alt" class="wp-image-9"/></figure>
+            <!-- /wp:image -->
+        """.trimIndent()
+
+        val parsed = GutenbergCodec.parse(imageWithMeta)
+        val image = parsed.single() as EditorBlock.Image
+        val edited = image.copy(alt = "Updated alt", caption = "New caption", originalRaw = null)
+        val serialized = GutenbergCodec.serialize(listOf(edited))
+        assertTrue(serialized.contains("\"sizeSlug\":\"large\""))
+        assertTrue(serialized.contains("\"linkDestination\":\"none\""))
+        assertTrue(serialized.contains("\"id\":9"))
+        assertTrue(serialized.contains("alt=\"Updated alt\""))
+        assertTrue(serialized.contains("<figcaption class=\"wp-element-caption\">New caption</figcaption>"))
+    }
+
+    @Test
     fun keepsMultiParagraphClassicHtmlAsFreeformBlock() {
         val classic = "<p>First paragraph</p>\n<p>Second paragraph</p>"
         val parsed = GutenbergCodec.parse(classic)

@@ -116,6 +116,7 @@ sealed interface EditorBlock {
         val url: String = "",
         val alt: String = "",
         val caption: String = "",
+        val attrsJson: String? = null,
         override val originalRaw: String? = null,
     ) : EditorBlock
 
@@ -329,7 +330,7 @@ object GutenbergCodec {
                 "<!-- wp:separator -->\n<hr class=\"wp-block-separator has-alpha-channel-opacity\"/>\n<!-- /wp:separator -->"
             }
             is EditorBlock.Image -> {
-                val attrsObj = JSONObject().apply {
+                val attrsObj = (block.attrsJson?.let(::parseAttrs) ?: JSONObject()).apply {
                     block.mediaId?.takeIf { it > 0 }?.let { put("id", it) }
                 }
                 val attrs = if (attrsObj.length() > 0) " $attrsObj" else ""
@@ -414,8 +415,7 @@ object GutenbergCodec {
             }
             "core/separator" -> EditorBlock.Separator(nextId(), originalRaw = raw)
             "core/image" -> {
-                val hasExtraAttrs = attrs != null && attrs.keys().asSequence().any { it != "id" }
-                if (hasExtraAttrs || LINK_TAG_REGEX.containsMatchIn(inner)) {
+                if (LINK_TAG_REGEX.containsMatchIn(inner)) {
                     return EditorBlock.Unsupported(nextId(), fullName, raw)
                 }
                 val mediaId = attrs?.optLong("id", 0L)?.takeIf { it > 0L }
@@ -428,6 +428,7 @@ object GutenbergCodec {
                     url = src,
                     alt = alt,
                     caption = caption,
+                    attrsJson = attrsText.ifBlank { null },
                     originalRaw = raw,
                 )
             }
