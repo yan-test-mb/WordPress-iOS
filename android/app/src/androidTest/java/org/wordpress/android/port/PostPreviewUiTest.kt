@@ -90,6 +90,24 @@ class PostPreviewUiTest {
         assertTrue(compose.onAllNodesWithContentDescription("Mobile preview").fetchSemanticsNodes().isEmpty())
     }
 
+    @Test
+    fun editorPreviewShowsImagesInsideQuotes() {
+        compose.onNodeWithText("Try demo").performScrollTo().performClick()
+        compose.onNodeWithText("Posts").performScrollTo().performClick()
+        waitFor("New post")
+        compose.onNodeWithText("New post").performClick()
+        field("Title").performTextReplacement("Quoted image")
+        field("Content").performTextReplacement(
+            """<!-- wp:quote --><blockquote class="wp-block-quote"><p>Look:</p><img src="https://s.w.org/style/images/about/WordPress-logotype-wmark.png" alt="Quoted image"/></blockquote><!-- /wp:quote -->""",
+        )
+        compose.onNodeWithText("More").performTouchInput { click() }
+        waitFor("Preview")
+        compose.onNodeWithText("Preview").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Mobile preview").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText("Look:") and hasAnyAncestor(hasTestTag("editorPreview"))).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Quoted image").performScrollTo().assertIsDisplayed()
+    }
+
     private fun assertRichContent(scope: SemanticsMatcher? = null) {
         fun node(matcher: SemanticsMatcher) = compose.onNode(scope?.let { matcher and hasAnyAncestor(it) } ?: matcher)
         fun nodes(matcher: SemanticsMatcher) =
