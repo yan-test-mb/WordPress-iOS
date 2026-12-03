@@ -104,7 +104,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
             else -> null
         }
         work(
-            load = { posts.save(previous?.id, title, body, status) },
+            load = { posts.save(previous, title, body, status) },
             update = { saved ->
                 val updated = if (state.posts.any { it.id == saved.id }) {
                     state.posts.map { if (it.id == saved.id) saved else it }

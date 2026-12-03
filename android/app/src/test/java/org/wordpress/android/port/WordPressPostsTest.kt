@@ -62,9 +62,10 @@ class WordPressPostsTest {
             }
         }
         val posts = WordPressPosts.connect("https://example.org/wp-json", "writer", "token", transport)
+        val previous = Post(7, "First", "Original body")
         posts.save(null, "First", "Original body", null)
-        posts.save(7, "Edited", "<!-- wp:paragraph --><p>Changed</p><!-- /wp:paragraph -->", null)
-        posts.save(7, "Edited", "Changed", "publish")
+        posts.save(previous, "Edited", "<!-- wp:paragraph --><p>Changed</p><!-- /wp:paragraph -->", null)
+        posts.save(previous, "Edited", "Changed", "publish")
 
         assertEquals("/wp-json/wp/v2/posts", writes[0].first)
         assertEquals("draft", writes[0].second.getString("status"))
@@ -73,6 +74,31 @@ class WordPressPostsTest {
         assertEquals("Edited", writes[1].second.getString("title"))
         assertEquals("<!-- wp:paragraph --><p>Changed</p><!-- /wp:paragraph -->", writes[1].second.getString("content"))
         assertEquals("publish", writes[2].second.getString("status"))
+    }
+
+    @Test
+    fun editingOnlyTitleDoesNotResendTheOldBodyAndEmptyEditsAreIncluded() {
+        val writes = mutableListOf<JSONObject>()
+        val transport = transport { request ->
+            if (request.method == "POST") {
+                val buffer = Buffer()
+                checkNotNull(request.body).writeTo(buffer)
+                writes += JSONObject(buffer.readUtf8())
+            }
+            reply(request, 200, if (request.url.encodedPath.endsWith("/users/me")) """{"id":1}""" else draft)
+        }
+        val posts = WordPressPosts.connect("https://example.org", "writer", "token", transport)
+        val previous = posts.open(7)
+
+        posts.save(previous, "New title", previous.body, null)
+        posts.save(previous, previous.title, "", null)
+        posts.save(previous, previous.title, previous.body, null)
+
+        assertEquals(2, writes.size)
+        assertEquals("New title", writes[0].getString("title"))
+        assertFalse(writes[0].has("content"))
+        assertFalse(writes[1].has("title"))
+        assertEquals("", writes[1].getString("content"))
     }
 
     @Test

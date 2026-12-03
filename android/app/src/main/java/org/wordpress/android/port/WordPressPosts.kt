@@ -28,11 +28,14 @@ class WordPressPosts private constructor(
     override fun open(id: Long): Post =
         parsePost(JSONObject(request("posts/$id", "context" to "edit").body))
 
-    override fun save(id: Long?, title: String, body: String, status: String?): Post {
-        val params = JSONObject().put("title", title).put("content", body)
-        if (status != null || id == null) params.put("status", status ?: "draft")
+    override fun save(previous: Post?, title: String, body: String, status: String?): Post {
+        val params = JSONObject()
+        if (title != previous?.title) params.put("title", title)
+        if (body != previous?.body) params.put("content", body)
+        if (status != null || previous == null) params.put("status", status ?: "draft")
+        if (previous != null && params.length() == 0) return open(previous.id)
         return parsePost(JSONObject(request(
-            if (id == null) "posts" else "posts/$id",
+            if (previous == null) "posts" else "posts/${previous.id}",
             "context" to "edit",
             body = params,
         ).body))

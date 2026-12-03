@@ -18,7 +18,7 @@ data class PostPage(val posts: List<Post>, val hasMore: Boolean = false)
 interface Posts {
     fun list(page: Int): PostPage
     fun open(id: Long): Post
-    fun save(id: Long?, title: String, body: String, status: String?): Post
+    fun save(previous: Post?, title: String, body: String, status: String?): Post
 }
 
 class DemoPosts(private val storage: SharedPreferences) : Posts {
@@ -43,10 +43,15 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
 
     override fun open(id: Long): Post = all().first { it.id == id }
 
-    override fun save(id: Long?, title: String, body: String, status: String?): Post {
+    override fun save(previous: Post?, title: String, body: String, status: String?): Post {
         val posts = all()
-        val previous = posts.find { it.id == id }
-        val post = Post(id ?: ((posts.maxOfOrNull { it.id } ?: 0) + 1), title, body, status ?: previous?.status ?: "draft")
+        val current = previous?.let { original -> posts.first { it.id == original.id } }
+        val post = Post(
+            id = previous?.id ?: ((posts.maxOfOrNull { it.id } ?: 0) + 1),
+            title = if (current != null && title == previous?.title) current.title else title,
+            body = if (current != null && body == previous?.body) current.body else body,
+            status = status ?: current?.status ?: "draft",
+        )
         val saved = JSONArray()
         (listOf(post) + posts.filterNot { it.id == post.id }).forEach {
             saved.put(JSONObject().put("id", it.id).put("title", it.title).put("body", it.body).put("status", it.status))
