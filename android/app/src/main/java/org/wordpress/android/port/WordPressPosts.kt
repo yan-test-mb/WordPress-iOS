@@ -2,6 +2,8 @@ package org.wordpress.android.port
 
 import java.io.IOException
 import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import okhttp3.Credentials
 import okhttp3.HttpUrl
@@ -93,15 +95,53 @@ class WordPressPosts private constructor(
         }
     }
 
-    override fun save(previous: Post?, title: String, body: String, status: String?): Post {
+    override fun save(previous: Post?, title: String, body: String, status: String?): Post =
+        save(previous, title, body, PostSaveOptions(status = status))
+
+    override fun save(previous: Post?, title: String, body: String, options: PostSaveOptions): Post {
         val params = JSONObject()
+        val status = options.status
         if (title != previous?.title) params.put("title", title)
         if (body != previous?.body) params.put("content", body)
         if (status != null || previous == null) params.put("status", status ?: "draft")
-        val dateGmt = previous?.dateGmt
-        if (status == "publish" && (dateGmt == null || dateGmt.isAfter(Instant.now()))) {
-            params.put("date_gmt", JSONObject.NULL)
+
+        when {
+            options.dateGmt != null -> {
+                if (options.dateGmt != previous?.dateGmt) {
+                    params.put("date_gmt", formatDateGmt(options.dateGmt))
+                }
+            }
+            options.clearDateGmt -> params.put("date_gmt", JSONObject.NULL)
+            status == "publish" -> {
+                val dateGmt = previous?.dateGmt
+                if (dateGmt == null || dateGmt.isAfter(Instant.now())) {
+                    params.put("date_gmt", JSONObject.NULL)
+                }
+            }
         }
+
+        if (options.excerpt != null && options.excerpt != (previous?.excerpt ?: "")) {
+            params.put("excerpt", options.excerpt)
+        }
+        if (options.slug != null && options.slug != (previous?.slug ?: "")) {
+            params.put("slug", options.slug)
+        }
+        if (options.sticky != null && options.sticky != (previous?.sticky ?: false)) {
+            params.put("sticky", options.sticky)
+        }
+        if (options.format != null && options.format != (previous?.format ?: "standard")) {
+            params.put("format", options.format)
+        }
+        if (options.commentStatus != null && (previous == null || options.commentStatus != previous.commentStatus)) {
+            params.put("comment_status", options.commentStatus)
+        }
+        if (options.pingStatus != null && (previous == null || options.pingStatus != previous.pingStatus)) {
+            params.put("ping_status", options.pingStatus)
+        }
+        if (options.password != null && options.password != (previous?.password ?: "")) {
+            params.put("password", options.password)
+        }
+
         if (previous != null && params.length() == 0) return open(previous.id)
         return parsePost(JSONObject(request(
             if (previous == null) "posts" else "posts/${previous.id}",
@@ -210,6 +250,12 @@ class WordPressPosts private constructor(
         private fun parsePost(data: JSONObject, isEditable: Boolean = true): Post {
             val title = data.getJSONObject("title")
             val content = data.getJSONObject("content")
+            val excerptObj = data.optJSONObject("excerpt")
+            val excerpt = when {
+                excerptObj == null -> ""
+                isEditable && excerptObj.has("raw") && !excerptObj.isNull("raw") -> excerptObj.optString("raw", "")
+                else -> excerptObj.optString("rendered", "")
+            }
             return Post(
                 id = data.getLong("id"),
                 title = if (isEditable) title.getString("raw") else "",
@@ -219,6 +265,13 @@ class WordPressPosts private constructor(
                 displayTitle = title.getString("rendered"),
                 isEditable = isEditable,
                 dateGmt = if (data.isNull("date_gmt")) null else parseDateGmt(data.getString("date_gmt")),
+                excerpt = excerpt,
+                slug = data.optString("slug", ""),
+                sticky = data.optBoolean("sticky", false),
+                format = data.optString("format", "standard").ifBlank { "standard" },
+                commentStatus = data.optString("comment_status", "open").ifBlank { "open" },
+                pingStatus = data.optString("ping_status", "open").ifBlank { "open" },
+                password = if (isEditable) data.optString("password", "") else "",
             )
         }
 
@@ -227,6 +280,11 @@ class WordPressPosts private constructor(
 
         private fun parseAccount(data: JSONObject): SiteAccount =
             SiteAccount(data.getString("username"), data.getString("name"), data.getString("email"))
+
+        private val GMT_FORMATTER: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC)
+
+        private fun formatDateGmt(instant: Instant): String = GMT_FORMATTER.format(instant)
 
         private fun parseDateGmt(value: String): Instant? = try {
             Instant.parse(value.removeSuffix("Z") + "Z")

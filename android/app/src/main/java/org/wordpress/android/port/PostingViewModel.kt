@@ -135,7 +135,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         },
     )
 
-    private fun readWordPressComToken(): String = wordPressComSession.readToken()
+    internal fun readWordPressComToken(): String = wordPressComSession.readToken()
         ?: throw WordPressComAuthException(401)
 
     fun signOutWordPressCom() = work(
@@ -367,22 +367,27 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun save(title: String, body: String, publish: Boolean = false) {
-        val posts = activeSession?.posts ?: return
-        if (state.busy) return
         val previous = state.current
-        if (previous == null && state.site?.canCreatePost != true) return
-        val creationToken = state.demoCreationToken
         val status = when {
             publish -> "publish"
             previous == null -> "draft"
             else -> null
         }
+        save(title, body, PostSaveOptions(status = status))
+    }
+
+    fun save(title: String, body: String, options: PostSaveOptions) {
+        val posts = activeSession?.posts ?: return
+        if (state.busy) return
+        val previous = state.current
+        if (previous == null && state.site?.canCreatePost != true) return
+        val creationToken = state.demoCreationToken
         work(
             load = {
                 if (creationToken == null) {
-                    posts.save(previous, title, body, status)
+                    posts.save(previous, title, body, options)
                 } else {
-                    demo.create(creationToken, title, body, checkNotNull(status))
+                    demo.create(creationToken, title, body, options)
                 }
             },
             update = { saved ->

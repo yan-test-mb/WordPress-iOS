@@ -34,7 +34,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -47,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -67,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.text.HtmlCompat
 import androidx.core.view.WindowCompat
+import org.wordpress.android.port.editor.BlockEditorScreen
+import org.wordpress.android.port.editor.PostSettingsDraft
 
 private const val DEMO_SCREEN = "demoScreen"
 private const val DEMO_POST_ID = "demoPostId"
@@ -74,6 +76,7 @@ private const val DEMO_CREATION_TOKEN = "demoCreationToken"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
+    private val notifications by viewModels<NotificationsViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,7 +101,7 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            WordPressApp(posting, dark, ::openWordPressComSignIn)
+            WordPressApp(posting, notifications, dark, ::openWordPressComSignIn)
         }
     }
 
@@ -148,8 +151,31 @@ private val WordPressDarkColors = darkColorScheme(
 )
 
 @Composable
-private fun WordPressApp(posting: PostingViewModel, dark: Boolean, openWordPressComSignIn: () -> Unit) {
+private fun WordPressApp(
+    posting: PostingViewModel,
+    notifications: NotificationsViewModel,
+    dark: Boolean,
+    openWordPressComSignIn: () -> Unit,
+) {
     val state = posting.state
+    var showNotifications by rememberSaveable { mutableStateOf(false) }
+    val fromSites = state.screen == Screen.Sites
+    val inNotifications = showNotifications && (state.screen == Screen.Posts || fromSites && state.signedInToWordPressCom)
+    val demoNotifications = !fromSites && state.isDemo
+    val wordPressComNotifications = state.signedInToWordPressCom && (fromSites || state.site?.wordpressComId != null)
+    val openNotifications = { showNotifications = true }
+    LaunchedEffect(inNotifications, demoNotifications, wordPressComNotifications) {
+        if (inNotifications) {
+            val accessToken = if (wordPressComNotifications) posting::readWordPressComToken else null
+            notifications.enter(demoNotifications, accessToken)
+        } else {
+            showNotifications = false
+            notifications.close()
+        }
+    }
+    fun backFromNotifications() {
+        if (notifications.state.selected != null) notifications.back() else showNotifications = false
+    }
     MaterialTheme(colorScheme = if (dark) WordPressDarkColors else WordPressColors) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(
@@ -158,6 +184,14 @@ private fun WordPressApp(posting: PostingViewModel, dark: Boolean, openWordPress
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
                     AppHeader(state, posting)
+                    if (inNotifications) {
+                        NotificationsScreen(
+                            notifications,
+                            if (fromSites) R.string.notifications_back_sites else R.string.notifications_back_posts,
+                            ::backFromNotifications,
+                        )
+                        return@Column
+                    }
                     if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     state.error?.let {
                         Text(
@@ -173,17 +207,17 @@ private fun WordPressApp(posting: PostingViewModel, dark: Boolean, openWordPress
                                 state, posting.wordPressComConfigured, openWordPressComSignIn,
                                 { posting.cancelWordPressCom() }, posting::connect, posting::openDemo,
                             )
-                            Screen.Sites -> SitesScreen(state, posting)
+                            Screen.Sites -> SitesScreen(state, posting, openNotifications)
                             Screen.Dashboard -> DashboardScreen(state, posting)
                             Screen.SiteSettings -> SiteSettingsScreen(state, posting)
                             Screen.Me -> MeScreen(state, posting)
                             Screen.AccountSettings -> AccountSettingsScreen(state, posting)
                             Screen.AppSettings -> AppSettingsScreen(posting.appearance, posting::changeAppearance)
-                            Screen.Posts -> PostsScreen(state, posting)
+                            Screen.Posts -> PostsScreen(state, posting, openNotifications)
                             Screen.Stats -> StatsScreen(posting.statsSource, posting::back)
                             Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                             Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
-                                EditScreen(state.current, state.busy, posting::back, posting::save)
+                                BlockEditorScreen(state.current, state.busy, posting::back, posting::save)
                             }
                         }
                     }
@@ -197,7 +231,9 @@ private fun WordPressApp(posting: PostingViewModel, dark: Boolean, openWordPress
         Screen.Dashboard, Screen.Edit -> false
         else -> true
     }
-    BackHandler(handlesBack, posting::back)
+    BackHandler(handlesBack || inNotifications) {
+        if (inNotifications) backFromNotifications() else posting.back()
+    }
 }
 
 @Composable
@@ -305,7 +341,7 @@ private fun ConnectScreen(
 }
 
 @Composable
-private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
+private fun PostsScreen(state: PostingState, posting: PostingViewModel, openNotifications: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         item {
             Spacer(Modifier.height(24.dp))
@@ -320,6 +356,7 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
                     TextButton(posting::showSites, enabled = !state.busy) { Text("Switch site") }
                 }
             }
+            TextButton(openNotifications, enabled = !state.busy) { Text(stringResource(R.string.notifications_title)) }
             if (state.posts.isEmpty() && !state.busy && state.error == null) {
                 val message = if (state.site?.canCreatePost == true) "No posts yet. Create a post to get started." else "No published posts yet."
                 Text(message, Modifier.padding(vertical = 18.dp))
@@ -361,87 +398,30 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
         }
         Text(post.statusLabel(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         Text(post.titleForDisplay(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        val metaParts = buildList {
+            if (post.sticky) add("Sticky")
+            if (post.password.isNotBlank()) add("Password protected")
+            if (post.status == "future" && post.dateGmt != null) {
+                add("Scheduled: ${PostSettingsDraft.formatUtc(post.dateGmt)} UTC")
+            }
+            if (post.slug.isNotBlank()) add("/${post.slug}")
+        }
+        if (metaParts.isNotEmpty()) {
+            Text(
+                metaParts.joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (post.excerpt.isNotBlank()) {
+            Text(
+                post.excerpt.asText(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         HorizontalDivider()
         Text(post.preview.asText().ifBlank { "This post has no content." }, style = MaterialTheme.typography.bodyLarge)
-    }
-}
-
-@Composable
-private fun EditScreen(post: Post?, busy: Boolean, back: () -> Unit, save: (String, String, Boolean) -> Unit) {
-    val initialTitle = post?.title.orEmpty()
-    val initialBody = post?.body.orEmpty()
-    var draft by rememberSaveable(post?.id, stateSaver = postEditDraftSaver(post?.id)) {
-        mutableStateOf(PostEditDraft(initialTitle, initialBody))
-    }
-    val leave = {
-        if (!busy) {
-            if (draft.title != initialTitle || draft.body != initialBody) {
-                draft = draft.copy(confirmDiscard = true)
-            } else {
-                back()
-            }
-        }
-    }
-    val allowPublish = post == null || post.status == "draft"
-    val canSave = !busy && (draft.title.isNotBlank() || draft.body.isNotBlank())
-    BackHandler(onBack = leave)
-
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        TextButton(leave, enabled = !busy) { Text("Cancel") }
-        Text(
-            if (post == null) "New post" else "Edit post",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-        )
-        OutlinedTextField(
-            draft.title, { draft = draft.copy(title = it) }, Modifier.fillMaxWidth(),
-            label = { Text("Title") }, singleLine = true, enabled = !busy,
-        )
-        OutlinedTextField(
-            draft.body, { draft = draft.copy(body = it) }, Modifier.fillMaxWidth(),
-            label = { Text("Content") },
-            supportingText = { Text("Plain text or HTML. Existing blocks appear as HTML markup.") },
-            minLines = 6, enabled = !busy,
-        )
-        Button({ save(draft.title, draft.body, false) }, Modifier.fillMaxWidth(), enabled = canSave) {
-            Text(when {
-                post?.status == "publish" -> "Update published post"
-                allowPublish -> "Save draft"
-                else -> "Save changes"
-            })
-        }
-        if (allowPublish) {
-            FilledTonalButton({ draft = draft.copy(confirmPublish = true) }, Modifier.fillMaxWidth(), enabled = canSave) {
-                Text("Publish…")
-            }
-        }
-    }
-    if (draft.confirmDiscard) {
-        AlertDialog(
-            onDismissRequest = { draft = draft.copy(confirmDiscard = false) },
-            title = { Text("Discard unsaved changes?") },
-            confirmButton = {
-                TextButton({ draft = draft.copy(confirmDiscard = false); back() }) { Text("Discard") }
-            },
-            dismissButton = { TextButton({ draft = draft.copy(confirmDiscard = false) }) { Text("Keep editing") } },
-        )
-    }
-    if (draft.confirmPublish) {
-        AlertDialog(
-            onDismissRequest = { draft = draft.copy(confirmPublish = false) },
-            title = { Text("Publish this post?") },
-            text = { Text("The post will be published immediately on this site.") },
-            confirmButton = {
-                TextButton({
-                    draft = draft.copy(confirmPublish = false)
-                    save(draft.title, draft.body, true)
-                }) { Text("Publish") }
-            },
-            dismissButton = { TextButton({ draft = draft.copy(confirmPublish = false) }) { Text("Cancel") } },
-        )
     }
 }
 

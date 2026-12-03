@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -40,7 +41,7 @@ import androidx.core.net.toUri
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
-internal fun SitesScreen(state: PostingState, posting: PostingViewModel) {
+internal fun SitesScreen(state: PostingState, posting: PostingViewModel, openNotifications: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val searchTerm = query.trim()
     val results = state.sites.filter {
@@ -53,7 +54,11 @@ internal fun SitesScreen(state: PostingState, posting: PostingViewModel) {
             singleLine = true,
         )
         if (results.isEmpty() && !state.busy) {
-            Text(if (query.isBlank()) "No sites available." else "No matching sites.")
+            Text(when {
+                query.isNotBlank() -> "No matching sites."
+                state.signedInToWordPressCom -> "No sites were found for this account."
+                else -> "No sites available."
+            })
         }
         results.forEach { site ->
             val detail = listOfNotNull(
@@ -65,6 +70,7 @@ internal fun SitesScreen(state: PostingState, posting: PostingViewModel) {
         }
         if (state.signedInToWordPressCom) {
             TextButton(posting::refreshWordPressComSites, enabled = !state.busy) { Text("Refresh WordPress.com sites") }
+            TextButton(openNotifications, enabled = !state.busy) { Text(stringResource(R.string.notifications_title)) }
         }
         Button(posting::showConnect, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("Add a site") }
     }
