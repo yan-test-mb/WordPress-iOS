@@ -12,13 +12,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
@@ -60,6 +65,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -100,6 +106,69 @@ class ReaderScreenTest {
         assertTrue("The date should use Arabic-Indic digits: $label", label.filter(Char::isDigit).all { it in '٠'..'٩' })
         val (day, month, year) = fields.map { layout.getBoundingBox(it).left }
         assertTrue("The Arabic date should read day/month/year from right to left", day > month && month > year)
+    }
+
+    @Test
+    fun articleHeaderScrollsAwayAtMaximumTextSize() {
+        val preferences = compose.activity.getSharedPreferences("reader_display", Context.MODE_PRIVATE)
+        val previousZoom = preferences.getInt("zoom", 100)
+        preferences.edit().putInt("zoom", 180).commit()
+        try {
+            val article = JSONObject()
+                .put("ID", 1).put("site_ID", 2).put("site_name", "Site for accessible reading")
+                .put("title", "An article with a long title that needs several lines at the maximum text size")
+                .put("content", (1..30).joinToString("") { "<p>Readable paragraph $it</p>" })
+            launchReader(narrow = true) { path ->
+                when (path) {
+                    "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$article}]}"""
+                    "/rest/v1.2/read/sites/2/posts/1/" -> article.toString()
+                    else -> """{"posts":[]}"""
+                }
+            }
+            val title = compose.onNodeWithText(article.getString("title"))
+            waitFor(article.getString("title"))
+            title.performClick()
+            title.assertIsDisplayed()
+            compose.waitUntil(10_000) { compose.runOnUiThread { currentWebView()?.canScrollVertically(1) == true } }
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            repeat(2) {
+                device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4,
+                    device.displayWidth / 2, device.displayHeight / 4, 24)
+            }
+            title.assertIsNotDisplayed()
+            compose.onNodeWithText("Back").assertIsDisplayed()
+        } finally {
+            preferences.edit().putInt("zoom", previousZoom).commit()
+        }
+    }
+
+    @Test
+    fun horizontalSwipeKeepsSingleArticlePhotoOpen() {
+        val photo = ReaderPhoto("https://example.org/photo.jpg".toHttpUrl(), "Single photo")
+        compose.setContent {
+            var open by remember { mutableStateOf(true) }
+            if (open) {
+                ReaderPhotoViewer(ReaderPhotoSelection(listOf(photo), index = 0)) { open = false }
+            }
+        }
+        val close = compose.onNodeWithContentDescription("Close viewer")
+        close.assertIsDisplayed()
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        device.swipe(device.displayWidth * 4 / 5, device.displayHeight / 2,
+            device.displayWidth / 5, device.displayHeight / 2, 30)
+        close.assertIsDisplayed()
+        val dialog = compose.onNode(isDialog())
+        dialog.performTouchInput {
+            swipe(centerRight - Offset(width * 0.1f, height * 0.08f),
+                centerLeft + Offset(width * 0.1f, height * 0.08f), durationMillis = 120)
+        }
+        close.assertIsDisplayed()
+        dialog.performTouchInput {
+            swipe(center, center + Offset(-width * 0.40f, width * 0.39f), durationMillis = 100)
+        }
+        close.assertIsDisplayed()
+        dialog.performTouchInput { swipe(center, center + Offset(0f, height * 0.3f), durationMillis = 120) }
+        close.assertDoesNotExist()
     }
 
     @Test
@@ -203,6 +272,56 @@ class ReaderScreenTest {
         connected.complete(Unit)
         waitFor("Recovered daily prompt")
         compose.onNodeWithText("No internet connection. Some content may be unavailable while offline.").assertDoesNotExist()
+    }
+
+    @Test
+    fun publicSiteFeedRetriesATransientFailureWithoutRefresh() {
+        val requests = AtomicInteger()
+        launchReader { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" ->
+                    """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Discover article","site_name":"Example Site"}}]}"""
+                "/rest/v1.2/read/sites/2/posts" -> {
+                    if (requests.incrementAndGet() == 1) throw IOException("Connection interrupted")
+                    """{"posts":[{"ID":2,"site_ID":2,"title":"Recovered site article"}]}"""
+                }
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Example Site")
+        compose.onNodeWithText("Example Site").performClick()
+        waitFor("Recovered site article")
+        assertEquals(2, requests.get())
+    }
+
+    @Test
+    fun siteFeedReloadsWhenValidatedInternetReturnsAfterItsRetryFails() {
+        val validated = AtomicBoolean(true)
+        val connected = CompletableDeferred<Unit>()
+        val requests = AtomicInteger()
+        launchReader(networkAvailable = validated::get, awaitNetwork = { connected.await() }) { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" ->
+                    """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Discover article","site_name":"Example Site"}}]}"""
+                "/rest/v1.2/read/sites/2/posts" -> when (requests.incrementAndGet()) {
+                    1 -> throw IOException("Connection interrupted")
+                    2 -> {
+                        validated.set(false)
+                        throw IOException("Network lost internet access")
+                    }
+                    else -> """{"posts":[{"ID":2,"site_ID":2,"title":"Reconnected site article"}]}"""
+                }
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Example Site")
+        compose.onNodeWithText("Example Site").performClick()
+        waitFor("No internet connection. Some content may be unavailable while offline.")
+        assertEquals(2, requests.get())
+        validated.set(true)
+        connected.complete(Unit)
+        waitFor("Reconnected site article")
+        assertEquals(3, requests.get())
     }
 
     @Test
@@ -325,13 +444,15 @@ class ReaderScreenTest {
     fun reopeningArticleAfterLeavingItsRelatedChainStartsAtTheTop() {
         launchRelatedArticles()
         compose.onNodeWithText("Example site").performClick()
-        waitForSiteArticleFeed()
-        waitFor("Site parent article")
+        waitForSiteArticleFeed("initial site article feed is loaded")
+        waitForRelatedChain("site parent article appears in the initial feed", 5_000) {
+            hasUniqueText("Site parent article")
+        }
         compose.onNodeWithText("Site parent article").performScrollTo().performClick()
         val parent = compose.runOnIdle { checkNotNull(reader.state.article) }
         var scrollRequested = false
-        compose.waitUntil("parent WebView scroll is saved", 10_000) {
-            val view = compose.runOnUiThread { currentWebView() } ?: return@waitUntil false
+        waitForRelatedChain("parent WebView scroll is saved") {
+            val view = compose.runOnUiThread { currentWebView() } ?: return@waitForRelatedChain false
             if (!scrollRequested && evaluateWebScript(
                     view, "document.readyState === 'complete' && !!document.querySelector('footer a.reader-related')",
                 ) == "true"
@@ -354,27 +475,56 @@ class ReaderScreenTest {
         }
         val previousScrollY = compose.runOnIdle { reader.articleScroll(parent).first }
         assertTrue(previousScrollY > 0)
+        val originalView = compose.runOnUiThread { checkNotNull(currentWebView()) }
         val related = runBlocking { reader.relatedPosts(parent).single().post }
         compose.runOnIdle { reader.openRelated(related) }
         compose.onNodeWithText("Related article").assertIsDisplayed()
 
         compose.onNodeWithText("Example site").performClick()
-        waitForSiteArticleFeed()
+        waitForSiteArticleFeed("site article feed is loaded after leaving the related chain")
         compose.onNodeWithText("Site parent article").performScrollTo().performClick()
 
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        compose.waitUntil(10_000) {
-            device.findObject(By.text("Long article"))?.visibleBounds?.height()?.let { it > 0 } == true &&
-                compose.runOnUiThread { currentWebView()?.canScrollVertically(1) == true }
+        waitForRelatedChain("the reopened site article has loaded in a new WebView") {
+            compose.runOnUiThread {
+                currentWebView()?.let { view ->
+                    view !== originalView && (view.canScrollVertically(-1) || view.canScrollVertically(1))
+                } == true
+            }
         }
+        compose.onNodeWithText("Site parent article").assertIsDisplayed()
         assertEquals(0, compose.runOnUiThread { checkNotNull(currentWebView()).scrollY })
     }
 
-    private fun waitForSiteArticleFeed() {
-        compose.waitUntil(10_000) {
+    private fun waitForSiteArticleFeed(description: String) {
+        waitForRelatedChain(description) {
             compose.runOnIdle {
                 reader.state.feed is ReaderFeed.Site && reader.state.article == null && !reader.state.loading
             }
+        }
+    }
+
+    private fun waitForRelatedChain(description: String, timeoutMillis: Long = 10_000, condition: () -> Boolean) {
+        try {
+            compose.waitUntil(description, timeoutMillis, condition)
+        } catch (timeout: ComposeTimeoutException) {
+            val state = runCatching {
+                compose.runOnUiThread {
+                    val state = reader.state
+                    val webView = currentWebView()
+                    val feedLoaded = state.feed is ReaderFeed.Site && !state.loading
+                    val savedScrollY = state.article?.let { reader.articleScroll(it).first }
+                    "feedLoaded=$feedLoaded feedLoading=${state.loading} feedHasError=${state.error != null} " +
+                        "feedPosts=${state.posts.size} " +
+                        "articleId=${state.article?.id} articleLoading=${state.loadingArticle} " +
+                        "savedScrollY=$savedScrollY liveScrollY=${webView?.scrollY} " +
+                        "webViewContentHeight=${webView?.contentHeight} canScrollDown=${webView?.canScrollVertically(1)}"
+                }
+            }.getOrElse { "readerStateUnavailable=${it.javaClass.simpleName}" }
+            val articleRendered = runCatching {
+                val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+                device.findObject(By.text("Long article"))?.visibleBounds?.height()?.let { it > 0 } == true
+            }.getOrNull()
+            throw AssertionError("Timed out waiting for $description: $state articleRendered=$articleRendered", timeout)
         }
     }
 
@@ -654,7 +804,7 @@ class ReaderScreenTest {
                 else -> error("Unexpected Reader request: $path")
             }
         }
-        waitFor("Comments (1)")
+        waitFor("Comments (1)", "comments button is available before opening the dialog")
         try {
             compose.onNodeWithText("Comments (1)").performClick()
             compose.onNodeWithText("Comments").assertIsDisplayed()
@@ -662,17 +812,21 @@ class ReaderScreenTest {
             releaseComments.countDown()
         }
         val replyToAlice = hasText("Reply to Alice") and hasClickAction()
-        compose.waitUntil(5_000) { compose.onAllNodes(replyToAlice).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil("Alice's comment offers Reply before restoration", 5_000) {
+            compose.onAllNodes(replyToAlice).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNode(replyToAlice).performClick()
         compose.onNodeWithText("Cancel reply to Alice").assertIsDisplayed()
         restoration.emulateSavedInstanceStateRestore()
-        waitFor("Cancel reply to Alice")
-        waitFor("First comment")
+        waitFor("Cancel reply to Alice", "reply target is retained after restoration")
+        waitFor("First comment", "first comment is visible after restoration")
         compose.onNode(hasSetTextAction()).performTextInput("Thread reply")
         val postReply = hasText("Post reply") and isEnabled()
-        compose.waitUntil(5_000) { compose.onAllNodes(postReply).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil("Post reply is enabled after entering the reply", 5_000) {
+            compose.onAllNodes(postReply).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNode(postReply).performClick()
-        waitFor("Write a comment")
+        waitFor("Write a comment", "composer resets after posting the thread reply")
         assertTrue(postedToThread.get())
         compose.onNodeWithText("Cancel reply to Alice").assertDoesNotExist()
     }
@@ -926,7 +1080,11 @@ class ReaderScreenTest {
         }
     }
 
-    private fun waitFor(text: String) = compose.waitUntil(5_000) {
+    private fun waitFor(text: String, step: String? = null) =
+        compose.waitUntil(listOfNotNull(step, "exactly one node with text \"$text\"").joinToString(": "), 5_000) {
+            hasUniqueText(text)
+        }
+
+    private fun hasUniqueText(text: String) =
         runCatching { compose.onNodeWithText(text).fetchSemanticsNode() }.isSuccess
-    }
 }

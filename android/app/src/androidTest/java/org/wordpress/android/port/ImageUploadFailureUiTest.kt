@@ -24,7 +24,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
@@ -125,10 +124,12 @@ class ImageUploadFailureUiTest {
             node("Posts").performClick()
             waitFor("New post")
             node("New post").performClick()
-            compose.onNode(hasSetTextAction() and hasText("Title")).performTextReplacement("Offline photo")
-            node("+ Add block").performScrollTo().performClick()
-            waitFor("Image")
-            compose.onNode(hasText("Image") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+            node("+ Add block").performScrollTo().assertIsDisplayed().performClick()
+            val addImageBlock = hasText("Image") and hasAnyAncestor(isDialog())
+            compose.waitUntil("the block inserter offers Image", 10_000) {
+                compose.onAllNodes(addImageBlock).fetchSemanticsNodes().size == 1
+            }
+            compose.onNode(addImageBlock).performScrollTo().performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
 
             // Offline: the picked photo stays in the block, dimmed, with Retry and Stop upload.

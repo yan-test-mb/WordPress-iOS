@@ -10,11 +10,13 @@ internal data class PostEditDraft(
     val confirmPublish: Boolean = false,
     val codeMode: Boolean = false,
     val settings: PostSettingsDraft = PostSettingsDraft(),
+    val bodyRebasedOnRestore: Boolean = false,
+    val visibilityResetOnRestore: Boolean = false,
 )
 
-internal fun postEditDraftSaver(postId: Long?) = listSaver<PostEditDraft, Any>(
+internal fun postEditDraftSaver(postId: Long?, baseline: PostEditDraft? = null) = listSaver<PostEditDraft, Any>(
     save = {
-        listOf(
+        val saved = listOf(
             postId?.toString().orEmpty(),
             it.title,
             it.body,
@@ -22,22 +24,53 @@ internal fun postEditDraftSaver(postId: Long?) = listSaver<PostEditDraft, Any>(
             it.confirmPublish,
             it.codeMode,
         ) + it.settings.savedFields()
+        if (baseline == null) saved else {
+            val fields = it.editableFields()
+            val originals = baseline.editableFields()
+            saved + listOf(BooleanArray(fields.size) { index ->
+                val field = fields[index]
+                val original = originals[index]
+                if (field is LongArray && original is LongArray) !field.contentEquals(original) else field != original
+            })
+        }
     },
     restore = {
         if (it[0] == postId?.toString().orEmpty()) {
+            val originals = baseline?.editableFields()
+            val changed = it.lastOrNull() as? BooleanArray
+            val fields = listOf(it[1], it[2]) + it.drop(6).let { settings ->
+                if (changed == null) settings else settings.dropLast(1)
+            }
+            val restored = if (originals != null && changed?.size == originals.size) {
+                originals.mapIndexed { index, original -> if (changed[index]) fields[index] else original }
+            } else {
+                fields
+            }
+            val settings = restoreSettings(restored.drop(2))
+            val savedSettings = restoreSettings(fields.drop(2))
+            val visibilityReset = baseline != null && settings.status == "private" && settings.password.isNotBlank() &&
+                (savedSettings.status != "private" || savedSettings.password.isBlank())
             PostEditDraft(
-                title = it[1] as String,
-                body = it[2] as String,
+                title = restored[0] as String,
+                body = restored[1] as String,
                 confirmDiscard = it[3] as Boolean,
-                confirmPublish = it[4] as Boolean,
+                confirmPublish = it[4] as Boolean && !visibilityReset,
                 codeMode = it.getOrNull(5) as? Boolean ?: false,
-                settings = restoreSettings(it.drop(6)),
+                settings = if (visibilityReset && baseline != null) {
+                    settings.copy(status = baseline.settings.status, password = baseline.settings.password)
+                } else {
+                    settings
+                },
+                bodyRebasedOnRestore = restored[1] != it[2],
+                visibilityResetOnRestore = visibilityReset,
             )
         } else {
             null
         }
     },
 )
+
+private fun PostEditDraft.editableFields(): List<Any> = listOf(title, body) + settings.savedFields()
 
 internal val postSettingsDraftSaver = listSaver<PostSettingsDraft, Any>(
     save = { it.savedFields() },

@@ -3,6 +3,7 @@ package org.wordpress.android.port
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
@@ -744,8 +746,24 @@ class RevokedCredentialsUiTest {
     }
 
     private fun waitFor(text: String) {
-        compose.waitUntil("exactly one node with text \"$text\"", 5_000) {
-            compose.onAllNodesWithText(text).fetchSemanticsNodes().size == 1
+        try {
+            compose.waitUntil("exactly one node with text \"$text\"", 5_000) {
+                compose.onAllNodesWithText(text).fetchSemanticsNodes().size == 1
+            }
+        } catch (timeout: ComposeTimeoutException) {
+            if (text != "My Site" && text != "Posts") throw timeout
+            val count = runCatching { compose.onAllNodesWithText(text).fetchSemanticsNodes().size }.getOrNull()
+            val detail = runCatching {
+                compose.runOnUiThread {
+                    val activity = compose.activity
+                    val state = ViewModelProvider(activity)[PostingViewModel::class].state
+                    val decor = activity.window.decorView
+                    val imeVisible = ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime())
+                    "screen=${state.screen} busy=${state.busy} hasError=${state.error != null} " +
+                        "focused=${decor.hasWindowFocus()} ime=$imeVisible"
+                }
+            }.getOrElse { "screenStateUnavailable=${it.javaClass.simpleName}" }
+            throw AssertionError("Timed out waiting for exactly one node with text \"$text\": count=$count $detail", timeout)
         }
     }
 }

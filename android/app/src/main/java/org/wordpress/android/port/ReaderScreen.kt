@@ -14,7 +14,11 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,8 +28,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -66,24 +72,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.text.HtmlCompat
 import java.io.IOException
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlin.math.roundToInt
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -137,6 +148,8 @@ internal fun ReaderScreen(
                 modifier = Modifier.weight(1f).padding(start = 8.dp),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             if (canRefresh) {
                 TextButton(reader::refresh, enabled = !state.loading) { Text("Refresh") }
@@ -636,61 +649,78 @@ private fun ReaderArticle(
             zoom, smaller, larger,
         ) { displaySettings = false }
     }
-    Column(Modifier.fillMaxSize()) {
-        ReaderSiteHeading(post, post.readerSite?.let { site -> { reader.openStream(ReaderFeed.Site(site)) } })
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text(readerText(post.titleHtml).ifBlank { "Untitled article" }, style = MaterialTheme.typography.headlineSmall,
-                maxLines = 4, overflow = TextOverflow.Ellipsis)
-            ReaderByline(post, showTime = true)
-        }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
-            val canUpdate = state.signedIn && !state.updating && !state.loadingArticle
-            if (state.signedIn && !post.isPrivate && onReblog != null) {
-                TextButton({ onReblog(post) }, enabled = canUpdate) { Text("Reblog") }
-            }
-            if (post.canLike) TextButton({ reader.toggleLike(post) }, enabled = canUpdate) {
-                Text("${if (post.liked) "Unlike" else "Like"} (${displayCount(post.likeCount)})")
-            }
-            if (post.canFollow) TextButton({ reader.toggleFollow(post) }, enabled = canUpdate) {
-                Text(if (post.following) "Unfollow site" else "Follow site")
-            }
-            if (state.signedIn || !post.isPrivate) TextButton(
-                { reader.toggleSave(post) },
-                enabled = !state.updating && !state.loadingArticle && (!state.signedIn || state.accountKeys != null),
-            ) {
-                Text(if (state.isSaved(post)) "Remove save" else "Save")
-            }
-            if (webUrl(post.url)) TextButton({ openReaderLink(context, post.url) }) { Text("Open original") }
-            if (post.canReadComments) TextButton(showComments) { Text("Comments (${displayCount(post.commentCount)})") }
-            if (webUrl(post.url)) {
-                TextButton({
-                    val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, post.url)
-                    context.startActivity(Intent.createChooser(share, null))
-                }) { Text("Share") }
-            }
-            ReaderPostMenu(post, state, reader, larger, smaller) { displaySettings = true }
-        }
-        if (!state.signedIn && (post.canLike || post.canFollow)) {
-            Text("Sign in to WordPress.com to like or follow.", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                style = MaterialTheme.typography.bodySmall)
-        }
-        if (state.loadingArticle || state.updating) LinearProgressIndicator(Modifier.fillMaxWidth())
-        state.articleError?.let {
-            Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-        }
+    val (initialScrollY, onScroll) = reader.articleScroll(post)
+    var scrollY by rememberSaveable(post.key) { mutableIntStateOf(initialScrollY) }
+    var headerHeight by remember { mutableIntStateOf(0) }
+    var webView by remember(post.key) { mutableStateOf<ReaderArticleWebView?>(null) }
+    val headerScroll = rememberScrollableState { delta ->
+        val view = webView ?: return@rememberScrollableState 0f
+        view.scrollByHeaderDrag(delta)
+    }
+    Box(Modifier.fillMaxSize().clipToBounds()) {
         val content = post.articleHtml
-        if (content.isNotBlank() || !state.loadingArticle) {
-            val (initialScrollY, onScroll) = reader.articleScroll(post)
+        if (headerHeight > 0 && (content.isNotBlank() || !state.loadingArticle)) {
             val colors = if (palette == ReaderPalette.System && MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
                 ReaderPalette.Oled
             } else palette
+            val spacer = with(LocalDensity.current) { headerHeight.toDp().value }
             ReaderArticleBody(
-                post, content, related, zoom, font, colors, Modifier.fillMaxWidth().weight(1f),
-                initialScrollY = initialScrollY,
-                onScroll = onScroll,
+                post, content, related, zoom, font, colors, Modifier.fillMaxSize(),
+                headerHeight = spacer,
+                scrollY = { scrollY },
+                onScroll = { scrollY = it; onScroll(it) },
+                onViewReady = { webView = it },
                 openTag = { reader.openStream(ReaderFeed.Tag(it)) },
                 openRelated = reader::openRelated,
             )
+        }
+        Column(
+            Modifier.fillMaxWidth().offset { IntOffset(0, -scrollY) }.wrapContentHeight(Alignment.Top, unbounded = true)
+                .onSizeChanged { headerHeight = it.height }
+                .background(MaterialTheme.colorScheme.surface)
+                .scrollable(headerScroll, Orientation.Vertical),
+        ) {
+            ReaderSiteHeading(post, post.readerSite?.let { site -> { reader.openStream(ReaderFeed.Site(site)) } })
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(readerText(post.titleHtml).ifBlank { "Untitled article" }, style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 4, overflow = TextOverflow.Ellipsis)
+                ReaderByline(post, showTime = true)
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
+                val canUpdate = state.signedIn && !state.updating && !state.loadingArticle
+                if (state.signedIn && !post.isPrivate && onReblog != null) {
+                    TextButton({ onReblog(post) }, enabled = canUpdate) { Text("Reblog") }
+                }
+                if (post.canLike) TextButton({ reader.toggleLike(post) }, enabled = canUpdate) {
+                    Text("${if (post.liked) "Unlike" else "Like"} (${displayCount(post.likeCount)})")
+                }
+                if (post.canFollow) TextButton({ reader.toggleFollow(post) }, enabled = canUpdate) {
+                    Text(if (post.following) "Unfollow site" else "Follow site")
+                }
+                if (state.signedIn || !post.isPrivate) TextButton(
+                    { reader.toggleSave(post) },
+                    enabled = !state.updating && !state.loadingArticle && (!state.signedIn || state.accountKeys != null),
+                ) {
+                    Text(if (state.isSaved(post)) "Remove save" else "Save")
+                }
+                if (webUrl(post.url)) TextButton({ openReaderLink(context, post.url) }) { Text("Open original") }
+                if (post.canReadComments) TextButton(showComments) { Text("Comments (${displayCount(post.commentCount)})") }
+                if (webUrl(post.url)) {
+                    TextButton({
+                        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, post.url)
+                        context.startActivity(Intent.createChooser(share, null))
+                    }) { Text("Share") }
+                }
+                ReaderPostMenu(post, state, reader, larger, smaller) { displaySettings = true }
+            }
+            if (!state.signedIn && (post.canLike || post.canFollow)) {
+                Text("Sign in to WordPress.com to like or follow.", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            if (state.loadingArticle || state.updating) LinearProgressIndicator(Modifier.fillMaxWidth())
+            state.articleError?.let {
+                Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }
@@ -809,32 +839,30 @@ private fun ReaderArticleBody(
     font: ReaderFont,
     palette: ReaderPalette,
     modifier: Modifier,
-    initialScrollY: Int,
+    headerHeight: Float,
+    scrollY: () -> Int,
     onScroll: (Int) -> Unit,
+    onViewReady: (ReaderArticleWebView?) -> Unit,
     openTag: (String) -> Unit,
     openRelated: (ReaderPost) -> Unit,
 ) {
-    var savedScrollY by rememberSaveable(post.key) { mutableIntStateOf(initialScrollY) }
     var selectedPhotoIndex by rememberSaveable(post.key, post.url, content) { mutableIntStateOf(-1) }
     val markup = remember(content, post.url) {
         ReaderArticleMarkup(content.ifBlank { "<p>No article content is available.</p>" }, post.url)
     }
     val currentOpenTag by rememberUpdatedState(openTag)
     val currentOpenRelated by rememberUpdatedState(openRelated)
+    val currentOnScroll by rememberUpdatedState(onScroll)
+    val currentScrollY by rememberUpdatedState(scrollY)
     val locale = LocalConfiguration.current.locales[0]
     val extras = remember(post.key, post.tags, related, locale) { ReaderArticleExtras(post, related, locale) }
-    key(post.key, post.url, content, font, palette, extras) {
+    key(post.key, post.url, content, font, palette, extras, headerHeight) {
         AndroidView(
             modifier = modifier,
             factory = { context ->
-                WebView(context).apply {
+                ReaderArticleWebView(context).apply {
                     var trackingScroll = false
-                    setOnScrollChangeListener { _, _, y, _, _ ->
-                        if (trackingScroll) {
-                            savedScrollY = y
-                            onScroll(y)
-                        }
-                    }
+                    setOnScrollChangeListener { _, _, y, _, _ -> if (trackingScroll) currentOnScroll(y) }
                     settings.javaScriptEnabled = false
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
@@ -844,8 +872,10 @@ private fun ReaderArticleBody(
                             view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
                                 override fun onComplete(requestId: Long) {
                                     if (trackingScroll) return
-                                    view.scrollTo(0, savedScrollY)
+                                    view.scrollTo(0, currentScrollY())
                                     trackingScroll = true
+                                    currentOnScroll(view.scrollY)
+                                    onViewReady(this@apply)
                                 }
                             })
                         }
@@ -869,7 +899,8 @@ private fun ReaderArticleBody(
                         post.url.takeIf(::webUrl),
                         """<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
                         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
-                        <style>body { overflow-wrap: anywhere; margin: 16px; font: 18px/1.55 ${font.css}; color: ${palette.foreground}; background: ${palette.background}; }
+                        <style>body { overflow-wrap: anywhere; margin: 0; font: 18px/1.55 ${font.css}; color: ${palette.foreground}; background: ${palette.background}; }
+                        main { display: flow-root; margin: 16px; }
                         img, video { max-width: 100%; height: auto; } figure { margin: 16px 0; }
                         pre, table { max-width: 100%; overflow: auto; } a { color: ${palette.link}; }
                         .reader-tag { border: 1px solid; border-radius: 1em; display: inline-block; margin: .2em; padding: .2em .6em; }
@@ -879,20 +910,29 @@ private fun ReaderArticleBody(
                         .reader-tag-overflow[open] .reader-tag-hide { display: inline; }
                         .reader-related { display: block; margin: 1em 0; } .reader-related img { max-height: 9em; display: block; }
                         .reader-related p { margin: .25em 0; }</style>
-                        </head><body>${markup.html}
-                        ${extras.html}</body></html>""",
+                        </head><body><div aria-hidden="true" style="height:${headerHeight}px"></div><main>${markup.html}
+                        ${extras.html}</main></body></html>""",
                         "text/html", "UTF-8", null,
                     )
                 }
             },
             update = { it.settings.textZoom = zoom },
-            onRelease = { it.destroy() },
+            onRelease = { onViewReady(null); it.destroy() },
         )
     }
     if (selectedPhotoIndex >= 0) {
         markup.photos.values.elementAtOrNull(selectedPhotoIndex)?.let { selection ->
             ReaderPhotoViewer(selection) { selectedPhotoIndex = -1 }
         }
+    }
+}
+
+private class ReaderArticleWebView(context: Context) : WebView(context) {
+    fun scrollByHeaderDrag(delta: Float): Float {
+        val before = scrollY
+        val maximum = (computeVerticalScrollRange() - computeVerticalScrollExtent()).coerceAtLeast(0)
+        scrollTo(0, (before - delta.roundToInt()).coerceIn(0, maximum))
+        return (before - scrollY).toFloat()
     }
 }
 

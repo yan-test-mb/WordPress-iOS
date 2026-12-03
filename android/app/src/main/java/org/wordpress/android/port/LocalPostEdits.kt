@@ -209,6 +209,8 @@ internal class OfflinePostSync(
 
     fun queuedCreationToken(posts: Posts, id: Long): String? = pending(posts, id)?.creationToken
 
+    fun queuedPost(posts: Posts, id: Long): Post? = pending(posts, id)?.asPost()
+
     fun save(
         posts: Posts,
         previous: Post?,
