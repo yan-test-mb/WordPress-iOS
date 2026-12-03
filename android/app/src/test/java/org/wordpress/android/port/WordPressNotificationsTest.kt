@@ -213,28 +213,22 @@ class WordPressNotificationsTest {
     }
 
     @Test
-    fun refreshReadsTheCommentStatusAndRetainsTheLastConfirmedStatusOnlyIfUnavailable() {
+    fun fetchCommentStatusReadsTheCurrentStatusWithoutFallingBackToLocalState() {
         val comment = NotificationComment(181977606, 2, false, true, true)
-        for (moderation in CommentModeration.entries) {
-            respond("""{"status":"${moderation.status}"}""")
-            assertEquals(
-                comment.copy(approved = false, moderation = moderation),
-                api.refreshCommentStatus(comment, moderation),
-            )
+        for ((wireStatus, expected) in mapOf("trash" to CommentStatus.Trash, "spam" to CommentStatus.Spam)) {
+            respond("""{"status":"$wireStatus"}""")
+            assertEquals(expected, api.fetchCommentStatus(comment))
             val request = server.takeRequest()
             assertEquals("GET", request.method)
             assertEquals("/rest/v1.1/sites/181977606/comments/2", request.requestUrl?.encodedPath)
             assertEquals("edit", request.requestUrl?.queryParameter("context"))
         }
         respond("""{"status":"approved"}""")
-        assertEquals(comment, api.refreshCommentStatus(comment, CommentModeration.Trash))
+        assertEquals(CommentStatus.Approved, api.fetchCommentStatus(comment))
         respond("""{"status":"unapproved"}""")
-        assertEquals(comment.copy(approved = false), api.refreshCommentStatus(comment, CommentModeration.Trash))
+        assertEquals(CommentStatus.Pending, api.fetchCommentStatus(comment))
         server.enqueue(MockResponse().setResponseCode(403))
-        assertEquals(
-            comment.copy(approved = false, moderation = CommentModeration.Trash),
-            api.refreshCommentStatus(comment, CommentModeration.Trash),
-        )
+        assertNull(api.fetchCommentStatus(comment))
     }
 
     @Test

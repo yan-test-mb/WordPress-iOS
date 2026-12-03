@@ -30,6 +30,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -171,7 +173,7 @@ class NotificationsUiTest {
     }
 
     @Test
-    fun refreshUsesConfirmedModerationAndDetectsWhenTheCommentIsRestoredElsewhere() {
+    fun commentStatusStaysPendingAcrossRefreshesUntilApprovedEvenIfTheNoteIsStale() {
         val approvedNote = """
             {"notes":[{"id":1,"type":"comment","unread":false,
               "body":[{"type":"comment","meta":{"ids":{"site":1,"comment":2}},
@@ -183,7 +185,11 @@ class NotificationsUiTest {
             val body = when (request.url.encodedPath) {
                 "/rest/v1.1/notifications/" -> approvedNote
                 "/rest/v1.1/sites/1/comments/2" -> {
-                    if (request.method == "POST") serverStatus.set("spam")
+                    if (request.method == "POST") {
+                        val body = Buffer()
+                        checkNotNull(request.body).writeTo(body)
+                        serverStatus.set(JSONObject(body.readUtf8()).getString("status"))
+                    }
                     """{"status":"${serverStatus.get()}"}"""
                 }
                 else -> error("Unexpected request path: ${request.url.encodedPath}")
@@ -203,11 +209,18 @@ class NotificationsUiTest {
         compose.waitUntil(5_000) {
             !inbox.state.busy && inbox.state.notes.single().comment?.moderation == CommentModeration.Spam
         }
-        serverStatus.set("approved")
-        compose.runOnIdle { inbox.refresh() }
-        compose.waitUntil(5_000) {
-            !inbox.state.busy && inbox.state.notes.single().comment?.let { it.approved == true && it.moderation == null } == true
+        serverStatus.set("unapproved")
+        repeat(2) {
+            compose.runOnIdle { inbox.refresh() }
+            compose.waitUntil(5_000) {
+                !inbox.state.busy && inbox.state.notes.single().comment?.let { it.approved == false && it.moderation == null } == true
+            }
         }
+        compose.runOnIdle {
+            inbox.open(inbox.state.notes.single())
+            inbox.setApproval(true)
+        }
+        compose.waitUntil(5_000) { !inbox.state.busy && serverStatus.get() == "approved" }
         compose.runOnIdle { inbox.close() }
     }
 

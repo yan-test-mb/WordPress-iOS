@@ -33,17 +33,12 @@ internal class WordPressNotifications(
         return notes.objects().mapNotNull(::parseNotification).distinctBy(InboxNotification::id)
     }
 
-    override fun refreshCommentStatus(comment: NotificationComment, previous: CommentModeration): NotificationComment {
-        val status = try {
-            request(comment.route, "context" to "edit").text("status")
-        } catch (_: IOException) {
-            null
-        } catch (_: JSONException) {
-            null
-        }
-        return comment.withServerStatus(status)
-            ?: if (comment.moderation != null) comment
-            else comment.copy(approved = comment.approved?.let { false }, moderation = previous)
+    override fun fetchCommentStatus(comment: NotificationComment): CommentStatus? = try {
+        CommentStatus.fromRest(request(comment.route, "context" to "edit").text("status"))
+    } catch (_: IOException) {
+        null
+    } catch (_: JSONException) {
+        null
     }
 
     override fun setRead(ids: List<String>, read: Boolean) {
@@ -146,17 +141,7 @@ private fun parseComment(note: JSONObject, block: JSONObject): NotificationComme
         canTrash = actions.has("trash-comment"),
         canSpam = actions.has("spam-comment"),
     )
-    return parsed.withServerStatus(block.text("status")) ?: parsed
-}
-
-private fun NotificationComment.withServerStatus(status: String?): NotificationComment? {
-    val moderated = CommentModeration.entries.firstOrNull { it.status == status }
-    return when {
-        moderated != null -> copy(approved = approved?.let { false }, moderation = moderated)
-        status == "approved" -> copy(approved = approved?.let { true }, moderation = null)
-        status == "unapproved" || status == "pending" -> copy(approved = approved?.let { false }, moderation = null)
-        else -> null
-    }
+    return CommentStatus.fromRest(block.text("status"))?.let(parsed::withServerStatus) ?: parsed
 }
 
 private fun JSONArray?.objects(): List<JSONObject> =

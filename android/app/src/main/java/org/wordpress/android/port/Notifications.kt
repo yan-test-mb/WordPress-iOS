@@ -25,7 +25,26 @@ internal data class NotificationComment(
     val canTrash: Boolean = false,
     val canSpam: Boolean = false,
     val moderation: CommentModeration? = null,
-)
+) {
+    fun withServerStatus(status: CommentStatus): NotificationComment = copy(
+        approved = approved?.let { status == CommentStatus.Approved },
+        moderation = status.moderation,
+    )
+}
+
+internal enum class CommentStatus(val moderation: CommentModeration? = null) {
+    Approved, Pending, Trash(CommentModeration.Trash), Spam(CommentModeration.Spam);
+
+    companion object {
+        fun fromRest(value: String?): CommentStatus? = when (value) {
+            "approved" -> Approved
+            "pending", "unapproved" -> Pending
+            "trash" -> Trash
+            "spam" -> Spam
+            else -> null
+        }
+    }
+}
 
 internal enum class CommentModeration(val status: String) {
     Trash("trash"), Spam("spam");
@@ -74,7 +93,7 @@ internal enum class NotificationFilter {
 
 internal interface Notifications {
     fun list(): List<InboxNotification>
-    fun refreshCommentStatus(comment: NotificationComment, previous: CommentModeration): NotificationComment = comment
+    fun fetchCommentStatus(comment: NotificationComment): CommentStatus? = null
     fun setRead(ids: List<String>, read: Boolean)
     fun setLiked(comment: NotificationComment, liked: Boolean)
     fun setApproved(comment: NotificationComment, approved: Boolean)

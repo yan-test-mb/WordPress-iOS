@@ -8,8 +8,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 
@@ -65,29 +69,25 @@ internal class NotificationsViewModel(
     }
 
     fun refresh() {
-        val previousStatuses = state.notes.mapNotNull { note ->
-            val comment = note.comment ?: return@mapNotNull null
-            val moderation = comment.moderation ?: return@mapNotNull null
-            (comment.siteId to comment.commentId) to moderation
-        }.toMap()
         work(
             if (state.refreshing) R.string.notifications_pull_error else R.string.notifications_load_error,
-            {
-                val refreshed = mutableMapOf<Pair<Long, Long>, NotificationComment>()
-                list().map { note ->
-                    val comment = note.comment ?: return@map note
-                    val key = comment.siteId to comment.commentId
-                    val previous = previousStatuses[key] ?: return@map note
-                    val status = refreshed.getOrPut(key) { refreshCommentStatus(comment, previous) }
-                    note.copy(comment = comment.copy(
-                        approved = comment.approved?.let { status.approved ?: it },
-                        moderation = status.moderation,
-                    ))
-                }
-            },
+            { listWithCommentStatuses() },
             clearRecentlyRead = true,
         ) { notes ->
             state = state.copy(notes = notes)
+        }
+    }
+
+    private suspend fun Notifications.listWithCommentStatuses(): List<InboxNotification> = coroutineScope {
+        val notes = list()
+        val commentRequests = Semaphore(4)
+        val statusByComment = notes.mapNotNull(InboxNotification::comment)
+            .associateBy { it.siteId to it.commentId }
+            .mapValues { (_, comment) -> async { commentRequests.withPermit { fetchCommentStatus(comment) } } }
+        notes.map { note ->
+            val comment = note.comment ?: return@map note
+            val status = statusByComment[comment.siteId to comment.commentId]?.await() ?: return@map note
+            note.copy(comment = comment.withServerStatus(status))
         }
     }
 
@@ -152,7 +152,7 @@ internal class NotificationsViewModel(
     fun setApproval(approved: Boolean) {
         val note = state.selected ?: return
         val comment = note.comment ?: return
-        if (comment.approved == null || comment.moderation == null && comment.approved == approved) return
+        if (comment.approved == null) return
         work(R.string.notifications_action_error, { setApproved(comment, approved) }) {
             updateModeratedComment(comment, approved, null)
         }
@@ -208,7 +208,7 @@ internal class NotificationsViewModel(
 
     private fun <T> work(
         error: Int,
-        load: Notifications.() -> T,
+        load: suspend Notifications.() -> T,
         clearRecentlyRead: Boolean = false,
         update: (T) -> Unit,
     ) {
