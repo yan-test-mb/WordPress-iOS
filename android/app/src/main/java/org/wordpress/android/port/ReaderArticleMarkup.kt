@@ -1,6 +1,7 @@
 package org.wordpress.android.port
 
 import java.util.UUID
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
@@ -51,15 +52,96 @@ internal class ReaderArticleExtras(post: ReaderPost, related: List<ReaderRelated
     }.outerHtml()
 }
 
-internal fun articleMarkupWithMediaLinks(html: String, original: String): String {
-    val base = original.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }
-    val document = Jsoup.parseBodyFragment(html)
-    for (media in document.select("iframe, video, embed, object")) {
+internal class ReaderArticleMarkup(html: String, original: String) {
+    val html: String
+    val photos: Map<String, ReaderPhotoSelection>
+
+    init {
+        val base = original.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }
+        val document = Jsoup.parseBodyFragment(html)
+        replaceBlockedMedia(document.body(), base)
+        val galleryBySource = mutableMapOf<HttpUrl, ReaderPhotoSelection>()
+        val assetsBySource = mutableMapOf<HttpUrl, ReaderPhoto>()
+        val galleries = document.select(
+            "figure.wp-block-gallery, div.wp-block-gallery, figure.wp-block-jetpack-tiled-gallery, " +
+                "div.wp-block-jetpack-tiled-gallery, div.tiled-gallery, div.gallery",
+        ).toSet()
+        for (gallery in galleries) {
+            if (gallery.parents().any { it in galleries }) continue
+            val images = gallery.select("img[src]").mapNotNull { image -> image.readerPhoto(base) }
+            images.forEachIndexed { index, image ->
+                galleryBySource.putIfAbsent(image.source, ReaderPhotoSelection(images, index))
+            }
+        }
+        for (image in document.select("img[src]:not(.wp-story-image)")) {
+            val photo = image.readerPhoto(base) ?: continue
+            assetsBySource.putIfAbsent(photo.source, photo)
+            if (image.closest("a[href]") == null) {
+                val anchor = Element("a").attr("href", photo.source.toString())
+                image.replaceWith(anchor)
+                anchor.appendChild(image)
+            }
+        }
+        val linkRoot = "https://reader.invalid/${UUID.randomUUID()}/photos/"
+        photos = buildMap {
+            for (anchor in document.select("a[href]")) {
+                val target = base.resolveWebUrl(anchor.attr("href"))?.takeIf { it.isHttps } ?: continue
+                val photo = assetsBySource[target] ?: target.takeIf {
+                    it.encodedPath.substringAfterLast('.').lowercase() in photoExtensions
+                }?.let { ReaderPhoto(it, anchor.selectFirst("img")?.attr("alt").orEmpty()) }
+                val selection = galleryBySource[target] ?: photo?.let { ReaderPhotoSelection(listOf(it), 0) } ?: continue
+                val url = linkRoot + size
+                put(url, selection)
+                anchor.attr("href", url).removeAttr("download")
+            }
+        }
+        this.html = document.body().html()
+    }
+}
+
+internal data class ReaderPhotoSelection(val photos: List<ReaderPhoto>, val index: Int)
+
+internal data class ReaderPhoto(
+    val source: HttpUrl,
+    val alt: String,
+    val original: HttpUrl? = null,
+    val sizes: List<Pair<Int, HttpUrl>> = emptyList(),
+    val aspectRatio: Double = 1.0,
+) {
+    fun bestSource(maxDimension: Int): HttpUrl {
+        val requiredWidth = maxDimension * aspectRatio.coerceAtMost(1.0)
+        return (sizes.firstOrNull { it.first >= requiredWidth } ?: sizes.lastOrNull())?.second ?: original ?: source
+    }
+}
+
+private val photoExtensions = setOf("gif", "jpg", "jpeg", "png", "webp", "avif")
+
+private fun Element.readerPhoto(base: HttpUrl?): ReaderPhoto? {
+    val source = base.resolveWebUrl(attr("src"))?.takeIf { it.isHttps } ?: return null
+    val original = base.resolveWebUrl(attr("data-orig-file"))?.takeIf { it.isHttps }
+    val sizes = attr("srcset").split(',').mapNotNull { entry ->
+        val parts = entry.trim().split(Regex("\\s+"))
+        if (parts.size != 2 || !parts[1].endsWith('w')) return@mapNotNull null
+        val width = parts[1].dropLast(1).toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+        val url = base.resolveWebUrl(parts[0])?.takeIf { it.isHttps } ?: return@mapNotNull null
+        width to url
+    }.sortedBy { it.first }
+    val dimensions = attr("data-orig-size").split(',').mapNotNull { it.trim().toIntOrNull()?.takeIf { size -> size > 0 } }
+    val ratio = if (dimensions.size == 2) dimensions[0].toDouble() / dimensions[1] else 1.0
+    return ReaderPhoto(source, attr("alt"), original, sizes, ratio)
+}
+
+private fun HttpUrl?.resolveWebUrl(value: String): HttpUrl? {
+    val url = value.trim().takeIf { it.isNotEmpty() } ?: return null
+    return (url.toHttpUrlOrNull() ?: this?.resolve(url))?.takeIf { it.username.isEmpty() && it.password.isEmpty() }
+}
+
+private fun replaceBlockedMedia(body: Element, base: HttpUrl?) {
+    for (media in body.select("iframe, video, embed, object")) {
         val attribute = if (media.normalName() == "object") "data" else "src"
         val sources = listOf(media.attr(attribute)) + media.select("source[src]").map { it.attr("src") }
         val target = sources.asSequence().map(String::trim).filter(String::isNotEmpty)
-            .mapNotNull { source -> source.toHttpUrlOrNull() ?: base?.resolve(source) }
-            .firstOrNull { it.username.isEmpty() && it.password.isEmpty() }
+            .firstNotNullOfOrNull(base::resolveWebUrl)
         val fallback = Element("p")
         when {
             target != null -> fallback.appendElement("a").attr("href", target.toString()).text("Open embedded media")
@@ -68,5 +150,4 @@ internal fun articleMarkupWithMediaLinks(html: String, original: String): String
         }
         media.replaceWith(fallback)
     }
-    return document.body().html()
 }

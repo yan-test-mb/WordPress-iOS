@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -660,6 +661,12 @@ private fun ReaderArticleBody(
     openRelated: (ReaderPost) -> Unit,
 ) {
     var savedScrollY by rememberSaveable(post.key) { mutableIntStateOf(initialScrollY) }
+    var selectedPhoto by remember(post.key, post.url, content) { mutableStateOf<ReaderPhotoSelection?>(null) }
+    val markup = remember(content, post.url) {
+        ReaderArticleMarkup(content.ifBlank { "<p>No article content is available.</p>" }, post.url)
+    }
+    val currentOpenTag by rememberUpdatedState(openTag)
+    val currentOpenRelated by rememberUpdatedState(openRelated)
     val extras = remember(post.key, post.tags, related) { ReaderArticleExtras(post, related) }
     val font = if (serif) "serif" else "sans-serif"
     val background = if (dark) "#162332" else "#ffffff"
@@ -697,9 +704,11 @@ private fun ReaderArticleBody(
                                 val target = request.url.toString()
                                 val tag = extras.tags[target]
                                 val relatedPost = extras.posts[target]
+                                val photo = markup.photos[target]
                                 when {
-                                    tag != null -> openTag(tag)
-                                    relatedPost != null -> openRelated(relatedPost)
+                                    tag != null -> currentOpenTag(tag)
+                                    relatedPost != null -> currentOpenRelated(relatedPost)
+                                    photo != null -> selectedPhoto = photo
                                     else -> openReaderLink(context, target)
                                 }
                             }
@@ -720,7 +729,7 @@ private fun ReaderArticleBody(
                         .reader-tag-overflow[open] .reader-tag-hide { display: inline; }
                         .reader-related { display: block; margin: 1em 0; } .reader-related img { max-height: 9em; display: block; }
                         .reader-related p { margin: .25em 0; }</style>
-                        </head><body>${articleMarkupWithMediaLinks(content.ifBlank { "<p>No article content is available.</p>" }, post.url)}
+                        </head><body>${markup.html}
                         ${extras.html}</body></html>""",
                         "text/html", "UTF-8", null,
                     )
@@ -730,6 +739,7 @@ private fun ReaderArticleBody(
             onRelease = { it.destroy() },
         )
     }
+    selectedPhoto?.let { selection -> ReaderPhotoViewer(selection) { selectedPhoto = null } }
 }
 
 @Composable

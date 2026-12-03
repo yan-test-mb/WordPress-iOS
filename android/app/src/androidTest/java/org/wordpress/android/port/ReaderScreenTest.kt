@@ -57,6 +57,36 @@ class ReaderScreenTest {
     }
 
     @Test
+    fun tappingAnArticlePhotoOpensTheGalleryAtThatPhotoAndCanDismissIt() {
+        val article = """{"ID":1,"site_ID":2,"title":"Photo article","URL":"https://example.org/article/",
+            "content":"<figure class='wp-block-gallery'><img src='/first.jpg' alt='First photo' width='120' height='70'><br><img src='/second.jpg' alt='Second photo' width='120' height='70'></figure>"}"""
+        launchReader { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$article}]}"""
+                "/rest/v1.2/read/sites/2/posts/1/" -> article
+                else -> """{"posts":[]}"""
+            }
+        }
+        waitFor("Photo article")
+        compose.onNodeWithText("Photo article").performClick()
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        lateinit var photo: UiObject2
+        compose.waitUntil(10_000) {
+            val image = device.findObject(By.desc("Second photo")) ?: device.findObject(By.text("Second photo"))
+            if (image != null) photo = image
+            image != null
+        }
+        photo.click()
+        compose.onNodeWithText("Close viewer").assertIsDisplayed()
+        compose.onNodeWithText("2 of 2").assertIsDisplayed()
+        device.swipe(device.displayWidth / 5, device.displayHeight / 2, device.displayWidth * 4 / 5, device.displayHeight / 2, 30)
+        waitFor("1 of 2")
+        compose.onNodeWithText("Close viewer").performClick()
+        compose.onNodeWithText("Close viewer").assertDoesNotExist()
+        compose.onNodeWithText("Photo article").assertIsDisplayed()
+    }
+
+    @Test
     fun backFromRelatedArticleKeepsTheParentScrollPosition() {
         launchRelatedArticles()
         val parentScrollY = openRelatedFromBottomOfParent()

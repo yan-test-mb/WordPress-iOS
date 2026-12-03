@@ -73,6 +73,11 @@ internal fun MediaViewer(
 
 @Composable
 private fun ZoomableImage(item: MediaItem) {
+    ZoomableImage { modifier -> MediaPreview(item, modifier, fullSize = true) }
+}
+
+@Composable
+internal fun ZoomableImage(onTap: (() -> Unit)? = null, content: @Composable (Modifier) -> Unit) {
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
@@ -83,10 +88,9 @@ private fun ZoomableImage(item: MediaItem) {
             pan = Offset((pan.x + panChange.x).coerceIn(-maxX, maxX), (pan.y + panChange.y).coerceIn(-maxY, maxY))
             zoom = nextZoom
         }
-        MediaPreview(
-            item,
-            Modifier.fillMaxSize().pointerInput(item.id) {
-                detectTapGestures(onDoubleTap = { point ->
+        content(
+            Modifier.fillMaxSize().pointerInput(onTap) {
+                detectTapGestures(onTap = onTap?.let { action -> { action() } }, onDoubleTap = { point ->
                     if (zoom > 1f) {
                         zoom = 1f
                         pan = Offset.Zero
@@ -101,7 +105,6 @@ private fun ZoomableImage(item: MediaItem) {
                 translationX = pan.x
                 translationY = pan.y
             },
-            fullSize = true,
         )
     }
 }

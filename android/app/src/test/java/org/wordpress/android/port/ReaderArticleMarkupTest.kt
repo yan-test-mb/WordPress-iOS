@@ -9,7 +9,7 @@ class ReaderArticleMarkupTest {
     @Test
     fun blockedEmbedsBecomeLinksWithoutChangingArticleText() {
         val original = "https://example.org/posts/article/"
-        val markup = articleMarkupWithMediaLinks(
+        val markup = ReaderArticleMarkup(
             """<p>Before.</p>
                 <iframe src="//www.youtube.com/embed/abcd"></iframe>
                 <video><source src="../video.mp4"></video>
@@ -17,7 +17,7 @@ class ReaderArticleMarkupTest {
                 <p>After.</p>""",
             original,
         )
-        val document = Jsoup.parseBodyFragment(markup)
+        val document = Jsoup.parseBodyFragment(markup.html)
         assertTrue(document.select("iframe, video, source").isEmpty())
         assertEquals(
             listOf("https://www.youtube.com/embed/abcd", "https://example.org/posts/video.mp4", original),
@@ -25,5 +25,32 @@ class ReaderArticleMarkupTest {
         )
         assertTrue(document.text().startsWith("Before."))
         assertTrue(document.text().endsWith("After."))
+    }
+
+    @Test
+    fun photoLinksRespectExistingDestinationsAndUseTheTappedGalleryIndex() {
+        val markup = ReaderArticleMarkup(
+            """<img src="/single" alt="Single photo">
+                <figure class="wp-block-gallery">
+                    <div class="gallery"><img src="/first.jpg"></div>
+                    <a href="/second.jpg"><img src="/second.jpg" data-orig-size="800,1600"
+                        srcset="/second-small.jpg 400w, /second-large.jpg 800w"></a>
+                </figure>
+                <a href="/story"><span><img src="/cover.jpg"></span></a>
+                <a href="/full.png"><img src="/thumb.jpg"></a>
+                <img src="/story.jpg" class="wp-story-image">""",
+            "https://example.org/post",
+        )
+        val links = Jsoup.parseBodyFragment(markup.html).select("a").map { it.attr("href") }
+        assertEquals("/story", links[3])
+        assertEquals(4, markup.photos.size)
+        assertEquals("Single photo", markup.photos.getValue(links[0]).photos.single().alt)
+        assertEquals(0, markup.photos.getValue(links[1]).index)
+        val gallery = markup.photos.getValue(links[2])
+        assertEquals(1, gallery.index)
+        assertEquals(listOf("/first.jpg", "/second.jpg"), gallery.photos.map { it.source.encodedPath })
+        assertEquals("/second-small.jpg", gallery.photos[1].bestSource(800).encodedPath)
+        assertEquals("/second-large.jpg", gallery.photos[1].bestSource(1000).encodedPath)
+        assertEquals("/full.png", markup.photos.getValue(links[4]).photos.single().source.encodedPath)
     }
 }

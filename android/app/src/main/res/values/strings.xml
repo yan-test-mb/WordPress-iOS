@@ -1,4 +1,5 @@
 <resources>
+    <string name="reader_photo_unavailable">Image couldn’t be loaded</string>
     <string name="app_name">WordPress</string>
     <string name="custom_posts_back_to_type">Back to %1$s</string>
     <string name="custom_posts_add_new">Add new</string>
