@@ -277,10 +277,11 @@ internal class ReaderViewModel(
                 val keys = state.accountKeys.orEmpty()
                 state = state.copy(
                     accountKeys = if (save) keys + key else keys - setOfNotNull(key, savedKey),
-                    posts = if (!save && state.feed == ReaderFeed.Saved) {
-                        state.posts.filterNot { it.key == post.key }
-                    } else state.posts,
                 )
+                if (!save) updateStreams { stream ->
+                    if (stream.feed == ReaderFeed.Saved) stream.copy(posts = stream.posts.filterNot { it.key == post.key })
+                    else stream
+                }
             }
             return
         }
@@ -288,28 +289,17 @@ internal class ReaderViewModel(
         saved = if (post.key in state.savedKeys) saved.filterNot { it.key == post.key }
         else listOf(post.copy(liked = false, following = false)) + saved
         preferences.edit().putString("posts", JSONArray(saved.map(ReaderPost::toJson)).toString()).apply()
-        state = state.copy(
-            savedKeys = saved.map(ReaderPost::key).toSet(),
-            posts = if (state.feed == ReaderFeed.Saved) saved else state.posts,
-        )
+        state = state.copy(savedKeys = saved.map(ReaderPost::key).toSet())
+        updateStreams { stream -> if (stream.feed == ReaderFeed.Saved) stream.copy(posts = saved) else stream }
     }
 
     fun toggleLike(post: ReaderPost) = updateArticle { accessToken ->
         val liked = !post.liked
         withContext(Dispatchers.IO) { api.setLiked(post, liked, accessToken) }
-        state = state.copy(
-            article = state.article?.let {
-                if (it.key == post.key) it.copy(liked = liked, likeCount = (post.likeCount + if (liked) 1 else -1).coerceAtLeast(0))
-                else it
-            },
-            posts = state.posts.mapNotNull {
-                when {
-                    it.key != post.key -> it
-                    !liked && state.feed == ReaderFeed.Liked -> null
-                    else -> it.copy(liked = liked, likeCount = (post.likeCount + if (liked) 1 else -1).coerceAtLeast(0))
-                }
-            },
-        )
+        updatePostStatus(
+            matches = { it.key == post.key },
+            removeFrom = ReaderFeed.Liked.takeUnless { liked },
+        ) { it.copy(liked = liked, likeCount = (post.likeCount + if (liked) 1 else -1).coerceAtLeast(0)) }
     }
 
     fun toggleFollow(post: ReaderPost) = updateArticle { accessToken ->
@@ -318,16 +308,31 @@ internal class ReaderViewModel(
         fun matchesSite(candidate: ReaderPost): Boolean =
             if (post.isExternal) candidate.isExternal && candidate.feedUrl == post.feedUrl
             else !candidate.isExternal && candidate.siteId == post.siteId
-        state = state.copy(
-            article = state.article?.let { if (matchesSite(it)) it.copy(following = following) else it },
-            posts = state.posts.mapNotNull {
+        updatePostStatus(::matchesSite, ReaderFeed.Following.takeUnless { following }) { it.copy(following = following) }
+    }
+
+    private fun updatePostStatus(
+        matches: (ReaderPost) -> Boolean,
+        removeFrom: ReaderFeed?,
+        update: (ReaderPost) -> ReaderPost,
+    ) = updateStreams { stream ->
+        stream.copy(
+            article = stream.article?.let { if (matches(it)) update(it) else it },
+            posts = stream.posts.mapNotNull {
                 when {
-                    !matchesSite(it) -> it
-                    !following && state.feed == ReaderFeed.Following -> null
-                    else -> it.copy(following = following)
+                    !matches(it) -> it
+                    stream.feed == removeFrom -> null
+                    else -> update(it)
                 }
             },
         )
+    }
+
+    private fun updateStreams(update: (ReaderState) -> ReaderState) {
+        state = update(state)
+        for (index in previousStreams.indices) {
+            previousStreams[index] = update(previousStreams[index])
+        }
     }
 
     private fun updateArticle(action: suspend (String) -> Unit) {

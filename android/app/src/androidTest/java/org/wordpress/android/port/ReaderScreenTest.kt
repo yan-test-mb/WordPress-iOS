@@ -218,6 +218,33 @@ class ReaderScreenTest {
     }
 
     @Test
+    fun removingALocalBookmarkInASiteStreamAlsoRemovesItFromTheParentSavedFeed() {
+        val post = """{"ID":987,"site_ID":654,"site_name":"Bookmark Site","title":"Bookmark article"}"""
+        launchReader { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$post}]}"""
+                "/rest/v1.2/read/sites/654/posts" -> """{"posts":[$post]}"""
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Bookmark article")
+        compose.runOnIdle {
+            val article = reader.state.posts.single()
+            if (!reader.state.isSaved(article)) reader.toggleSave(article)
+        }
+        compose.onNodeWithText("Saved").performScrollTo().performClick()
+        waitFor("Bookmark Site")
+        compose.onNodeWithText("Bookmark Site").performClick()
+        waitFor("Remove save")
+        compose.onNodeWithText("Remove save").performClick()
+        compose.onNodeWithText("Back").performClick()
+        compose.runOnIdle {
+            assertEquals(ReaderFeed.Saved, reader.state.feed)
+            assertEquals(false, reader.state.posts.any { it.id == 987L })
+        }
+    }
+
+    @Test
     fun disconnectedFeedShowsOfflineStatus() {
         launchReader(networkAvailable = { false }) { throw IOException("No network") }
         waitFor("No internet connection. Some content may be unavailable while offline.")
