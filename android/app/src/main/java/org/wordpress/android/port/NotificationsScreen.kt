@@ -176,6 +176,7 @@ private fun NotificationRow(
         if (swipe.offset > 0f) readThreshold.coerceAtMost(distance) else distance / 2
     })
     var rowWidth by remember { mutableStateOf(0) }
+    var previousSwipe by remember { mutableStateOf(NotificationSwipe.Resting) }
     val scope = rememberCoroutineScope()
     val revealed = swipe.settledValue == NotificationSwipe.ShowApproval
     val applyApproval = {
@@ -183,16 +184,19 @@ private fun NotificationRow(
         toggleApproval()
     }
     LaunchedEffect(swipe.settledValue) {
-        if (swipe.settledValue == NotificationSwipe.MarkRead) {
-            if (enabled) toggleRead()
+        val settled = swipe.settledValue
+        val closedApproval = previousSwipe == NotificationSwipe.ShowApproval
+        previousSwipe = settled
+        if (settled == NotificationSwipe.MarkRead) {
+            if (enabled && !closedApproval) toggleRead()
             swipe.animateTo(NotificationSwipe.Resting)
         }
     }
-    LaunchedEffect(rowWidth, approvalLabel != null, approvalOffset, revealed) {
+    LaunchedEffect(rowWidth, approvalLabel != null, approvalOffset) {
         if (rowWidth > 0) {
             swipe.updateAnchors(DraggableAnchors {
                 NotificationSwipe.Resting at 0f
-                if (!revealed) NotificationSwipe.MarkRead at rowWidth.toFloat()
+                NotificationSwipe.MarkRead at rowWidth.toFloat()
                 if (approvalLabel != null) NotificationSwipe.ShowApproval at -approvalOffset.coerceAtMost(rowWidth.toFloat())
             })
         }
@@ -201,7 +205,7 @@ private fun NotificationRow(
         Modifier.fillMaxWidth().clipToBounds().onSizeChanged { rowWidth = it.width }
             .anchoredDraggable(swipe, Orientation.Horizontal, enabled = enabled, flingBehavior = flingBehavior),
     ) {
-        if (swipe.offset > 0f) {
+        if (!revealed && swipe.offset > 0f) {
             Box(
                 Modifier.matchParentSize().background(MaterialTheme.colorScheme.onSurfaceVariant)
                     .padding(start = 24.dp).clearAndSetSemantics {},
@@ -226,7 +230,10 @@ private fun NotificationRow(
                 }
             }
         }
-        Surface(Modifier.offset { IntOffset(swipe.offset.takeIf(Float::isFinite)?.roundToInt() ?: 0, 0) }) {
+        Surface(Modifier.offset {
+            val offset = swipe.offset.takeIf(Float::isFinite) ?: 0f
+            IntOffset((if (revealed) offset.coerceAtMost(0f) else offset).roundToInt(), 0)
+        }) {
             Column {
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp))
                 Column(
