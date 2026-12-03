@@ -50,7 +50,7 @@ class WordPressPosts private constructor(
         var posts = emptyList<Post>()
         while (nextPage <= totalPages && posts.isEmpty()) {
             val result = listPosts("future", nextPage++, "asc")
-            posts = result.posts
+            posts = result.posts.filter(Post::isScheduled)
             totalPages = result.totalPages
         }
         scheduledCursor = ScheduledCursor(nextPage, totalPages)
