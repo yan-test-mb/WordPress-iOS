@@ -68,19 +68,22 @@ internal class WordPressComOAuth(
 
     fun sites(token: String): List<WordPressComSite> {
         val request = Request.Builder()
-            .url(api.resolve("/rest/v1.1/me/sites?site_visibility=all")!!)
+            .url(api.resolve("/rest/v1.1/me/sites?site_visibility=all&site_activity=active")!!)
             .header("Authorization", "Bearer $token")
             .build()
         val sites = execute(request).getJSONArray("sites")
-        return List(sites.length()) { index ->
-            val item = sites.getJSONObject(index)
-            val address = item.getString("URL")
-            WordPressComSite(
-                item.getLong("ID"),
-                item.optString("name").ifBlank { address },
-                address,
-                item.optJSONObject("capabilities")?.optBoolean("edit_posts") == true,
-            )
+        return buildList {
+            for (index in 0 until sites.length()) {
+                val item = sites.getJSONObject(index)
+                if (item.optBoolean("is_deleted") || item.optInt("is_deleted") != 0) continue
+                val address = item.getString("URL")
+                add(WordPressComSite(
+                    item.getLong("ID"),
+                    item.optString("name").ifBlank { address },
+                    address,
+                    item.optJSONObject("capabilities")?.optBoolean("edit_posts") == true,
+                ))
+            }
         }
     }
 

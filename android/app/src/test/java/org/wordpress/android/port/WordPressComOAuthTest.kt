@@ -123,6 +123,24 @@ class WordPressComOAuthTest {
     }
 
     @Test
+    fun requestsActiveSitesAndSkipsDeletedEntries() {
+        val oauth = oauth { request ->
+            assertEquals("/rest/v1.1/me/sites", request.url.encodedPath)
+            assertEquals("active", request.url.queryParameter("site_activity"))
+            reply(request, 200, """
+                {"sites":[
+                    {"ID":1,"URL":"https://active.example.org","is_deleted":false},
+                    {"ID":2,"is_deleted":true},
+                    {"ID":3,"is_deleted":1},
+                    {"ID":4,"URL":"https://other.example.org"}
+                ]}
+            """.trimIndent())
+        }
+
+        assertEquals(listOf(1L, 4L), oauth.sites("preview-token").map(WordPressComSite::id))
+    }
+
+    @Test
     fun reportsRedirectAndUnauthorizedResponsesAsFailures() {
         val oauth = oauth { request ->
             if (request.method == "POST") reply(request, 302, """{"access_token":"not-a-success"}""")
