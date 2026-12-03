@@ -6,6 +6,7 @@ import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
@@ -31,6 +32,7 @@ class WordPressPosts private constructor(
     private val listStatus: String = "any",
     private val selfHostedUsername: String? = null,
 ) : Posts, SitePreferences {
+    private var scheduledCursor: ScheduledCursor? = null
     private val readClient = client.newBuilder().retryOnConnectionFailure(true).build()
 
     val siteLabel: String get() = site.host
@@ -91,29 +93,67 @@ class WordPressPosts private constructor(
 
     override fun list(page: Int): PostPage {
         var status = listStatus
-        val response = try {
-            requestPosts(page, status)
+        val mixed = try {
+            listPosts(status, page, "desc")
         } catch (error: WordPressRequestException) {
-            if (error.legacyStatusError && currentUserRejectsCredentials()) {
-                throw WordPressRequestException(error.status, credentialsRejected = true)
-            }
             if (wordpressComId != null || error.credentialsRejected ||
                 !(error.postStatusForbidden || error.legacyStatusError)
             ) throw error
             status = "publish"
-            requestPosts(page, status)
+            listPosts(status, page, "desc")
+        }
+        if (status != "any") {
+            return PostPage(mixed.posts, page < mixed.totalPages, canCreatePost = if (wordpressComId == null) false else null)
+        }
+
+        val scheduled = listScheduledPosts(page).iterator()
+        val posts = buildList {
+            for (post in mixed.posts) {
+                if (!post.isScheduled) add(post)
+                else if (scheduled.hasNext()) add(scheduled.next())
+            }
+            addAll(scheduled.asSequence())
+        }
+        return PostPage(posts, page < mixed.totalPages, canCreatePost = if (wordpressComId == null) true else null)
+    }
+
+    private fun listScheduledPosts(page: Int): List<Post> {
+        val cursor = scheduledCursor.takeUnless { page == 1 } ?: ScheduledCursor(page, Int.MAX_VALUE)
+        var nextPage = cursor.nextPage
+        var totalPages = cursor.totalPages
+        var posts = emptyList<Post>()
+        while (nextPage <= totalPages && posts.isEmpty()) {
+            val result = listPosts("future", nextPage++, "asc")
+            posts = result.posts.filter(Post::isScheduled)
+            totalPages = result.totalPages
+        }
+        scheduledCursor = ScheduledCursor(nextPage, totalPages)
+        return posts
+    }
+
+    private data class ScheduledCursor(val nextPage: Int, val totalPages: Int)
+
+    private fun listPosts(status: String, page: Int, order: String): ListedPosts {
+        val response = try {
+            request(
+                "posts", "context" to "view", "status" to status, "per_page" to "20",
+                "page" to page.toString(), "orderby" to "date", "order" to order,
+                allowMissingPage = status == "future" && page > 1,
+            )
+        } catch (error: WordPressRequestException) {
+            if (error.legacyStatusError && currentUserRejectsCredentials()) {
+                throw WordPressRequestException(error.status, credentialsRejected = true)
+            }
+            throw error
         }
         val data = JSONArray(response.body)
-        return PostPage(
+        return ListedPosts(
             List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
-            page < response.totalPages,
-            canCreatePost = if (wordpressComId == null) status == "any" else null,
+            response.totalPages,
         )
     }
 
-    private fun requestPosts(page: Int, status: String): Reply =
-        request("posts", "context" to "view", "status" to status, "per_page" to "20", "page" to page.toString())
-
+    private data class ListedPosts(val posts: List<Post>, val totalPages: Int)
     private fun currentUserRejectsCredentials(): Boolean = try {
         request("users/me", "context" to "edit")
         false
@@ -196,6 +236,7 @@ class WordPressPosts private constructor(
         vararg query: Pair<String, String>,
         body: JSONObject? = null,
         signingIn: Boolean = false,
+        allowMissingPage: Boolean = false,
     ): Reply {
         val url = (if (route == null) root else siteEndpoint(route)).newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
@@ -211,6 +252,9 @@ class WordPressPosts private constructor(
             if (!response.isSuccessful) {
                 val wordpressCom = wordpressComId != null
                 val error = response.wordPressErrorBody(signingIn)
+                if (allowMissingPage && response.code == 400 && error?.optString("code") == "rest_post_invalid_page_number") {
+                    return Reply("[]", 0)
+                }
                 throw WordPressRequestException(
                     response.code,
                     credentialsRejected(response.code, error, wordpressCom),
@@ -366,6 +410,7 @@ class WordPressPosts private constructor(
                 commentStatus = data.optString("comment_status", "open").ifBlank { "open" },
                 pingStatus = data.optString("ping_status", "open").ifBlank { "open" },
                 password = if (isEditable) data.optString("password", "") else "",
+                siteDate = if (data.isNull("date")) null else parseSiteDate(data.getString("date")),
             )
         }
 
@@ -382,6 +427,12 @@ class WordPressPosts private constructor(
 
         private fun parseDateGmt(value: String): Instant? = try {
             Instant.parse(value.removeSuffix("Z") + "Z")
+        } catch (_: DateTimeParseException) {
+            null
+        }
+
+        private fun parseSiteDate(value: String): LocalDateTime? = try {
+            LocalDateTime.parse(value)
         } catch (_: DateTimeParseException) {
             null
         }

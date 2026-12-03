@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Application
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.icu.text.DateFormat
+import android.icu.util.TimeZone
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
@@ -45,6 +47,8 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import java.io.File
+import java.time.Instant
+import java.util.Date
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -79,6 +83,39 @@ class PostingUiTest {
         click("Exit demo")
         compose.onNode(hasText("Exit demo") and hasAnyAncestor(isDialog())).performClick()
         node("Connect your site").assertIsDisplayed()
+    }
+
+    @Test
+    fun scheduledPostsShowSoonestFirstWithDatesInListAndPreview() {
+        val later = "2099-12-13T18:00:00Z"
+        val sooner = "2099-12-10T18:00:00Z"
+        val posts = """
+            [
+                {"id":1,"title":"Scheduled in 10 days","body":"<p>Later post.</p>","status":"future","date_gmt":"$later"},
+                {"id":2,"title":"Regular draft","body":"","status":"draft"},
+                {"id":3,"title":"Scheduled in 7 days","body":"<p>Sooner post.</p>","status":"future","date_gmt":"$sooner"}
+            ]
+        """.trimIndent()
+        check(instrumentation.targetContext.getSharedPreferences("demo", 0).edit().putString("posts", posts).commit())
+        openDemo()
+
+        val soonerRow = node("Scheduled in 7 days").assertIsDisplayed()
+        val draftRow = node("Regular draft").assertIsDisplayed()
+        val laterRow = node("Scheduled in 10 days").assertIsDisplayed()
+        assertTrue(soonerRow.fetchSemanticsNode().boundsInRoot.top < draftRow.fetchSemanticsNode().boundsInRoot.top)
+        assertTrue(draftRow.fetchSemanticsNode().boundsInRoot.top < laterRow.fetchSemanticsNode().boundsInRoot.top)
+        val formatter = DateFormat.getDateTimeInstance(
+            DateFormat.MEDIUM, DateFormat.SHORT, instrumentation.targetContext.resources.configuration.locales[0],
+        ).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        val soonerLabel = "Scheduled · ${formatter.format(Date.from(Instant.parse(sooner)))}"
+        val laterLabel = "Scheduled · ${formatter.format(Date.from(Instant.parse(later)))}"
+        assertEquals(soonerRow.fetchSemanticsNode().id, node(soonerLabel).assertIsDisplayed().fetchSemanticsNode().id)
+        assertEquals(laterRow.fetchSemanticsNode().id, node(laterLabel).assertIsDisplayed().fetchSemanticsNode().id)
+
+        soonerRow.performClick()
+        waitFor("Back to posts")
+        node(soonerLabel).assertIsDisplayed()
+        node(laterLabel).assertDoesNotExist()
     }
 
     @Test
