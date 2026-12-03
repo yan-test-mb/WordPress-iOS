@@ -118,8 +118,23 @@ internal fun BlockEditorScreen(
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
     var deviceUploadBlockId by rememberSaveable { mutableStateOf<String?>(null) }
-    var uploadingBlockImage by remember { mutableStateOf(false) }
-    var mediaUploadError by remember { mutableStateOf<String?>(null) }
+    var uploadingBlockId by remember { mutableStateOf<String?>(null) }
+    var savedFailedUploads by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var failedUploads by remember {
+        val images = blocks.filterIsInstance<EditorBlock.Image>()
+        mutableStateOf(
+            savedFailedUploads.mapNotNull { entry ->
+                val (index, uri, message) = entry.split('\u0000', limit = 3).takeIf { it.size == 3 } ?: return@mapNotNull null
+                images.getOrNull(index.toInt())?.let { it.id to FailedImageUpload(Uri.parse(uri), message) }
+            }.toMap(),
+        )
+    }
+    LaunchedEffect(failedUploads, blocks) {
+        savedFailedUploads = failedUploads.mapNotNull { (blockId, failure) ->
+            reparsedImageIndex(blocks, blockId)?.let { "$it\u0000${failure.uri}\u0000${failure.message}" }
+        }
+    }
+    val uploadingBlockImage = uploadingBlockId != null
     var publishOverrideStatus by rememberSaveable { mutableStateOf<String?>(null) }
     var publishOverrideDate by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -154,6 +169,7 @@ internal fun BlockEditorScreen(
         if (idx >= 0) {
             val current = blocks[idx] as? EditorBlock.Image
             if (current != null) {
+                failedUploads = failedUploads - targetId
                 val updated = current.copy(
                     mediaId = item.id,
                     url = item.sourceUrl ?: item.thumbnail.orEmpty(),
@@ -167,25 +183,30 @@ internal fun BlockEditorScreen(
         }
     }
 
-    val deviceImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val targetId = deviceUploadBlockId
-        deviceUploadBlockId = null
-        val repo = mediaRepository
-        if (uri == null || targetId == null || repo == null) return@rememberLauncherForActivityResult
+    val startBlockUpload: (String, Uri) -> Unit = start@{ targetId, uri ->
+        val repo = mediaRepository ?: return@start
+        if (uploadingBlockId != null) return@start
+        uploadingBlockId = targetId
+        failedUploads = failedUploads - targetId
         scope.launch {
-            uploadingBlockImage = true
-            mediaUploadError = null
             try {
                 val uploaded = withContext(Dispatchers.IO) { repo.upload(resolver.mediaUpload(uri)) }
                 applyPickedImageToBlock(targetId, uploaded)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                mediaUploadError = mediaErrorMessage(failure)
+                failedUploads = failedUploads + (targetId to FailedImageUpload(uri, mediaErrorMessage(failure)))
             } finally {
-                uploadingBlockImage = false
+                uploadingBlockId = null
             }
         }
+    }
+
+    val deviceImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val targetId = deviceUploadBlockId
+        deviceUploadBlockId = null
+        if (uri == null || targetId == null) return@rememberLauncherForActivityResult
+        startBlockUpload(targetId, uri)
     }
 
     val currentBody = draft.body
@@ -411,12 +432,6 @@ internal fun BlockEditorScreen(
                 enabled = !busy,
             )
         } else {
-            if (uploadingBlockImage) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
-            mediaUploadError?.let { message ->
-                Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            }
             blocks.forEachIndexed { index, block ->
                 val isSelected = selectedBlockId == block.id
                 BlockCard(
@@ -426,29 +441,19 @@ internal fun BlockEditorScreen(
                     selected = isSelected,
                     busy = busy || uploadingBlockImage,
                     canPickMedia = mediaRepository != null,
+                    uploading = uploadingBlockId == block.id,
+                    uploadError = failedUploads[block.id]?.message,
+                    onRetryUpload = { failedUploads[block.id]?.let { startBlockUpload(block.id, it.uri) } },
                     onSelect = { selectedBlockId = block.id },
                     onUpdate = { updated ->
                         val next = blocks.toMutableList().apply { set(index, updated) }
                         syncBlocks(next, false)
                     },
                     onPickSiteImage = {
-                        mediaUploadError = null
-                        var targetStart = -1
-                        val serialized = GutenbergCodec.serialize(blocks) { candidate, start ->
-                            if (candidate.id == block.id) targetStart = start
-                        }
-                        var imageIndex = 0
-                        imageSitePickerImageIndex = null
-                        GutenbergCodec.parse(serialized) { candidate, start ->
-                            if (candidate is EditorBlock.Image) {
-                                if (start == targetStart) imageSitePickerImageIndex = imageIndex
-                                imageIndex++
-                            }
-                        }
+                        imageSitePickerImageIndex = reparsedImageIndex(blocks, block.id)
                         imageSitePickerBlockId = block.id
                     },
                     onPickDeviceImage = {
-                        mediaUploadError = null
                         deviceUploadBlockId = block.id
                         deviceImagePicker.launch(arrayOf("image/*"))
                     },
@@ -733,6 +738,24 @@ internal fun BlockEditorScreen(
     }
 }
 
+private data class FailedImageUpload(val uri: Uri, val message: String)
+
+private fun reparsedImageIndex(blocks: List<EditorBlock>, blockId: String): Int? {
+    var targetStart = -1
+    val serialized = GutenbergCodec.serialize(blocks) { candidate, start ->
+        if (candidate.id == blockId) targetStart = start
+    }
+    var imageIndex = 0
+    var found: Int? = null
+    GutenbergCodec.parse(serialized) { candidate, start ->
+        if (candidate is EditorBlock.Image) {
+            if (start == targetStart) found = imageIndex
+            imageIndex++
+        }
+    }
+    return found
+}
+
 @Composable
 private fun BlockCard(
     block: EditorBlock,
@@ -741,6 +764,9 @@ private fun BlockCard(
     selected: Boolean,
     busy: Boolean,
     canPickMedia: Boolean,
+    uploading: Boolean,
+    uploadError: String?,
+    onRetryUpload: () -> Unit,
     onSelect: () -> Unit,
     onUpdate: (EditorBlock) -> Unit,
     onPickSiteImage: () -> Unit,
@@ -932,6 +958,34 @@ private fun BlockCard(
                             }
                             OutlinedButton(onClick = onPickDeviceImage, enabled = !busy) {
                                 Text("From device")
+                            }
+                        }
+                    }
+                    if (uploading) {
+                        Text("Uploading image…", style = MaterialTheme.typography.bodySmall)
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    if (uploadError != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "Image upload failed",
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    uploadError,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                OutlinedButton(onClick = onRetryUpload, enabled = !busy) {
+                                    Text("Retry upload")
+                                }
                             }
                         }
                     }
