@@ -24,6 +24,7 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import org.jsoup.Jsoup
 
 class WordPressPosts private constructor(
     private val site: HttpUrl,
@@ -34,8 +35,13 @@ class WordPressPosts private constructor(
     private val listStatus: String = "any",
     internal val userId: Long? = null,
     private val selfHostedUsername: String? = null,
+    private val customType: CustomPostType? = null,
+    private val customFilter: CustomPostFilter = CustomPostFilter.All,
 ) : Posts, SitePreferences {
     private var scheduledCursor: ScheduledCursor? = null
+    private val postsRoute get() = customType?.restBase ?: "posts"
+    private val postsNamespace get() = customType?.restNamespace ?: "wp/v2"
+    private val hasTitle get() = customType.supports("title")
     private val readClient = client.newBuilder().retryOnConnectionFailure(true).build()
     private val writeClient = if (wordpressComId != null) client else client.newBuilder()
         .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
@@ -100,7 +106,10 @@ class WordPressPosts private constructor(
         userId.takeIf { wordpressComId != null && authorization == "Bearer $token" }
 
     override val offlineEditsKey: String?
-        get() = userId?.let { id -> "${wordpressComId?.let { "wordpress.com:$it" } ?: root}:user:$id" }
+        get() = userId?.let { id ->
+            val site = "${wordpressComId?.let { "wordpress.com:$it" } ?: root}:user:$id"
+            customType?.let { "$site:post-type:${it.slug}" } ?: site
+        }
 
     internal fun withVerifiedUser(password: String): WordPressPosts = withVerifiedUser(signingIn = false, password)
 
@@ -119,21 +128,40 @@ class WordPressPosts private constructor(
     }
 
     internal fun mediaRepository(): MediaRepository =
-        WordPressMedia(client, authorization, wordpressComId != null, ::siteEndpoint)
+        WordPressMedia(client, authorization, wordpressComId != null) { siteEndpoint(it) }
 
-    override fun list(page: Int): PostPage {
+    internal fun customPostTypes(): List<CustomPostType> =
+        JSONObject(request("types", "context" to "edit").body).customPostTypes()
+
+    internal fun forType(type: CustomPostType, filter: CustomPostFilter): WordPressPosts =
+        WordPressPosts(site, root, authorization, client, wordpressComId, listStatus, userId, selfHostedUsername, type, filter)
+
+    override fun list(page: Int, search: String): PostPage {
+        val term = search.trim()
+        if (customType != null) {
+            val listed = listPosts(
+                customFilter.statuses, page,
+                if (customFilter == CustomPostFilter.Scheduled) "asc" else "desc",
+            )
+            return PostPage(listed.posts, page < listed.totalPages, canCreatePost = listed.allowsCreate)
+        }
         var status = listStatus
         val mixed = try {
-            listPosts(status, page, "desc")
+            listPosts(status, page, "desc", term)
         } catch (error: WordPressRequestException) {
             if (wordpressComId != null || error.credentialsRejected ||
                 !(error.postStatusForbidden || error.legacyStatusError)
             ) throw error
             status = "publish"
-            listPosts(status, page, "desc")
+            listPosts(status, page, "desc", term)
         }
-        if (status != "any") {
-            return PostPage(mixed.posts, page < mixed.totalPages, canCreatePost = if (wordpressComId == null) false else null)
+        if (status != "any" || term.isNotEmpty()) {
+            val canCreatePost = when {
+                wordpressComId != null -> null
+                status != "any" -> false
+                else -> true
+            }
+            return PostPage(mixed.posts, page < mixed.totalPages, canCreatePost = canCreatePost)
         }
 
         val scheduled = listScheduledPosts(page).iterator()
@@ -163,13 +191,16 @@ class WordPressPosts private constructor(
 
     private data class ScheduledCursor(val nextPage: Int, val totalPages: Int)
 
-    private fun listPosts(status: String, page: Int, order: String): ListedPosts {
+    private fun listPosts(status: String, page: Int, order: String, search: String = ""): ListedPosts {
+        val query = listOfNotNull(
+            "context" to if (customType == null) "view" else "edit",
+            "status" to status, "per_page" to "20", "page" to page.toString(),
+            "orderby" to if (customFilter == CustomPostFilter.Drafts) "modified" else "date",
+            "order" to order,
+            search.takeIf { it.isNotEmpty() }?.let { "search" to it },
+        )
         val response = try {
-            request(
-                "posts", "context" to "view", "status" to status, "per_page" to "20",
-                "page" to page.toString(), "orderby" to "date", "order" to order,
-                allowMissingPage = status == "future" && page > 1,
-            )
+            request(postsRoute, *query.toTypedArray(), namespace = postsNamespace, allowMissingPage = status == "future" && page > 1)
         } catch (error: WordPressRequestException) {
             if (status != "publish" && error.legacyStatusError && currentUserRejectsCredentials()) {
                 throw WordPressRequestException(error.status, credentialsRejected = true)
@@ -178,12 +209,13 @@ class WordPressPosts private constructor(
         }
         val data = JSONArray(response.body)
         return ListedPosts(
-            List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
+            List(data.length()) { index -> parsePost(data.getJSONObject(index), hasTitle, isEditable = false) },
             response.totalPages,
+            response.allowsCreate,
         )
     }
 
-    private data class ListedPosts(val posts: List<Post>, val totalPages: Int)
+    private data class ListedPosts(val posts: List<Post>, val totalPages: Int, val allowsCreate: Boolean)
 
     private fun currentUserRejectsCredentials(): Boolean = try {
         request("users/me", "context" to "edit")
@@ -195,12 +227,12 @@ class WordPressPosts private constructor(
     }
 
     override fun open(id: Long): Post {
-        val route = "posts/$id"
+        val route = "$postsRoute/$id"
         return try {
-            parsePost(JSONObject(request(route, "context" to "edit").body))
+            parsePost(JSONObject(request(route, "context" to "edit", namespace = postsNamespace).body), hasTitle)
         } catch (error: WordPressRequestException) {
             if (error.status != 401 && error.status != 403) throw error
-            parsePost(JSONObject(request(route, "context" to "view").body), isEditable = false)
+            parsePost(JSONObject(request(route, "context" to "view", namespace = postsNamespace).body), hasTitle, isEditable = false)
         }
     }
 
@@ -210,7 +242,7 @@ class WordPressPosts private constructor(
     override fun save(previous: Post?, title: String, body: String, options: PostSaveOptions): Post {
         val params = JSONObject()
         val status = options.status
-        if (title != previous?.title) params.put("title", title)
+        if (hasTitle && title != previous?.title) params.put("title", title)
         if (body != previous?.body) params.put("content", body)
         if (status != null || previous == null) params.put("status", status ?: "draft")
 
@@ -229,41 +261,44 @@ class WordPressPosts private constructor(
             }
         }
 
-        if (options.excerpt != null && options.excerpt != (previous?.excerpt ?: "")) {
+        if (customType.supports("excerpt") && options.excerpt != null && options.excerpt != (previous?.excerpt ?: "")) {
             params.put("excerpt", options.excerpt)
         }
         if (options.slug != null && options.slug != (previous?.slug ?: "")) {
             params.put("slug", options.slug)
         }
-        if (options.sticky != null && options.sticky != (previous?.sticky ?: false)) {
+        if (customType == null && options.sticky != null && options.sticky != (previous?.sticky ?: false)) {
             params.put("sticky", options.sticky)
         }
-        if (options.format != null && options.format != (previous?.format ?: "standard")) {
+        if (customType.supports("post-formats") && options.format != null && options.format != (previous?.format ?: "standard")) {
             params.put("format", options.format)
         }
-        if (options.commentStatus != null && (previous == null || options.commentStatus != previous.commentStatus)) {
+        if (customType.supports("comments") && options.commentStatus != null && options.commentStatus != previous?.commentStatus) {
             params.put("comment_status", options.commentStatus)
         }
-        if (options.pingStatus != null && (previous == null || options.pingStatus != previous.pingStatus)) {
+        if (customType.supports("comments") && options.pingStatus != null && options.pingStatus != previous?.pingStatus) {
             params.put("ping_status", options.pingStatus)
         }
         if (options.password != null && options.password != (previous?.password ?: "")) {
             params.put("password", options.password)
         }
-        if (options.featuredMediaId != null && options.featuredMediaId != (previous?.featuredMediaId ?: 0L)) {
+        if (customType.supports("thumbnail") && options.featuredMediaId != null &&
+            options.featuredMediaId != (previous?.featuredMediaId ?: 0L)
+        ) {
             params.put("featured_media", options.featuredMediaId)
         }
 
         if (previous != null && params.length() == 0) return open(previous.id)
         return parsePost(JSONObject(request(
-            if (previous == null) "posts" else "posts/${previous.id}",
+            if (previous == null) postsRoute else "$postsRoute/${previous.id}",
             "context" to "edit",
             body = params,
-        ).body))
+            namespace = postsNamespace,
+        ).body), hasTitle)
     }
 
-    private fun siteEndpoint(route: String): HttpUrl =
-        wordpressComId?.let { root.resolve("wp/v2/sites/$it/$route")!! } ?: endpoint(root, route)
+    private fun siteEndpoint(route: String, namespace: String = "wp/v2"): HttpUrl =
+        wordpressComId?.let { root.resolve("$namespace/sites/$it/$route")!! } ?: endpoint(root, "$namespace/$route")
 
     private fun request(
         route: String?,
@@ -271,8 +306,9 @@ class WordPressPosts private constructor(
         body: JSONObject? = null,
         signingIn: Boolean = false,
         allowMissingPage: Boolean = false,
+        namespace: String = "wp/v2",
     ): Reply {
-        val url = (if (route == null) root else siteEndpoint(route)).newBuilder().apply {
+        val url = (if (route == null) root else siteEndpoint(route, namespace)).newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
         val request = Request.Builder()
@@ -301,11 +337,14 @@ class WordPressPosts private constructor(
                     restCode = error?.optString("code").orEmpty(),
                 )
             }
-            return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
+            return Reply(
+                response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1,
+                response.headers("Allow").any { methods -> methods.split(',').any { it.trim().equals("POST", ignoreCase = true) } },
+            )
         }
     }
 
-    private data class Reply(val body: String, val totalPages: Int)
+    private data class Reply(val body: String, val totalPages: Int, val allowsCreate: Boolean = false)
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
@@ -321,6 +360,90 @@ class WordPressPosts private constructor(
                 listStatus = postListStatus(site.canCreatePost),
                 userId = userId,
             )
+
+        internal fun discoverSite(site: String, client: OkHttpClient = OkHttpClient()): String {
+            val url = requireSiteUrl(site)
+            val transport = noRedirects(client).newBuilder().callTimeout(15, TimeUnit.SECONDS).build()
+            val home = siteAddress(url)
+            try {
+                val (linkedRoot, isWordPress) = transport.newCall(Request.Builder().url(home).build()).execute().use { response ->
+                    val html = Jsoup.parse(response.peekBody(256 * 1024L).string())
+                    val httpLink = response.headers("Link").firstNotNullOfOrNull { header ->
+                        restLink.find(header)?.groupValues?.get(1)
+                    }
+                    val advertised = httpLink ?: html.selectFirst("link[rel=https://api.w.org/]")?.attr("href")
+                    val linkedRoot = advertised?.let(home::resolve)?.takeIf {
+                        it.isHttps && it.host == url.host && it.port == url.port &&
+                            it.username.isEmpty() && it.password.isEmpty() && it.fragment == null &&
+                            (it.query == null && it.encodedPath.trimEnd('/').endsWith("/wp-json") ||
+                                it.queryParameterNames == setOf("rest_route") &&
+                                it.queryParameterValues("rest_route") == listOf("/"))
+                    }?.let { candidateRoots(it).first() }
+                    val isWordPress = advertised != null ||
+                        html.select("meta[name=generator]").any { it.attr("content").startsWith("WordPress", ignoreCase = true) } ||
+                        html.select("[href], [src]").any {
+                            (it.attr("href") + it.attr("src")).contains(wordPressAsset)
+                        }
+                    linkedRoot to isWordPress
+                }
+                val enteredRoot = candidateRoots(url).first()
+                val explicitRoot = url.queryParameter("rest_route") == "/" || url.encodedPath.trimEnd('/').endsWith("/wp-json")
+                val root = linkedRoot ?: enteredRoot
+                return try {
+                    probeRestIndex(transport, root, isWordPress)
+                } catch (error: IOException) {
+                    if (!explicitRoot || canonicalDiscoveredRoot(root) == canonicalDiscoveredRoot(enteredRoot)) throw error
+                    probeRestIndex(transport, enteredRoot, isWordPress)
+                }
+            } catch (error: SiteSignInException) {
+                throw error
+            } catch (error: IOException) {
+                throw connectionError(error)
+            }
+        }
+
+        private fun probeRestIndex(transport: OkHttpClient, root: HttpUrl, isWordPress: Boolean): String =
+            transport.newCall(Request.Builder().url(root).build()).execute().use { response ->
+                val index = try {
+                    val limit = if (response.isSuccessful) maxRestIndexBytes else 16_384L
+                    val body = response.peekBody(limit + 1)
+                    if (body.contentLength() > limit) {
+                        if (response.isSuccessful) throw SiteSignInException("The site's WordPress REST response is too large.")
+                        null
+                    } else JSONObject(body.string())
+                } catch (_: JSONException) {
+                    null
+                }
+                if (response.isSuccessful &&
+                    (index?.optJSONArray("namespaces") != null || index?.optJSONObject("routes") != null)
+                ) return@use canonicalDiscoveredRoot(root)
+
+                val code = index?.optString("code").orEmpty()
+                if (!response.isSuccessful) {
+                    val message = index?.optString("message").orEmpty()
+                    if (message.isNotBlank()) throw SiteSignInException(message)
+                    if (code == "rest_disabled") throw SiteSignInException(restUnavailable)
+                    if (response.code == 401 || response.code == 403) {
+                        throw SiteSignInException("The site blocked access to the WordPress REST API (HTTP ${response.code}).")
+                    }
+                    if (response.code in 300..399 || response.code == 429 || response.code >= 500) {
+                        throw SiteSignInException(WordPressRequestException(response.code).message.orEmpty())
+                    }
+                }
+                throw SiteSignInException(if (isWordPress || code.startsWith("rest_")) restUnavailable else notWordPress)
+            }
+
+        private val restLink = Regex("""<([^>]+)>\s*;\s*rel\s*=\s*"?https://api\.w\.org/"?""")
+        private val wordPressAsset = Regex("/wp-(content|includes)/")
+        private const val maxRestIndexBytes = 4L * 1024 * 1024
+        private const val restUnavailable = "The site's REST API is disabled. Please update your site settings to enable REST API."
+        private const val notWordPress =
+            "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."
+
+        private fun canonicalDiscoveredRoot(root: HttpUrl): String =
+            if (root.queryParameter("rest_route") == "/") {
+                root.newBuilder().setQueryParameter("rest_route", "/").build().toString()
+            } else root.toString()
 
         fun connect(site: String, username: String, password: String, client: OkHttpClient = OkHttpClient()): WordPressPosts {
             val url = requireSiteUrl(site)
@@ -346,22 +469,22 @@ class WordPressPosts private constructor(
                     }
                 } catch (_: JSONException) {
                 } catch (error: IOException) {
-                    throw SiteSignInException(when (error) {
-                        is UnknownHostException -> "The site's hostname could not be found. Check the site address."
-                        is SocketTimeoutException -> "The connection to the site timed out. Try again."
-                        is ConnectException, is NoRouteToHostException ->
-                            "Couldn't reach the site. Check the address and your connection."
-                        is SSLException -> "Couldn't establish a secure connection to the site. Check its HTTPS certificate."
-                        else -> "Couldn't connect to the site. Check the address and connection."
-                    }, error)
+                    throw connectionError(error)
                 }
             }
             throw SiteSignInException(if (foundRestApi) {
                 "The site's WordPress REST API does not provide the sign-in endpoint."
-            } else {
-                "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."
-            })
+            } else notWordPress)
         }
+
+        private fun connectionError(error: IOException) = SiteSignInException(when (error) {
+            is UnknownHostException -> "The site's hostname could not be found. Check the site address."
+            is SocketTimeoutException -> "The connection to the site timed out. Try again."
+            is ConnectException, is NoRouteToHostException ->
+                "Couldn't reach the site. Check the address and your connection."
+            is SSLException -> "Couldn't establish a secure connection to the site. Check its HTTPS certificate."
+            else -> "Couldn't connect to the site. Check the address and connection."
+        }, error)
 
         internal fun restore(credentials: SelfHostedCredentials, client: OkHttpClient = OkHttpClient()): WordPressPosts =
             requireSiteUrl(credentials.siteRoot).let { root ->
@@ -414,13 +537,13 @@ class WordPressPosts private constructor(
 
         private fun endpoint(root: HttpUrl, route: String): HttpUrl =
             if (root.queryParameter("rest_route") != null) {
-                root.newBuilder().setQueryParameter("rest_route", "/wp/v2/$route").build()
+                root.newBuilder().setQueryParameter("rest_route", "/$route").build()
             } else {
-                root.resolve("wp/v2/$route")!!
+                root.resolve(route)!!
             }
 
-        private fun parsePost(data: JSONObject, isEditable: Boolean = true): Post {
-            val title = data.getJSONObject("title")
+        private fun parsePost(data: JSONObject, hasTitle: Boolean, isEditable: Boolean = true): Post {
+            val title = if (hasTitle) data.getJSONObject("title") else null
             val content = data.getJSONObject("content")
             val excerptObj = data.optJSONObject("excerpt")
             val excerpt = when {
@@ -430,11 +553,11 @@ class WordPressPosts private constructor(
             }
             return Post(
                 id = data.getLong("id"),
-                title = if (isEditable) title.getString("raw") else "",
+                title = if (isEditable) title?.getString("raw").orEmpty() else "",
                 body = if (isEditable) content.getString("raw") else "",
                 status = data.getString("status"),
                 preview = content.getString("rendered"),
-                displayTitle = title.getString("rendered"),
+                displayTitle = title?.getString("rendered").orEmpty(),
                 isEditable = isEditable,
                 dateGmt = if (data.isNull("date_gmt")) null else parseDateGmt(data.getString("date_gmt")),
                 modifiedGmt = if (data.isNull("modified_gmt")) null else parseDateGmt(data.getString("modified_gmt")),

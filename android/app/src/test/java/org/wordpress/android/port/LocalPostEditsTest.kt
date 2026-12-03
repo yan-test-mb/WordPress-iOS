@@ -70,6 +70,24 @@ class LocalPostEditsTest {
     }
 
     @Test
+    fun searchShowsPendingLocalEditsInsteadOfTheServerCopy() {
+        val original = posts.server.getValue(7)
+        posts.failure = IOException()
+        val edited = sync.save(posts, original, "Renamed locally", "Edited body", draft).post
+        val created = sync.save(posts, null, "Offline renamed note", "Body", draft).post
+        posts.failure = null
+
+        assertEquals(listOf(created, edited), sync.search(posts, 1, "renamed").posts)
+        assertTrue(sync.search(posts, 1, "Original").posts.isEmpty())
+        posts.server[9] = Post(9, "Excerpt only", "Body", excerpt = "Summary keyword", modifiedGmt = Instant.EPOCH)
+        posts.failure = IOException()
+        val excerpted = sync.save(posts, posts.server.getValue(9), "Excerpt only edited", "Body", PostSaveOptions(status = "draft", excerpt = "Summary keyword")).post
+        posts.failure = null
+        assertEquals(listOf(excerpted), sync.search(posts, 1, "keyword").posts.filter { it.id == 9L })
+        assertEquals(0, posts.uploads)
+    }
+
+    @Test
     fun offlineNewDraftsAreSiteScopedAndUploadOnceWithRealIds() {
         posts.failure = IOException()
         val first = sync.save(posts, null, "First draft", "First content", draft).post
@@ -376,7 +394,7 @@ class LocalPostEditsTest {
         var uploads = 0
         var uploadedOptions: PostSaveOptions? = null
 
-        override fun list(page: Int) = online {
+        override fun list(page: Int, search: String) = online {
             listCalls++
             if (failListAfterUpload && uploads > 0) throw IOException("Offline")
             PostPage(server.values.toList(), hasMore = failListAfterUpload)

@@ -56,7 +56,11 @@ internal class WordPressNotifications(
     }
 
     override fun setApproved(comment: NotificationComment, approved: Boolean) {
-        setCommentStatus(comment, if (approved) "approved" else "unapproved")
+        val expected = if (approved) CommentStatus.Approved else CommentStatus.Pending
+        val response = setCommentStatus(comment, if (approved) "approved" else "unapproved")
+        if (CommentStatus.fromRest(response.text("status")) != expected) {
+            throw IOException("WordPress.com did not acknowledge the requested comment status.")
+        }
     }
 
     override fun moderate(comment: NotificationComment, moderation: CommentModeration) {

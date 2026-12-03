@@ -1,19 +1,22 @@
 package org.wordpress.android.port
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,22 +28,29 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +60,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -59,20 +70,25 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import java.io.File
 import java.io.IOException
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Unit) {
     val state = library.state
     val selected = state.selected
@@ -84,31 +100,79 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     var confirmDiscard by rememberSaveable(selected?.id) { mutableStateOf(false) }
     var viewing by rememberSaveable(selected?.id) { mutableStateOf(false) }
     var confirmDelete by rememberSaveable(selected?.id) { mutableStateOf(false) }
+    var confirmDiscardUploads by rememberSaveable { mutableStateOf(false) }
     val draft = MediaMetadata(title, caption, altText, description)
+    val canGoBack = if (selected == null) library.canLeaveGrid else !state.busy
     val back = {
-        if (!state.busy) {
+        if (canGoBack) {
             when {
                 viewing -> viewing = false
                 saved != null && draft != saved -> confirmDiscard = true
+                selected == null && state.uploads.isNotEmpty() -> confirmDiscardUploads = true
                 else -> onBack()
             }
         }
     }
     BackHandler(onBack = back)
 
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
+    val resolver = context.contentResolver
     var picking by rememberSaveable { mutableStateOf(false) }
-    var pendingUpload by rememberSaveable { mutableStateOf<Uri?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        picking = false
-        pendingUpload = uri
-    }
-    LaunchedEffect(pendingUpload, state.busy) {
-        if (!state.busy) {
-            pendingUpload?.let { uri ->
-                pendingUpload = null
-                library.upload { resolver.mediaUpload(uri) }
+    var chooseSource by rememberSaveable { mutableStateOf(false) }
+    var showUploads by rememberSaveable { mutableStateOf(false) }
+    var captureUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var sourceError by rememberSaveable { mutableStateOf<Int?>(null) }
+    fun enqueue(uris: List<Uri>, captured: Boolean = false) {
+        library.enqueueUploads(uris.distinct().map { uri ->
+            MediaUploadInput(
+                name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':'),
+                release = if (captured) ({ resolver.delete(uri, null, null); Unit }) else null,
+            ) {
+                resolver.mediaUpload(uri).let { if (captured) it.copy(localPreview = null) else it }
             }
+        })
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        picking = false
+        enqueue(uris)
+    }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+        picking = false
+        enqueue(uris)
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        picking = false
+        captureUri?.let { uri ->
+            if (taken) enqueue(listOf(uri), captured = true) else resolver.delete(uri, null, null)
+        }
+        captureUri = null
+    }
+    val videoCamera = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { taken ->
+        picking = false
+        captureUri?.let { uri ->
+            if (taken) enqueue(listOf(uri), captured = true) else resolver.delete(uri, null, null)
+        }
+        captureUri = null
+    }
+    fun startCapture(video: Boolean) {
+        chooseSource = false
+        if (picking) return
+        sourceError = null
+        try {
+            val directory = File(context.cacheDir, "media-capture")
+            directory.mkdirs()
+            val file = File.createTempFile(if (video) "video-" else "photo-", if (video) ".mp4" else ".jpg", directory)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.media-capture", file)
+            captureUri = uri
+            picking = true
+            if (video) videoCamera.launch(uri) else camera.launch(uri)
+        } catch (_: ActivityNotFoundException) {
+            captureUri?.let { resolver.delete(it, null, null) }
+            captureUri = null
+            picking = false
+            sourceError = R.string.media_picker_unavailable
+        } catch (_: IOException) {
+            sourceError = R.string.media_capture_unavailable
         }
     }
     if (selected != null && viewing) {
@@ -121,20 +185,58 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
             horizontalArrangement = Arrangement.SpaceBetween,
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(back, enabled = !state.busy) {
+            TextButton(back, enabled = canGoBack) {
                 Text(stringResource(if (selected == null) R.string.media_back_posts else R.string.media_back_library))
             }
             if (selected == null) {
-                Button(
-                    onClick = {
-                        if (!picking) {
-                            picking = true
-                            picker.launch(arrayOf("*/*"))
+                Box {
+                    Button(onClick = { if (!picking) chooseSource = true }, enabled = !picking) {
+                        Text(stringResource(R.string.media_add))
+                    }
+                    DropdownMenu(expanded = chooseSource, onDismissRequest = { chooseSource = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.media_picker_photos)) },
+                            onClick = {
+                                chooseSource = false
+                                if (!picking) {
+                                    picking = true
+                                    sourceError = null
+                                    try {
+                                        photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                    } catch (_: ActivityNotFoundException) {
+                                        picking = false
+                                        sourceError = R.string.media_picker_unavailable
+                                    }
+                                }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.media_picker_files)) },
+                            onClick = {
+                                chooseSource = false
+                                if (!picking) {
+                                    picking = true
+                                    sourceError = null
+                                    try {
+                                        picker.launch(arrayOf("*/*"))
+                                    } catch (_: ActivityNotFoundException) {
+                                        picking = false
+                                        sourceError = R.string.media_picker_unavailable
+                                    }
+                                }
+                            },
+                        )
+                        if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.media_picker_camera)) },
+                                onClick = { startCapture(video = false) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.media_picker_video)) },
+                                onClick = { startCapture(video = true) },
+                            )
                         }
-                    },
-                    enabled = !state.busy && !picking,
-                ) {
-                    Text(stringResource(R.string.media_add))
+                    }
                 }
             } else {
                 val context = LocalContext.current
@@ -150,10 +252,21 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                 }
             }
         }
-        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (selected == null && state.uploads.isNotEmpty()) {
+            val failed = state.uploads.count { it.status == MediaUploadStatus.Failed }
+            val active = state.uploads.size - failed
+            TextButton(onClick = { showUploads = true }, modifier = Modifier.padding(horizontal = 12.dp)) {
+                Text(when {
+                    active == 0 -> pluralStringResource(R.plurals.media_upload_failed_count, failed, failed)
+                    failed == 0 -> pluralStringResource(R.plurals.media_upload_active_count, active, active)
+                    else -> stringResource(R.string.media_upload_mixed_count, active, failed)
+                })
+            }
+        }
+        if (state.busy && !state.uploading && !state.refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
         val status = when {
-            state.uploading -> stringResource(R.string.media_uploading)
-            state.error != null -> state.error
+            sourceError != null -> stringResource(checkNotNull(sourceError))
+            state.error != null && state.uploads.none { it.error == state.error } -> state.error
             state.uploaded != null -> stringResource(R.string.media_uploaded_status, state.uploaded)
             else -> null
         }
@@ -161,7 +274,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
             MediaGrid(state, library, status)
         } else {
             if (status != null) {
-                MediaStatus(status, state.error != null, Modifier.padding(horizontal = 20.dp))
+                MediaStatus(status, sourceError != null || state.error != null, Modifier.padding(horizontal = 20.dp))
             }
             key(selected.id) {
                 MediaDetails(
@@ -189,6 +302,39 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.media_cancel)) }
+            },
+        )
+    }
+    if (showUploads) {
+        ModalBottomSheet(onDismissRequest = { showUploads = false }) {
+            Text(stringResource(R.string.media_upload_queue), Modifier.padding(horizontal = 20.dp))
+            if (state.uploads.isEmpty()) {
+                Text(
+                    stringResource(if (state.uploaded != null) R.string.media_upload_complete else R.string.media_upload_none),
+                    Modifier.padding(20.dp),
+                )
+            } else {
+                LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.uploads, key = MediaUploadRow::id) { row ->
+                        MediaUploadCard(row, library::retryUpload, library::removeUpload)
+                    }
+                }
+            }
+        }
+    }
+    if (confirmDiscardUploads) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscardUploads = false },
+            title = { Text(stringResource(R.string.media_discard_uploads_title)) },
+            text = { Text(stringResource(R.string.media_discard_uploads_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscardUploads = false
+                    onBack()
+                }) { Text(stringResource(R.string.media_discard)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscardUploads = false }) { Text(stringResource(R.string.media_cancel)) }
             },
         )
     }
@@ -222,8 +368,16 @@ private fun MediaStatus(status: String, isError: Boolean, modifier: Modifier = M
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, status: String?) {
-    val filterScroll = rememberScrollState()
+    var search by rememberSaveable { mutableStateOf(state.query) }
+    LaunchedEffect(search, state.busy) {
+        if (!state.busy && search.trim() != state.query) {
+            delay(300)
+            library.search(search)
+        }
+    }
+    var showFilter by rememberSaveable { mutableStateOf(false) }
     val labels = MediaKind.entries.map { stringResource(it.labelRes()) }
     val labelStyle = MaterialTheme.typography.labelMedium
     val textMeasurer = rememberTextMeasurer()
@@ -232,64 +386,138 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, 
             .coerceAtLeast(105.dp)
     }
     key(state.filter) {
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = minimumTileWidth),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        val grid = rememberLazyGridState()
+        LaunchedEffect(grid, state.nextOffset, state.busy, state.error) {
+            if (!state.busy && state.hasMore && state.error == null) {
+                snapshotFlow {
+                    val layout = grid.layoutInfo
+                    val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    lastVisible >= 0 && lastVisible >= layout.totalItemsCount - 3
+                }.collect { nearEnd -> if (nearEnd) library.loadMore() }
+            }
+        }
+        PullToRefreshBox(
+            isRefreshing = state.refreshing,
+            onRefresh = library::refresh,
+            modifier = Modifier.fillMaxSize(),
         ) {
-            if (status != null) {
-                item(span = { GridItemSpan(maxLineSpan) }) { MediaStatus(status, state.error != null) }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(R.string.media_library),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.headlineMedium,
-                    )
-                    TextButton(library::refresh, enabled = !state.busy) { Text(stringResource(R.string.media_refresh)) }
+            LazyVerticalGrid(
+                state = grid,
+                columns = GridCells.Adaptive(minSize = minimumTileWidth),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (status != null) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { MediaStatus(status, state.error != null) }
                 }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(filterScroll),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    (listOf(null) + MediaKind.entries).forEach { kind ->
-                        FilterChip(
-                            selected = state.filter == kind,
-                            onClick = { library.filter(kind) },
-                            label = { Text(stringResource(kind.labelRes())) },
-                            enabled = !state.busy,
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        label = { Text(stringResource(R.string.media_search_filename)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        trailingIcon = if (search.isNotEmpty()) {
+                            { TextButton(onClick = { search = "" }) { Text(stringResource(R.string.media_clear_search)) } }
+                        } else null,
+                    )
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.media_library),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.headlineMedium,
+                        )
+                        TextButton(library::refresh, enabled = !state.busy) { Text(stringResource(R.string.media_refresh)) }
+                    }
+                }
+                if (search.isBlank()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box {
+                            TextButton(onClick = { showFilter = true }, enabled = !state.busy) {
+                                Text(stringResource(R.string.media_filter_menu, stringResource(state.filter.labelRes())))
+                            }
+                            DropdownMenu(expanded = showFilter, onDismissRequest = { showFilter = false }) {
+                                (listOf(null) + MediaKind.entries).forEach { kind ->
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(kind.labelRes())) },
+                                        onClick = {
+                                            showFilter = false
+                                            library.filter(kind)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (state.items.isEmpty() && !state.busy && !state.hasMore && state.error == null && search.trim() == state.query) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column {
+                            Text(
+                                if (state.query.isNotEmpty()) stringResource(R.string.media_search_empty, state.query)
+                                else stringResource(if (state.filter == null) R.string.media_empty else R.string.media_filter_empty),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (state.query.isNotEmpty()) Text(stringResource(R.string.media_search_suggestion))
+                        }
+                    }
+                }
+                items(state.items, key = MediaItem::id) { item ->
+                    Card(onClick = { library.select(item) }, enabled = !state.busy) {
+                        Box {
+                            MediaPreview(item, Modifier.fillMaxWidth().aspectRatio(1f), contentScale = ContentScale.Crop)
+                            if (item.kind == MediaKind.Video && item.durationSeconds != null) {
+                                Surface(
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.inverseSurface,
+                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                                ) {
+                                    Text(
+                                        DateUtils.formatElapsedTime(item.durationSeconds.toLong()).let {
+                                            if (item.durationSeconds < 3_600 && it.startsWith('0')) it.drop(1) else it
+                                        },
+                                        Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            item.label.ifBlank { stringResource(R.string.media_untitled) },
+                            Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
-            if (state.items.isEmpty() && !state.busy && !state.hasMore && state.error == null) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        stringResource(if (state.filter == null) R.string.media_empty else R.string.media_filter_empty),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        }
+    }
+}
+
+@Composable
+private fun MediaUploadCard(row: MediaUploadRow, retry: (Long) -> Unit, remove: (Long) -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(row.name ?: stringResource(R.string.media_upload_attachment), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            when (row.status) {
+                MediaUploadStatus.Queued -> Text(stringResource(R.string.media_upload_queued))
+                MediaUploadStatus.Uploading -> {
+                    Text(stringResource(R.string.media_uploading))
+                    val progress = row.progress
+                    if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
                 }
-            }
-            items(state.items, key = MediaItem::id) { item ->
-                Card(onClick = { library.select(item) }, enabled = !state.busy) {
-                    MediaPreview(item, Modifier.fillMaxWidth().aspectRatio(1f), contentScale = ContentScale.Crop)
-                    Text(
-                        item.label.ifBlank { stringResource(R.string.media_untitled) },
-                        Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (state.hasMore) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    TextButton(library::loadMore, enabled = !state.busy) {
-                        Text(stringResource(R.string.media_load_more))
+                MediaUploadStatus.Failed -> {
+                    row.error?.let { MediaStatus(it, true) }
+                    FlowRow {
+                        TextButton(onClick = { retry(row.id) }) { Text(stringResource(R.string.media_upload_retry)) }
+                        TextButton(onClick = { remove(row.id) }) { Text(stringResource(R.string.media_upload_remove)) }
                     }
                 }
             }
