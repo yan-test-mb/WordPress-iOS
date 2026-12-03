@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
@@ -58,7 +59,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -91,6 +91,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -100,6 +101,9 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     val saved = selected?.metadata
     var confirmDiscard by rememberSaveable(selected?.id) { mutableStateOf(false) }
     var viewing by rememberSaveable(selected?.id) { mutableStateOf(false) }
+    var gridViewerId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val grid = key(state.filter) { rememberLazyGridState() }
+    var originalAspect by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable(selected?.id) { mutableStateOf(false) }
     var confirmDiscardUploads by rememberSaveable { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
@@ -110,6 +114,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     val back = {
         if (canGoBack) {
             when {
+                gridViewerId != null -> gridViewerId = null
                 viewing -> viewing = false
                 saved != null && draft != saved -> confirmDiscard = true
                 state.selecting -> {
@@ -183,6 +188,18 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
         } catch (_: IOException) {
             sourceError = R.string.media_capture_unavailable
         }
+    }
+    val gridViewerItem = state.items.firstOrNull { it.id == gridViewerId }
+    if (gridViewerItem != null) {
+        MediaViewer(
+            state.items, gridViewerItem, library::mediaAuthorization,
+            onClose = { gridViewerId = null },
+            onDetails = {
+                gridViewerId = null
+                library.select(it)
+            },
+        )
+        return
     }
     if (selected != null && viewing) {
         MediaViewer(state.items, selected, library::mediaAuthorization, onClose = { viewing = false })
@@ -293,7 +310,11 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
             else -> null
         }
         if (selected == null) {
-            Box(Modifier.weight(1f)) { MediaGrid(state, library, status, sharing, shareFailed) }
+            Box(Modifier.weight(1f)) {
+                MediaGrid(state, grid, library, status, sharing, shareFailed, originalAspect, { originalAspect = !originalAspect }) {
+                    if (it.kind == MediaKind.Image) gridViewerId = it.id else library.select(it)
+                }
+            }
             if (state.selecting) {
                 val items = state.items.filter { it.id in state.selection }
                 val count = items.size
@@ -345,6 +366,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                     onDescriptionChange = { value -> library.editDetails { it.copy(description = value) } },
                     onOpenViewer = { viewing = true },
                     onSave = library::save,
+                    authorization = library::mediaAuthorization,
                 )
             }
         }
@@ -394,7 +416,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
             } else {
                 LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(state.uploads, key = MediaUploadRow::id) { row ->
-                        MediaUploadCard(row, library::retryUpload, library::removeUpload)
+                        MediaUploadCard(row, library::retryUpload, library::removeUpload, library::cancelUpload)
                     }
                 }
             }
@@ -449,10 +471,14 @@ private fun MediaStatus(status: String, isError: Boolean, modifier: Modifier = M
 @OptIn(ExperimentalMaterial3Api::class)
 private fun MediaGrid(
     state: MediaLibraryState,
+    grid: LazyGridState,
     library: MediaLibraryViewModel,
     status: String?,
     sharing: Boolean,
     shareFailed: Boolean,
+    originalAspect: Boolean,
+    onToggleAspect: () -> Unit,
+    onOpen: (MediaItem) -> Unit,
 ) {
     var search by rememberSaveable { mutableStateOf(state.query) }
     LaunchedEffect(search, state.busy, state.selecting) {
@@ -470,7 +496,6 @@ private fun MediaGrid(
             .coerceAtLeast(105.dp)
     }
     key(state.filter) {
-        val grid = rememberLazyGridState()
         LaunchedEffect(grid, state.nextOffset, state.busy, state.error, sharing) {
             if (!state.busy && !sharing && state.hasMore && state.error == null) {
                 snapshotFlow {
@@ -521,20 +546,25 @@ private fun MediaGrid(
                 }
                 if (search.isBlank() && !state.selecting) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box {
-                            TextButton(onClick = { showFilter = true }, enabled = !state.busy) {
-                                Text(stringResource(R.string.media_filter_menu, stringResource(state.filter.labelRes())))
-                            }
-                            DropdownMenu(expanded = showFilter, onDismissRequest = { showFilter = false }) {
-                                (listOf(null) + MediaKind.entries).forEach { kind ->
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(kind.labelRes())) },
-                                        onClick = {
-                                            showFilter = false
-                                            library.filter(kind)
-                                        },
-                                    )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Box {
+                                TextButton(onClick = { showFilter = true }, enabled = !state.busy) {
+                                    Text(stringResource(R.string.media_filter_menu, stringResource(state.filter.labelRes())))
                                 }
+                                DropdownMenu(expanded = showFilter, onDismissRequest = { showFilter = false }) {
+                                    (listOf(null) + MediaKind.entries).forEach { kind ->
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(kind.labelRes())) },
+                                            onClick = {
+                                                showFilter = false
+                                                library.filter(kind)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            TextButton(onToggleAspect) {
+                                Text(stringResource(if (originalAspect) R.string.media_grid_square else R.string.media_grid_original))
                             }
                         }
                     }
@@ -556,7 +586,7 @@ private fun MediaGrid(
                     Card(
                         modifier = Modifier.combinedClickable(
                             enabled = !state.busy && !sharing,
-                            onClick = { if (state.selecting) library.toggleSelection(item) else library.select(item) },
+                            onClick = { if (state.selecting) library.toggleSelection(item) else onOpen(item) },
                             onLongClickLabel = stringResource(R.string.media_select),
                             onLongClick = {
                                 if (!state.selecting) library.startSelection()
@@ -569,7 +599,13 @@ private fun MediaGrid(
                         ),
                     ) {
                         Box {
-                            MediaPreview(item, Modifier.fillMaxWidth().aspectRatio(1f), contentScale = ContentScale.Crop)
+                            MediaPreview(
+                                item,
+                                Modifier.fillMaxWidth().then(if (originalAspect) Modifier else Modifier.aspectRatio(1f)),
+                                contentScale = if (originalAspect) ContentScale.Fit else ContentScale.Crop,
+                                originalAspect = originalAspect,
+                                authorization = library::mediaAuthorization,
+                            )
                             if (item.kind == MediaKind.Video && item.durationSeconds != null) {
                                 Surface(
                                     modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
@@ -602,7 +638,7 @@ private fun MediaGrid(
 }
 
 @Composable
-private fun MediaUploadCard(row: MediaUploadRow, retry: (Long) -> Unit, remove: (Long) -> Unit) {
+private fun MediaUploadCard(row: MediaUploadRow, retry: (Long) -> Unit, remove: (Long) -> Unit, cancel: (Long) -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(row.name ?: stringResource(R.string.media_upload_attachment), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -613,6 +649,7 @@ private fun MediaUploadCard(row: MediaUploadRow, retry: (Long) -> Unit, remove: 
                     val progress = row.progress
                     if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                     else LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+                    TextButton(onClick = { cancel(row.id) }) { Text(stringResource(R.string.media_cancel)) }
                 }
                 MediaUploadStatus.Failed -> {
                     row.error?.let { MediaStatus(it, true) }
@@ -637,6 +674,7 @@ private fun MediaDetails(
     onDescriptionChange: (String) -> Unit,
     onOpenViewer: () -> Unit,
     onSave: (MediaMetadata) -> Unit,
+    authorization: (HttpUrl) -> String?,
 ) {
     var copied by rememberSaveable(item.sourceUrl) { mutableStateOf(false) }
     val clipboard = LocalClipboard.current
@@ -655,6 +693,7 @@ private fun MediaDetails(
             if (item.kind == MediaKind.Image || item.kind == MediaKind.Video) {
                 preview.clickable(enabled = !busy, onClickLabel = openViewer, onClick = onOpenViewer)
             } else preview,
+            authorization = authorization,
         )
         if (item.kind == MediaKind.Image || item.kind == MediaKind.Video) {
             TextButton(onClick = onOpenViewer, enabled = !busy) { Text(openViewer) }
@@ -713,15 +752,23 @@ internal fun MediaPreview(
     modifier: Modifier,
     contentScale: ContentScale = ContentScale.Fit,
     fullSize: Boolean = false,
+    originalAspect: Boolean = false,
+    authorization: (HttpUrl) -> String? = { null },
 ) {
-    val resolver = LocalContext.current.contentResolver
-    val bitmap by produceState<Bitmap?>(null, item.thumbnail, item.sourceUrl, item.kind, fullSize) {
-        value = null
-        if (item.thumbnail != null || fullSize) {
-            value = withContext(Dispatchers.IO) { MediaThumbnails.load(resolver, item, fullSize) }
-        }
+    val context = LocalContext.current
+    val videoHeaders = videoFrameHeaders(item, authorization)
+    var bitmap by remember(item.thumbnail, item.sourceUrl, item.kind, fullSize, videoHeaders) {
+        mutableStateOf<Bitmap?>(MediaThumbnails.cached(item, fullSize, videoHeaders))
     }
-    Surface(modifier, color = MaterialTheme.colorScheme.secondaryContainer) {
+    LaunchedEffect(item.thumbnail, item.sourceUrl, item.kind, fullSize, videoHeaders) {
+        if (bitmap == null) bitmap = withContext(Dispatchers.IO) { MediaThumbnails.load(context, item, fullSize, videoHeaders) }
+    }
+    val aspect = if (originalAspect) {
+        val width = item.width ?: bitmap?.width
+        val height = item.height ?: bitmap?.height
+        if (width != null && height != null && width > 0 && height > 0) width.toFloat() / height else 1f
+    } else null
+    Surface(aspect?.let { modifier.aspectRatio(it) } ?: modifier, color = MaterialTheme.colorScheme.secondaryContainer) {
         val image = bitmap
         if (image != null) {
             Image(image.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = contentScale)

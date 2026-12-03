@@ -64,14 +64,19 @@ internal data class MediaItem(
 
 internal data class MediaPage(val items: List<MediaItem>, val nextOffset: Int? = null)
 
-internal class MediaRead {
-    private var cancelled = false
+internal class MediaRequest {
+    @Volatile var cancelled = false
+        private set
     private var call: Call? = null
 
     @Synchronized
     fun attach(call: Call) {
-        if (cancelled) throw CancellationException()
+        ensureActive()
         this.call = call
+    }
+
+    fun ensureActive() {
+        if (cancelled) throw CancellationException()
     }
 
     @Synchronized
@@ -115,6 +120,7 @@ internal data class MediaUpload(
     val size: Long = -1,
     val localPreview: String? = null,
     val onProgress: (Long) -> Unit = {},
+    val request: MediaRequest? = null,
 )
 
 internal interface MediaRepository {
@@ -147,10 +153,10 @@ internal class WordPressMedia(
 
     override fun search(offset: Int, kind: MediaKind?, query: String): MediaPage = load(offset, kind, query, null)
 
-    fun read(offset: Int, kind: MediaKind?, query: String, read: MediaRead): MediaPage =
+    fun read(offset: Int, kind: MediaKind?, query: String, read: MediaRequest): MediaPage =
         load(offset, kind, query, read)
 
-    private fun load(offset: Int, kind: MediaKind?, query: String, read: MediaRead?): MediaPage {
+    private fun load(offset: Int, kind: MediaKind?, query: String, read: MediaRequest?): MediaPage {
         val queryKind = kind.queryKind()
         if (kind == MediaKind.Document || query.isNotEmpty()) {
             return matchingMediaPage(offset, kind, query) { fetch(it, queryKind, read) }
@@ -159,7 +165,7 @@ internal class WordPressMedia(
         return batch.copy(items = batch.items.filter { it.matches(kind, "") })
     }
 
-    private fun fetch(offset: Int, queryKind: MediaKind?, read: MediaRead?): MediaPage {
+    private fun fetch(offset: Int, queryKind: MediaKind?, read: MediaRequest?): MediaPage {
         val url = endpoint("media").newBuilder()
             .addQueryParameter("context", "edit")
             .addQueryParameter("per_page", MEDIA_PAGE_SIZE.toString())
@@ -205,10 +211,13 @@ internal class WordPressMedia(
             override fun contentLength() = file.size
 
             override fun writeTo(sink: BufferedSink) {
+                file.request?.ensureActive()
                 file.open().source().use { source ->
                     var sent = 0L
                     while (true) {
+                        file.request?.ensureActive()
                         val count = source.read(sink.buffer, 8_192)
+                        file.request?.ensureActive()
                         if (count == -1L) break
                         sink.emitCompleteSegments()
                         sent += count
@@ -220,17 +229,17 @@ internal class WordPressMedia(
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("file", file.fileName, content)
             .build()
-        val response = request(editRequest("media").post(body))
+        val response = request(editRequest("media").post(body), file.request)
         return parseItem(JSONObject(response.body))
     }
 
     private fun editRequest(route: String): Request.Builder =
         Request.Builder().url(endpoint(route).newBuilder().addQueryParameter("context", "edit").build())
 
-    private fun request(builder: Request.Builder, read: MediaRead? = null): Reply {
+    private fun request(builder: Request.Builder, requestHandle: MediaRequest? = null): Reply {
         val request = builder.header("Accept", "application/json").header("Authorization", authorization).build()
         val call = client.newCall(request)
-        read?.attach(call)
+        requestHandle?.attach(call)
         return call.execute().use { response ->
             if (!response.isSuccessful) throw WordPressRequestException(response.code, wordpressCom)
             Reply(response.body?.string().orEmpty(), response.header("X-WP-Total")?.toIntOrNull())
@@ -324,11 +333,14 @@ internal class DemoMedia : MediaRepository {
     }
 
     override fun upload(file: MediaUpload): MediaItem {
+        file.request?.ensureActive()
         file.open().use { stream ->
             val buffer = ByteArray(8_192)
             var sent = 0L
             while (true) {
+                file.request?.ensureActive()
                 val count = stream.read(buffer)
+                file.request?.ensureActive()
                 if (count == -1) break
                 sent += count
                 file.onProgress(sent)

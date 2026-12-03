@@ -28,14 +28,17 @@ class MediaDetailsUiTest {
         compose.setContent { MediaLibraryScreen(library, onBack = { library.back() }) }
         compose.waitUntil(5_000) { !library.state.busy && library.state.items.isNotEmpty() }
         compose.onNodeWithText("Site photos").performClick()
-        compose.onNodeWithText("Delete").assertIsDisplayed()
-        compose.onNodeWithText("Share").assertIsDisplayed()
-        compose.onNodeWithText("Open viewer").performScrollTo().performClick()
         compose.onNodeWithText("1 of 2").assertIsDisplayed()
+        compose.onNodeWithText("Delete").assertDoesNotExist()
         compose.onRoot().performTouchInput { swipeLeft() }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("2 of 2").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Welcome video").assertIsDisplayed()
         compose.onNodeWithText("Close viewer").performClick()
+        compose.onNodeWithText("Media library").assertIsDisplayed()
+        compose.onNodeWithText("Site photos").performClick()
+        compose.onNodeWithText("Details").performClick()
+        compose.onNodeWithText("Delete").assertIsDisplayed()
+        compose.onNodeWithText("Share").assertIsDisplayed()
 
         val description = compose.onNode(hasSetTextAction() and hasText("Description"))
         description.performScrollTo().performTextReplacement("Full media description")
@@ -46,6 +49,7 @@ class MediaDetailsUiTest {
         }
         compose.onNodeWithText("Back to library").performClick()
         compose.onNodeWithText("Site photos").performClick()
+        compose.onNodeWithText("Details").performClick()
         description.performScrollTo().assertTextContains("Full media description")
     }
 }

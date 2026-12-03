@@ -48,6 +48,7 @@ internal fun MediaViewer(
     selected: MediaItem,
     authorization: (HttpUrl) -> String?,
     onClose: () -> Unit,
+    onDetails: ((MediaItem) -> Unit)? = null,
 ) {
     val available = items.filter { it.kind == MediaKind.Image || it.kind == MediaKind.Video }
     val pages = if (available.any { it.id == selected.id }) available else available + selected
@@ -61,6 +62,11 @@ internal fun MediaViewer(
             ) {
                 TextButton(onClick = onClose) { Text(stringResource(R.string.media_viewer_close)) }
                 Text(stringResource(R.string.media_viewer_position, pager.currentPage + 1, pages.size))
+                if (onDetails != null) {
+                    TextButton(onClick = { onDetails(pages[pager.currentPage]) }) {
+                        Text(stringResource(R.string.media_viewer_details))
+                    }
+                }
             }
             Text(pages[pager.currentPage].label, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
             HorizontalPager(state = pager, key = { pages[it].id }, modifier = Modifier.fillMaxSize()) { index ->
@@ -170,7 +176,7 @@ private fun VideoPage(item: MediaItem, active: Boolean, authorization: (HttpUrl)
                 onRelease = { it.stopPlayback() },
             )
         } else {
-            MediaPreview(item, Modifier.fillMaxSize())
+            MediaPreview(item, Modifier.fillMaxSize(), authorization = authorization)
             if (uri == null || error) {
                 Surface { Text(stringResource(R.string.media_playback_unavailable), Modifier.padding(12.dp)) }
             } else if (active) {

@@ -315,6 +315,7 @@ class SelfHostedSessionUiTest {
             compose.onNodeWithText("Media library").performClick()
             waitFor("Diagram")
             compose.onNodeWithText("Diagram").performClick()
+            compose.onNodeWithText("Details").performClick()
             val title = compose.onNode(hasSetTextAction() and hasText("Title"))
             val caption = compose.onNode(hasSetTextAction() and hasText("Caption"))
             title.performScrollTo().performTextReplacement("Unsaved diagram")
@@ -442,6 +443,7 @@ class SelfHostedSessionUiTest {
         compose.onNodeWithText("Media library").performClick()
         waitFor("Diagram")
         compose.onNodeWithText("Diagram").performClick()
+        compose.onNodeWithText("Details").performClick()
         compose.onNode(hasSetTextAction() and hasText("Title")).performScrollTo().performTextReplacement("Unsaved diagram")
     }
 
