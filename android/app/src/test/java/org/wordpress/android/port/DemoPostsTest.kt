@@ -25,6 +25,16 @@ class DemoPostsTest {
         assertEquals(listOf(id), restartedPosts.list(1).posts.filter { it.title == "Draft title" }.map(Post::id))
     }
 
+    @Test
+    fun searchMatchesTitleOrTextIgnoringCaseAndMarkup() {
+        val posts = DemoPosts(FailingPreferences().storage)
+
+        assertEquals(listOf("Hello, WordPress!"), posts.list(1, " HELLO ").posts.map(Post::title))
+        assertEquals(listOf("Your first draft"), posts.list(1, "ready to edit").posts.map(Post::title))
+        assertEquals(emptyList<Post>(), posts.list(1, "<p>").posts)
+        assertEquals(2, posts.list(1, " ").posts.size)
+    }
+
     private class FailingPreferences {
         private val memory = mutableMapOf<String, Any?>()
         private val disk = mutableMapOf<String, Any?>()

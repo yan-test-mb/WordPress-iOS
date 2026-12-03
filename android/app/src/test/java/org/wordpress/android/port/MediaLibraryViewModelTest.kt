@@ -81,11 +81,17 @@ class MediaLibraryViewModelTest {
         val (retry, remove) = library.state.uploads
         assertEquals(listOf(MediaUploadStatus.Failed, MediaUploadStatus.Failed), library.state.uploads.map { it.status })
 
+        library.filter(MediaKind.Document)
+        library.search("retry.jpg")
+        assertEquals(listOf(retry, remove), library.state.uploads)
+        assertTrue(library.state.items.isEmpty())
+
         offline = false
         library.retryUpload(retry.id)
         library.removeUpload(remove.id)
         assertEquals(listOf("first.jpg", "retry.jpg"), completed)
         assertEquals(listOf("first.jpg", "retry.jpg", "remove.jpg"), released)
+        assertEquals(listOf("retry.jpg"), library.state.items.map(MediaItem::fileName))
         assertTrue(library.state.uploads.isEmpty())
     }
 

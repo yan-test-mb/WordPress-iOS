@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithText
@@ -135,6 +136,34 @@ class ReaderScreenTest {
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("Comments").assertIsDisplayed()
         compose.onNodeWithText("Unsent reply").assertIsDisplayed()
+    }
+
+    @Test
+    fun commentReplyKeepsItsTargetAcrossRestorationAndPostsToTheThread() {
+        val restoration = StateRestorationTester(compose)
+        launchReader("test", restoration = restoration) { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" ->
+                    """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"An article","content":"Body",
+                        "discussion":{"comments_open":true,"comment_count":1}}}]}"""
+                "/rest/v1.1/sites/2/posts/1/replies" ->
+                    """{"found":1,"comments":[{"ID":9,"author":{"name":"Alice"},"content":"First comment"}]}"""
+                "/rest/v1.1/sites/2/comments/9/replies/new", "/rest/v1.3/read/menu" -> "{}"
+                "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Comments (1)")
+        compose.onNodeWithText("Comments (1)").performClick()
+        waitFor("Reply to Alice")
+        compose.onNodeWithText("Reply to Alice").performClick()
+        compose.onNodeWithText("Cancel reply to Alice").assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
+        waitFor("Cancel reply to Alice")
+        compose.onNode(hasSetTextAction()).performTextInput("Thread reply")
+        compose.onNodeWithText("Post reply").performClick()
+        waitFor("Write a comment")
+        compose.onNodeWithText("Cancel reply to Alice").assertDoesNotExist()
     }
 
     @Test

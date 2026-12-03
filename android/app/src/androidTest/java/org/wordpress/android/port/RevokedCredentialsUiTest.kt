@@ -1,31 +1,42 @@
 package org.wordpress.android.port
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import java.io.IOException
 import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -50,6 +61,7 @@ class RevokedCredentialsUiTest {
                 """{"id":1,"username":"subscriber","name":"Subscriber","email":"subscriber@example.org","capabilities":{"read":true}}"""
             } else """{"id":1}"""
             "/wp-json/wp/v2/settings" -> if (subscriber) 403 to "{}" else 200 to """{"title":"Self-hosted site"}"""
+            "/wp-json/wp/v2/types" -> 200 to "{}"
             "/wp-json/" -> 200 to """{"name":"Self-hosted site"}"""
             "/wp-json/wp/v2/posts" -> if (subscriber) {
                 if (request.url.queryParameter("status") == "publish") {
@@ -271,6 +283,108 @@ class RevokedCredentialsUiTest {
         reconnectAfterOAuthRevocation(fromStats = false, coldStart = true)
     }
 
+    @Test
+    fun readerReblogChoosesAWritableSiteAndStartsANewDraft() {
+        val activity = compose.activity
+        val session = WordPressComSessionStore(activity)
+        val saved = AtomicReference<JSONObject?>()
+        val requestedSiteMedia = AtomicBoolean()
+        val saveCount = AtomicInteger()
+        val allowSaveResponse = CountDownLatch(1)
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = when (request.url.encodedPath) {
+                "/rest/v1.1/me/sites" -> """{"sites":[
+                    {"ID":7,"name":"First site","URL":"https://first.example","capabilities":{"edit_posts":true}},
+                    {"ID":8,"name":"Second site","URL":"https://second.example","capabilities":{"edit_posts":true}},
+                    {"ID":9,"name":"Read-only site","URL":"https://readonly.example","capabilities":{"edit_posts":false}}]}"""
+                "/rest/v1.1/me" -> """{"ID":99}"""
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":{
+                    "ID":11,"site_ID":12,"title":"A reader article","URL":"https://example.org/article",
+                    "excerpt":"<p>Quote me.</p>","content":"Full source text"}}]}"""
+                "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
+                "/rest/v1.3/read/menu" -> "{}"
+                "/wp/v2/sites/8/media" -> {
+                    requestedSiteMedia.set(true)
+                    "[]"
+                }
+                "/wp/v2/sites/8/posts" -> {
+                    check(request.method == "POST")
+                    saveCount.incrementAndGet()
+                    val buffer = Buffer()
+                    checkNotNull(request.body).writeTo(buffer)
+                    saved.set(JSONObject(buffer.readUtf8()))
+                    check(allowSaveResponse.await(15, TimeUnit.SECONDS))
+                    """{"id":19,"status":"draft","title":{"raw":"A reader article","rendered":"A reader article"},
+                        "content":{"raw":"Quote me.","rendered":"Quote me."}}"""
+                }
+                else -> error("Unexpected route: ${request.url}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody()).build()
+        }.build()
+        session.saveToken("test-token")
+        try {
+            val factory = viewModelFactory {
+                initializer {
+                    PostingViewModel(activity.application, WordPressComOAuth("test-id", "test-secret", "https://example.org/oauth2-callback", transport))
+                }
+            }
+            val posting = compose.runOnUiThread {
+                ViewModelProvider(activity, factory)[PostingViewModel::class].also { it.restoreSavedConnections() }
+            }
+            val reader = ReaderViewModel(activity.application, ReaderApi(transport))
+            val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent { WordPressApp(posting, reader, notifications) {} }
+
+            waitFor("First site")
+            compose.onNodeWithText("Reader").performClick()
+            waitFor("Reblog")
+            compose.onNodeWithText("Reblog").performScrollTo().performClick()
+            compose.onNodeWithText("Read-only site").assertDoesNotExist()
+            compose.onNodeWithText("Search sites").performTextReplacement("Second")
+            compose.onNodeWithText("First site").assertDoesNotExist()
+            compose.onNodeWithText("Second site").performClick()
+
+            compose.onNodeWithText("New post").assertIsDisplayed()
+            compose.onNodeWithText("A reader article").assertExists()
+            field("Title").performTextReplacement("Edited reblog")
+            compose.onNodeWithText("More").performClick()
+            compose.onNodeWithText("Post Settings").performClick()
+            field("Post password (optional)").performTextReplacement("test-post-password")
+            compose.onNodeWithText("Done").performSemanticsAction(SemanticsActions.OnClick)
+            restoration.emulateSavedInstanceStateRestore()
+            compose.onNodeWithText("New post").assertIsDisplayed()
+            compose.onNodeWithText("Edited reblog").assertExists()
+            compose.onNodeWithText("+ Add block").performScrollTo().performClick()
+            compose.onNode(hasText("Image") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+            compose.onNodeWithText("From device").assertExists()
+            compose.onNodeWithText("Site Media").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithText("Choose image from Site Media").assertIsDisplayed()
+            compose.waitUntil("the selected site's media is requested", 5_000) { requestedSiteMedia.get() }
+            compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+            compose.onNodeWithText("Save draft").performScrollTo().performClick()
+            compose.waitUntil("the draft save is in progress", 5_000) { saved.get() != null }
+            restoration.emulateSavedInstanceStateRestore()
+            compose.onNodeWithText("Save draft").assertIsNotEnabled()
+            allowSaveResponse.countDown()
+            waitFor("Reblog")
+            compose.onNodeWithText("New post").assertDoesNotExist()
+            check(saveCount.get() == 1)
+            val post = checkNotNull(saved.get())
+            check(post.getString("title") == "Edited reblog")
+            check(post.getString("status") == "draft")
+            check(post.getString("password") == "test-post-password")
+            check("Quote me." in post.getString("content"))
+            check("https://example.org/article" in post.getString("content"))
+            check("Full source text" !in post.getString("content"))
+        } finally {
+            allowSaveResponse.countDown()
+            session.clearToken()
+        }
+    }
+
     private fun reconnectAfterOAuthRevocation(
         fromStats: Boolean,
         refreshFromMySites: Boolean = false,
@@ -291,6 +405,7 @@ class RevokedCredentialsUiTest {
                     else """{"access_token":"old-token"}"""
                 "/wp-json/wp/v2/users/me" -> 200 to """{"id":1}"""
                 "/wp-json/wp/v2/settings" -> 200 to """{"title":"Self-hosted site"}"""
+                "/wp-json/wp/v2/types", "/wp/v2/sites/7/types" -> 200 to "{}"
                 "/wp-json/wp/v2/posts" -> 200 to
                     """[{"id":1,"status":"publish","title":{"rendered":"Self-hosted post"},"content":{"rendered":"Hello"}}]"""
                 "/rest/v1.1/me/sites" -> if (revoked.get() && oldToken) 401 to """{"error":"invalid_token"}""" else 200 to
