@@ -41,4 +41,6 @@
     <string name="stats_empty_insight">Not enough activity to show this insight.</string>
     <string name="stats_chart_range">%1$s to %2$s</string>
     <string name="stats_chart_point">%1$s: %2$s</string>
+    <string name="stats_previous_point">Previous chart point</string>
+    <string name="stats_next_point">Next chart point</string>
 </resources>

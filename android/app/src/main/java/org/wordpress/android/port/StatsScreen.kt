@@ -34,6 +34,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
@@ -235,7 +240,28 @@ private fun StatsChart(points: List<StatsPoint>, range: StatsRange) {
         StatsPeriod.Year -> selected.time.month.getDisplayName(TextStyle.FULL, Locale.getDefault())
         else -> formatDate(selected.time.toLocalDate())
     }
-    Text(stringResource(R.string.stats_chart_point, label, formattedCount(selected.value)))
+    val previousPoint = stringResource(R.string.stats_previous_point)
+    val nextPoint = stringResource(R.string.stats_next_point)
+    Text(
+        stringResource(R.string.stats_chart_point, label, formattedCount(selected.value)),
+        Modifier.semantics {
+            liveRegion = LiveRegionMode.Polite
+            customActions = buildList {
+                if (selection > 0) {
+                    add(CustomAccessibilityAction(previousPoint) {
+                        selection--
+                        true
+                    })
+                }
+                if (selection < points.lastIndex) {
+                    add(CustomAccessibilityAction(nextPoint) {
+                        selection++
+                        true
+                    })
+                }
+            }
+        },
+    )
 }
 
 @Composable
