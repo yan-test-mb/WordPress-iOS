@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -223,16 +224,31 @@ private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderVi
 
 @Composable
 private fun ReaderArticleBody(post: ReaderPost, content: String, modifier: Modifier) {
+    var savedScrollY by rememberSaveable(post.key) { mutableIntStateOf(0) }
     key(post.key, post.url, content) {
         AndroidView(
             modifier = modifier,
             factory = { context ->
                 WebView(context).apply {
+                    var trackingScroll = false
+                    setOnScrollChangeListener { _, _, y, _, _ ->
+                        if (trackingScroll) savedScrollY = y
+                    }
                     settings.javaScriptEnabled = false
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
                     settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                                override fun onComplete(requestId: Long) {
+                                    if (trackingScroll) return
+                                    view.scrollTo(0, savedScrollY)
+                                    trackingScroll = true
+                                }
+                            })
+                        }
+
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                             if (request.isForMainFrame && request.hasGesture()) openReaderLink(context, request.url.toString())
                             return true
