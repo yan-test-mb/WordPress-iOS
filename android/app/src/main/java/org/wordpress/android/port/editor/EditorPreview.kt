@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -38,8 +39,8 @@ import androidx.compose.ui.window.DialogProperties
 import org.wordpress.android.port.PostContent
 import kotlin.math.roundToInt
 
-enum class PreviewDevice(val label: String, val width: Dp?) {
-    Mobile("Mobile", null),
+enum class PreviewDevice(val label: String, val width: Dp) {
+    Mobile("Mobile", 400.dp),
     Tablet("Tablet", 800.dp),
     Desktop("Desktop", 1200.dp),
 }
@@ -55,7 +56,13 @@ fun EditorPreview(title: String, summary: String, html: String, onClose: () -> U
         Surface(Modifier.fillMaxSize()) {
             Column {
                 Column(Modifier.padding(16.dp)) {
-                    Text(title.ifBlank { "(Untitled)" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        title.ifBlank { "(Untitled)" },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Text(summary, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 12.dp)) {
                         PreviewDevice.entries.forEach { option ->
@@ -69,14 +76,15 @@ fun EditorPreview(title: String, summary: String, html: String, onClose: () -> U
                 }
                 HorizontalDivider()
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val viewport = device.width?.coerceAtLeast(maxWidth) ?: maxWidth
-                    val scale = maxWidth / viewport
+                    val viewport = device.width
+                    val scale = (maxWidth / viewport).coerceAtMost(1f)
                     Box(
                         Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .testTag("editorPreview")
                             .semantics { contentDescription = "${device.label} preview" },
+                        contentAlignment = Alignment.TopCenter,
                     ) {
                         Box(Modifier.scaledToFit(viewport, scale), contentAlignment = Alignment.TopCenter) {
                             PostContent(
