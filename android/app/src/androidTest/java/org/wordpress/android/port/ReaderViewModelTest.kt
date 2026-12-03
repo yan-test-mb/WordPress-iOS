@@ -37,6 +37,7 @@ class ReaderViewModelTest {
             val request = chain.request()
             val body = when (request.url.encodedPath) {
                 "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
+                "/rest/v1.3/read/menu" -> "{}"
                 "/rest/v1.2/read/saved" -> if (synced.get()) """{"posts":[$syncedPost]}""" else """{"posts":[$post]}"""
                 "/wpcom/v2/read/saved/keys" -> if (synced.get()) """{"keys":[$syncedKey]}""" else """{"keys":[$oldKey]}"""
                 "/rest/v1.2/read/sites/2/posts/1/" -> post

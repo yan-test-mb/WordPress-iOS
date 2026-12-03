@@ -87,6 +87,8 @@ internal data class ReaderPost(
     val liked: Boolean,
     val likeCount: Int,
     val following: Boolean,
+    val commentCount: Int,
+    val commentsOpen: Boolean,
 ) {
     val key: String get() = when (val save = saveKey) {
         is ReaderSaveKey.Site -> "site:${save.siteId}:${save.postId}"
@@ -101,6 +103,7 @@ internal data class ReaderPost(
     }
     val canLike: Boolean get() = !isExternal && siteId > 0 && likesEnabled
     val canFollow: Boolean get() = if (isExternal) feedUrl.isNotBlank() else siteId > 0
+    val canReadComments: Boolean get() = !isExternal && siteId > 0 && (commentsOpen || commentCount > 0)
     val articleHtml: String get() = if (useExcerpt) excerptHtml else contentHtml.ifBlank { excerptHtml }
 
     fun withDetail(detail: ReaderPost): ReaderPost = detail.copy(
@@ -131,6 +134,7 @@ internal data class ReaderPost(
         .put("i_like", liked)
         .put("like_count", likeCount)
         .put("is_following", following)
+        .put("discussion", JSONObject().put("comment_count", commentCount).put("comments_open", commentsOpen))
 
     companion object {
         fun fromJson(post: JSONObject): ReaderPost? {
@@ -165,6 +169,8 @@ internal data class ReaderPost(
                 liked = post.flag("i_like"),
                 likeCount = post.optInt("like_count").coerceAtLeast(0),
                 following = post.flag("is_following"),
+                commentCount = post.optJSONObject("discussion")?.optInt("comment_count") ?: 0,
+                commentsOpen = post.optJSONObject("discussion")?.flag("comments_open") == true,
             )
         }
     }
@@ -200,6 +206,8 @@ internal data class ReaderPage(
 )
 
 internal data class ReaderTag(val slug: String, val title: String)
+internal data class ReaderComment(val author: String, val html: String)
+internal data class ReaderComments(val items: List<ReaderComment>, val found: Int)
 
 internal class ReaderApi(
     client: OkHttpClient = OkHttpClient(),
@@ -327,6 +335,24 @@ internal class ReaderApi(
         val suffix = if (liked) "new" else "mine/delete"
         call(root.newBuilder().addPathSegments("rest/v1.1/sites/${post.siteId}/posts/${post.id}/likes/$suffix").build(), token, "")
     }
+
+    fun comments(post: ReaderPost, token: String?, page: Int): ReaderComments {
+        require(post.canReadComments)
+        val url = commentUrl(post).addQueryParameter("order", "ASC").addQueryParameter("force", "wpcom")
+            .addQueryParameter("page", page.toString()).addQueryParameter("number", PAGE_SIZE.toString()).build()
+        val response = call(url, token)
+        return ReaderComments(response.getJSONArray("comments").readerObjects().map {
+            ReaderComment(it.optJSONObject("author")?.string("name").orEmpty(), it.string("content"))
+        }, response.optInt("found"))
+    }
+
+    fun addComment(post: ReaderPost, token: String, content: String) {
+        require(post.canReadComments && post.commentsOpen && content.isNotBlank())
+        call(commentUrl(post).addPathSegment("new").build(), token, FormBody.Builder().add("content", content).build())
+    }
+
+    private fun commentUrl(post: ReaderPost) =
+        root.newBuilder().addPathSegments("rest/v1.1/sites/${post.siteId}/posts/${post.id}/replies")
 
     fun setFollowing(post: ReaderPost, following: Boolean, token: String) {
         require(post.canFollow)

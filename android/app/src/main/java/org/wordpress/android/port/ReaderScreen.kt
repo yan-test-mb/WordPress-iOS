@@ -21,11 +21,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -44,6 +46,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +67,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -84,6 +88,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
         reader.start(token)
     }
     val state = reader.state
+    var commentsPost by remember { mutableStateOf<ReaderPost?>(null) }
     val back = { if (state.article == null) close() else if (!state.updating) reader.back() }
     BackHandler(onBack = back)
     val feedScroll = key(state.feed) { rememberLazyListState() }
@@ -108,7 +113,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
         HorizontalDivider()
         val article = state.article
         if (article != null) {
-            ReaderArticle(article, state, reader)
+            ReaderArticle(article, state, reader) { commentsPost = article }
         } else {
             ReaderFeedPicker(state.feed, state.followedTags.orEmpty(), reader::select)
             if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -206,7 +211,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                     }
                 }
                 items(state.posts, key = ReaderPost::key) { post ->
-                    ReaderCard(post, state, reader)
+                    ReaderCard(post, state, reader) { commentsPost = post }
                 }
                 if (state.next != null) {
                     item {
@@ -218,6 +223,84 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
             }
         }
     }
+    commentsPost?.let { post -> ReaderCommentsDialog(post, reader) { commentsPost = null } }
+}
+
+@Composable
+private fun ReaderCommentsDialog(post: ReaderPost, reader: ReaderViewModel, dismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var comments by remember { mutableStateOf(emptyList<ReaderComment>()) }
+    var page by remember { mutableIntStateOf(1) }
+    var found by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var posting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var draft by rememberSaveable { mutableStateOf("") }
+    var refresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(post.key, page, refresh) {
+        loading = true
+        error = null
+        try {
+            val result = reader.comments(post, page)
+            comments = if (page == 1) result.items else comments + result.items
+            found = result.found
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            error = "Couldn’t load comments."
+        } finally {
+            loading = false
+        }
+    }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Comments") },
+        text = {
+            Column {
+                if (loading || posting) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (error == "Couldn’t load comments.") {
+                    TextButton({ refresh++ }) { Text("Retry comments") }
+                }
+                if (!loading && error == null && comments.isEmpty()) Text("No comments yet.")
+                LazyColumn(Modifier.heightIn(max = 200.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(comments) { comment ->
+                        Text(readerText(comment.author).ifBlank { "Anonymous" }, fontWeight = FontWeight.Bold)
+                        Text(readerText(comment.html))
+                    }
+                    if (!loading && error == null && comments.size < found) item {
+                        TextButton({ page++ }) { Text("Load more comments") }
+                    }
+                }
+                if (post.commentsOpen && reader.state.signedIn) {
+                    OutlinedTextField(draft, { draft = it }, label = { Text("Write a comment") })
+                }
+            }
+        },
+        confirmButton = {
+            if (post.commentsOpen && reader.state.signedIn) {
+                TextButton(enabled = draft.isNotBlank() && !posting && !loading, onClick = {
+                    posting = true
+                    error = null
+                    scope.launch {
+                        try {
+                            reader.addComment(post, draft.trim())
+                            draft = ""
+                            page = 1
+                            refresh++
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            error = "Couldn’t post your comment."
+                        } finally {
+                            posting = false
+                        }
+                    }
+                }) { Text("Post comment") }
+            }
+        },
+        dismissButton = { TextButton(dismiss) { Text("Close") } },
+    )
 }
 
 @Composable
@@ -299,7 +382,7 @@ private fun ReaderFeedPicker(feed: ReaderFeed, followedTags: List<ReaderTag>, se
 }
 
 @Composable
-private fun ReaderCard(post: ReaderPost, state: ReaderState, reader: ReaderViewModel) {
+private fun ReaderCard(post: ReaderPost, state: ReaderState, reader: ReaderViewModel, showComments: () -> Unit) {
     Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
         Column(Modifier.clickable(enabled = !state.updating, role = Role.Button) { reader.open(post) }) {
             ReaderImage(post.image)
@@ -316,6 +399,7 @@ private fun ReaderCard(post: ReaderPost, state: ReaderState, reader: ReaderViewM
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
+            if (post.canReadComments) TextButton(showComments) { Text("Comments (${post.commentCount})") }
             if (state.signedIn && post.canLike) TextButton({ reader.toggleLike(post) }, enabled = !state.updating) {
                 Text(if (post.liked) "Unlike (${post.likeCount})" else "Like (${post.likeCount})")
             }
@@ -365,7 +449,7 @@ private fun ReaderByline(post: ReaderPost, showTime: Boolean) {
 }
 
 @Composable
-private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderViewModel) {
+private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderViewModel, showComments: () -> Unit) {
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("reader_display", Context.MODE_PRIVATE) }
     var zoom by remember { mutableIntStateOf(preferences.getInt("zoom", 100).coerceIn(80, 180)) }
@@ -393,6 +477,7 @@ private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderVi
                 Text(if (state.isSaved(post)) "Remove save" else "Save")
             }
             if (webUrl(post.url)) TextButton({ openReaderLink(context, post.url) }) { Text("Open original") }
+            if (post.canReadComments) TextButton(showComments) { Text("Comments (${post.commentCount})") }
             ReaderArticleMenu(context, post,
                 larger = if (zoom < 180) ({
                     zoom += 20

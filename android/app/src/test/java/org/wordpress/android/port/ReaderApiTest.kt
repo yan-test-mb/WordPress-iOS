@@ -291,6 +291,23 @@ class ReaderApiTest {
         assertEquals("/wpcom/v2/read/interests", server.takeRequest().requestUrl!!.encodedPath)
     }
 
+    @Test
+    fun commentsLoadAndSubmitForAWordPressPost() {
+        val post = checkNotNull(ReaderPost.fromJson(JSONObject(article)
+            .put("discussion", JSONObject().put("comments_open", true))))
+        respond("""{"found":1,"comments":[{"author":{"name":"Reader"},"content":"Hello"}]}""")
+        respond("{}")
+        assertEquals(ReaderComments(listOf(ReaderComment("Reader", "Hello")), 1), api.comments(post, null, 2))
+        api.addComment(post, "test", "My reply")
+        val read = server.takeRequest().requestUrl!!
+        assertEquals("/rest/v1.1/sites/70135762/posts/125073/replies", read.encodedPath)
+        assertEquals("2", read.queryParameter("page"))
+        val write = server.takeRequest()
+        assertEquals("${read.encodedPath}/new", write.requestUrl!!.encodedPath)
+        assertEquals("Bearer test", write.getHeader("Authorization"))
+        assertEquals("content=My%20reply", write.body.readUtf8())
+    }
+
     private fun respond(body: String) = server.enqueue(MockResponse().setBody(body))
 
     private val article = """{"ID":125073,"site_ID":70135762,"site_name":"Longreads",

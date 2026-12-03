@@ -210,6 +210,14 @@ internal class ReaderViewModel(
         state = state.copy(article = null, loadingArticle = false, articleError = null)
     }
 
+    suspend fun comments(post: ReaderPost, page: Int): ReaderComments =
+        withContext(Dispatchers.IO) { api.comments(post, token, page) }
+
+    suspend fun addComment(post: ReaderPost, content: String) {
+        val accessToken = token ?: throw ReaderSignInRequired()
+        withContext(Dispatchers.IO) { api.addComment(post, accessToken, content) }
+    }
+
     fun toggleSave(post: ReaderPost) {
         if (state.signedIn) {
             updateArticle { accessToken ->
