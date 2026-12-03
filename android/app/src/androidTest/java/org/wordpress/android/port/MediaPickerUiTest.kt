@@ -71,7 +71,8 @@ class MediaPickerUiTest {
             }
             compose.waitUntil(5_000) { !library.state.busy }
             compose.onNodeWithText("Add media").performClick()
-            compose.onNodeWithText("Choose files").performTouchInput {
+            compose.onNodeWithText("Photo Library").assertIsDisplayed()
+            compose.onNodeWithText("Choose File").performTouchInput {
                 click()
                 advanceEventTime(30)
                 click()
@@ -94,7 +95,7 @@ class MediaPickerUiTest {
             compose.waitUntil(5_000) { library.state.uploaded == "attachment" && library.state.items.size == 6 }
             compose.onNodeWithText("Uploaded attachment").assertIsDisplayed()
             compose.onNodeWithText("Add media").performClick()
-            compose.onNodeWithText("Choose files").performClick()
+            compose.onNodeWithText("Choose File").performClick()
             compose.runOnIdle {
                 assertEquals(2, pickerLaunches)
                 owner.activityResultRegistry.dispatchResult(checkNotNull(pickerRequest), Activity.RESULT_CANCELED, null)
@@ -131,6 +132,7 @@ class MediaPickerUiTest {
             compose.waitUntil(5_000) {
                 library.state.uploads.count { it.status == MediaUploadStatus.Failed } == 2 && !library.state.busy
             }
+            compose.onNodeWithText("2 uploads failed").performClick()
             compose.onAllNodesWithText("Remove")[1].performClick()
             offline.set(false)
             compose.onNodeWithText("Retry").performClick()
@@ -138,7 +140,7 @@ class MediaPickerUiTest {
             compose.onNodeWithText("Uploading media…").assertIsDisplayed()
             release.countDown()
             compose.waitUntil(5_000) { library.state.uploads.isEmpty() && library.state.uploaded == "retry" }
-            compose.onNodeWithText("Uploaded retry").assertIsDisplayed()
+            compose.onNodeWithText("All uploaded").assertIsDisplayed()
         } finally {
             release.countDown()
         }
