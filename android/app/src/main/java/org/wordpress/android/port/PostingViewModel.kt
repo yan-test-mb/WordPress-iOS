@@ -13,59 +13,147 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 
-enum class Screen { Connect, Posts, Preview, Edit }
+enum class Screen { Connect, Sites, Dashboard, SiteSettings, Me, AccountSettings, AppSettings, Posts, Preview, Edit }
+
+private val DemoSite = SiteSummary("demo", "Demo site")
 
 data class PostingState(
     val screen: Screen = Screen.Connect,
-    val siteLabel: String = "",
-    val isDemo: Boolean = false,
+    val sites: List<SiteSummary> = emptyList(),
+    val site: SiteSummary? = null,
+    val canManageSite: Boolean = false,
+    val siteSettings: SiteSettings? = null,
+    val account: SiteAccount? = null,
     val posts: List<Post> = emptyList(),
     val current: Post? = null,
     val page: Int = 1,
     val hasMore: Boolean = false,
     val busy: Boolean = false,
     val error: String? = null,
-)
+) {
+    val isDemo: Boolean get() = site?.id == DemoSite.id
+}
 
 class PostingViewModel(application: Application) : AndroidViewModel(application) {
     private val demo = DemoPosts(application.getSharedPreferences("demo", 0))
-    private var repository: Posts? = null
+    private val appPreferences = application.getSharedPreferences("app_settings", 0)
+    private val sessions = SiteSessions()
+    private val activeSession get() = sessions[state.site?.id]
 
     var state by mutableStateOf(PostingState())
+        private set
+
+    var appearance by mutableStateOf(AppAppearance.fromPreference(appPreferences.getString("appearance", null)))
         private set
 
     fun connect(site: String, username: String, password: String) = work(
         load = {
             val posts = WordPressPosts.connect(site, username, password)
-            Triple(posts, posts.siteLabel, posts.list(1))
+            SiteSession(SiteSummary(posts.siteAddress, posts.siteLabel, posts.siteAddress), posts, posts)
         },
-        update = { (posts, label, firstPage) -> enter(posts, label, firstPage, false) },
+        update = ::addSite,
     )
 
-    fun openDemo() = work(
-        load = { demo.list(1) },
-        update = { enter(demo, "Demo site", it, true) },
-    )
+    fun openDemo() {
+        if (!state.busy) addSite(SiteSession(DemoSite, demo))
+    }
 
-    private fun enter(posts: Posts, label: String, firstPage: PostPage, demo: Boolean) {
-        repository = posts
+    private fun addSite(session: SiteSession) {
+        sessions.put(session)
+        showDashboard(session)
+    }
+
+    private fun showDashboard(session: SiteSession?) {
         state = PostingState(
-            screen = Screen.Posts,
-            siteLabel = label,
-            isDemo = demo,
-            posts = firstPage.posts,
-            hasMore = firstPage.hasMore,
+            screen = if (session == null) Screen.Connect else Screen.Dashboard,
+            sites = sessions.summaries,
+            site = session?.summary,
+            canManageSite = session?.preferences != null,
         )
+    }
+
+    fun selectSite(id: String) {
+        if (!state.busy) sessions[id]?.let(::showDashboard)
+    }
+
+    fun showSites() = navigate(Screen.Sites)
+
+    fun showConnect() = navigate(Screen.Connect)
+
+    fun showMe() = navigate(Screen.Me)
+
+    fun showAppSettings() = navigate(Screen.AppSettings)
+
+    fun changeAppearance(value: AppAppearance) {
+        appearance = value
+        appPreferences.edit().putString("appearance", value.name).apply()
     }
 
     fun disconnect() {
         if (state.busy) return
-        repository = null
-        state = PostingState()
+        val id = state.site?.id ?: return
+        showDashboard(sessions.remove(id))
+    }
+
+    fun showSiteSettings() {
+        if (state.busy || activeSession?.preferences == null) return
+        navigate(Screen.SiteSettings)
+        loadSiteSettings()
+    }
+
+    fun loadSiteSettings() {
+        val session = activeSession ?: return
+        val preferences = session.preferences ?: return
+        work(preferences::settings) { updateSiteSettings(session, it) }
+    }
+
+    fun saveSiteSettings(updated: SiteSettings) {
+        val session = activeSession ?: return
+        val preferences = session.preferences ?: return
+        val previous = state.siteSettings ?: return
+        work({ preferences.saveSettings(previous, updated) }) {
+            updateSiteSettings(session, it)
+            state = state.copy(screen = Screen.Dashboard, siteSettings = null)
+        }
+    }
+
+    private fun updateSiteSettings(session: SiteSession, settings: SiteSettings) {
+        val site = session.summary.copy(label = settings.title.ifBlank { checkNotNull(session.summary.address) })
+        sessions.put(session.copy(summary = site))
+        state = state.copy(site = site, sites = sessions.summaries, siteSettings = settings)
+    }
+
+    fun showAccountSettings() {
+        if (state.busy || activeSession?.preferences == null) return
+        state = state.copy(screen = Screen.AccountSettings, account = null, error = null)
+        loadAccount()
+    }
+
+    fun loadAccount() {
+        val preferences = activeSession?.preferences ?: return
+        work(preferences::account) { state = state.copy(account = it) }
+    }
+
+    fun saveAccount(updated: SiteAccount) {
+        val preferences = activeSession?.preferences ?: return
+        val previous = state.account ?: return
+        work({ preferences.saveAccount(previous, updated) }) {
+            state = state.copy(screen = Screen.Me, account = it)
+        }
+    }
+
+    fun showPosts() {
+        if (state.busy || activeSession == null) return
+        navigate(Screen.Posts)
+        loadPosts()
+    }
+
+    private fun navigate(screen: Screen) {
+        if (!state.busy) state = state.copy(screen = screen, error = null)
     }
 
     fun loadPosts(more: Boolean = false) {
-        val posts = repository ?: return
+        val posts = activeSession?.posts ?: return
         val page = if (more) state.page + 1 else 1
         work(
             load = { posts.list(page) },
@@ -80,7 +168,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun open(id: Long) {
-        val posts = repository ?: return
+        val posts = activeSession?.posts ?: return
         work(
             load = { posts.open(id) },
             update = { state = state.copy(screen = Screen.Preview, current = it) },
@@ -98,7 +186,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun save(title: String, body: String, publish: Boolean = false) {
-        val posts = repository ?: return
+        val posts = activeSession?.posts ?: return
         val previous = state.current
         val status = when {
             publish -> "publish"
@@ -123,11 +211,19 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         state = when (state.screen) {
             Screen.Edit -> state.copy(screen = if (state.current == null) Screen.Posts else Screen.Preview, error = null)
             Screen.Preview -> state.copy(screen = Screen.Posts, current = null, error = null)
-            Screen.Posts -> {
-                disconnect()
-                state
-            }
-            Screen.Connect -> state
+            Screen.Connect -> state.copy(screen = if (state.sites.isEmpty()) Screen.Connect else Screen.Sites, error = null)
+            Screen.Sites -> state.copy(screen = Screen.Dashboard, error = null)
+            Screen.Dashboard -> state
+            Screen.Me -> state.copy(screen = if (state.site == null) Screen.Connect else Screen.Dashboard, error = null)
+            Screen.AccountSettings, Screen.AppSettings -> state.copy(screen = Screen.Me, error = null)
+            Screen.Posts, Screen.SiteSettings -> state.copy(
+                screen = Screen.Dashboard,
+                posts = emptyList(),
+                page = 1,
+                hasMore = false,
+                siteSettings = null,
+                error = null,
+            )
         }
     }
 

@@ -220,6 +220,78 @@ class WordPressPostsTest {
         }
     }
 
+    @Test
+    fun normalizesSiteIdentityAcrossRestRootFormatsButDistinguishesSubdirectories() {
+        val transport = transport { request -> reply(request, 200, """{"id":1}""") }
+        val addresses = listOf("EXAMPLE.org/blog", "https://example.org/blog/wp-json/", "https://example.org/blog/?rest_route=/")
+
+        assertTrue(addresses.all {
+            WordPressPosts.connect(it, "writer", "token", transport).siteAddress == "https://example.org/blog/"
+        })
+        assertEquals(
+            "https://example.org/another/",
+            WordPressPosts.connect("example.org/another", "writer", "token", transport).siteAddress,
+        )
+    }
+
+    @Test
+    fun readsSiteSettingsAndOnlySavesChangedFields() {
+        val requests = mutableListOf<Request>()
+        val transport = transport { request ->
+            requests += request
+            when (request.url.queryParameter("rest_route")) {
+                "/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/wp/v2/settings" -> reply(request, 200, if (request.method == "GET") {
+                    """{"title":"My site","description":"Old tagline"}"""
+                } else {
+                    """{"title":"My site","description":""}"""
+                })
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }
+        val posts = WordPressPosts.connect("example.org/blog/?rest_route=/", "writer", "token", transport)
+        val settings = posts.settings()
+        assertEquals(SiteSettings("My site", "Old tagline"), settings)
+        assertEquals(settings, posts.saveSettings(settings, settings))
+        val updated = settings.copy(tagline = "")
+        assertEquals(updated, posts.saveSettings(settings, updated))
+        assertEquals(listOf("GET", "GET", "POST"), requests.map { it.method })
+        val body = requestBody(requests.last())
+        assertEquals(setOf("description"), body.keys().asSequence().toSet())
+        assertEquals("", body.getString("description"))
+    }
+
+    @Test
+    fun readsAndUpdatesTheAuthenticatedAccountWithoutSendingUsername() {
+        val requests = mutableListOf<Request>()
+        val transport = transport { request ->
+            requests += request
+            assertEquals("/wp-json/wp/v2/users/me", request.url.encodedPath)
+            assertEquals("edit", request.url.queryParameter("context"))
+            assertEquals(Credentials.basic("writer", "token"), request.header("Authorization"))
+            reply(request, 200, if (request.method == "GET") {
+                """{"id":1,"username":"writer","name":"Writer","email":"writer@example.org"}"""
+            } else {
+                """{"id":1,"username":"writer","name":"New Name","email":"writer@example.org"}"""
+            })
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val account = posts.account()
+        assertEquals(SiteAccount("writer", "Writer", "writer@example.org"), account)
+        val updated = account.copy(displayName = "New Name")
+        assertEquals(updated, posts.saveAccount(account, updated))
+        assertEquals(listOf("GET", "GET", "POST"), requests.map { it.method })
+        val body = requestBody(requests.last())
+        assertEquals(setOf("name"), body.keys().asSequence().toSet())
+        assertEquals("New Name", body.getString("name"))
+    }
+
+    private fun requestBody(request: Request): JSONObject {
+        val buffer = Buffer()
+        checkNotNull(request.body).writeTo(buffer)
+        return JSONObject(buffer.readUtf8())
+    }
+
     private fun transport(reply: (Request) -> Response): OkHttpClient =
         OkHttpClient.Builder().addInterceptor { reply(it.request()) }.build()
 

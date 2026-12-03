@@ -15,11 +15,36 @@ import org.json.JSONException
 import org.json.JSONObject
 
 class WordPressPosts private constructor(
+    private val site: HttpUrl,
     private val root: HttpUrl,
     private val authorization: String,
     private val client: OkHttpClient,
-) : Posts {
-    val siteLabel: String get() = root.host
+) : Posts, SitePreferences {
+    val siteLabel: String get() = site.host
+    val siteAddress: String get() = site.toString()
+
+    override fun settings(): SiteSettings = parseSettings(JSONObject(request("settings").body))
+
+    override fun saveSettings(previous: SiteSettings, updated: SiteSettings): SiteSettings {
+        val body = JSONObject().apply {
+            if (previous.title != updated.title) put("title", updated.title)
+            if (previous.tagline != updated.tagline) put("description", updated.tagline)
+        }
+        if (body.length() == 0) return previous
+        return parseSettings(JSONObject(request("settings", body = body).body))
+    }
+
+    override fun account(): SiteAccount =
+        parseAccount(JSONObject(request("users/me", "context" to "edit").body))
+
+    override fun saveAccount(previous: SiteAccount, updated: SiteAccount): SiteAccount {
+        val body = JSONObject().apply {
+            if (previous.displayName != updated.displayName) put("name", updated.displayName)
+            if (previous.email != updated.email) put("email", updated.email)
+        }
+        if (body.length() == 0) return previous
+        return parseAccount(JSONObject(request("users/me", "context" to "edit", body = body).body))
+    }
 
     override fun list(page: Int): PostPage {
         val response = request("posts", "context" to "view", "status" to "any", "per_page" to "20", "page" to page.toString())
@@ -87,7 +112,7 @@ class WordPressPosts private constructor(
             val noRedirects = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
             val roots = candidateRoots(url)
             for ((index, root) in roots.withIndex()) {
-                val posts = WordPressPosts(root, authorization, noRedirects)
+                val posts = WordPressPosts(siteAddress(url), root, authorization, noRedirects)
                 try {
                     JSONObject(posts.request("users/me", "context" to "edit").body).getLong("id")
                     return posts
@@ -123,6 +148,12 @@ class WordPressPosts private constructor(
             return listOf(base.resolve("wp-json/")!!, base.newBuilder().addQueryParameter("rest_route", "/").build())
         }
 
+        private fun siteAddress(url: HttpUrl): HttpUrl {
+            val path = url.encodedPath.trimEnd('/')
+            val sitePath = if (url.query == null) path.removeSuffix("/wp-json") else path
+            return url.newBuilder().query(null).encodedPath("$sitePath/").build()
+        }
+
         private fun endpoint(root: HttpUrl, route: String): HttpUrl =
             if (root.queryParameter("rest_route") != null) {
                 root.newBuilder().setQueryParameter("rest_route", "/wp/v2/$route").build()
@@ -144,6 +175,12 @@ class WordPressPosts private constructor(
                 dateGmt = if (data.isNull("date_gmt")) null else parseDateGmt(data.getString("date_gmt")),
             )
         }
+
+        private fun parseSettings(data: JSONObject): SiteSettings =
+            SiteSettings(data.getString("title"), data.getString("description"))
+
+        private fun parseAccount(data: JSONObject): SiteAccount =
+            SiteAccount(data.getString("username"), data.getString("name"), data.getString("email"))
 
         private fun parseDateGmt(value: String): Instant? = try {
             Instant.parse(value.removeSuffix("Z") + "Z")

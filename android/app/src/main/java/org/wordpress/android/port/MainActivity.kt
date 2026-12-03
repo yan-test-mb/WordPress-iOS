@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,8 +40,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
+import androidx.core.view.WindowCompat
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
@@ -64,7 +68,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { WordPressApp(posting) }
+        setContent {
+            val dark = when (posting.appearance) {
+                AppAppearance.System -> isSystemInDarkTheme()
+                AppAppearance.Light -> false
+                AppAppearance.Dark -> true
+            }
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            WordPressApp(posting, dark)
+        }
     }
 }
 
@@ -79,17 +96,22 @@ private val WordPressColors = lightColorScheme(
     onSurfaceVariant = Color(0xFF415366),
 )
 
+private val WordPressDarkColors = darkColorScheme(
+    primary = Color(0xFFA5CBFF),
+    onPrimary = Color(0xFF123355),
+)
+
 @Composable
-private fun WordPressApp(posting: PostingViewModel) {
+private fun WordPressApp(posting: PostingViewModel, dark: Boolean) {
     val state = posting.state
-    MaterialTheme(colorScheme = WordPressColors) {
+    MaterialTheme(colorScheme = if (dark) WordPressDarkColors else WordPressColors) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(
                 modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
                 contentAlignment = Alignment.TopCenter,
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
-                    AppHeader(state)
+                    AppHeader(state, posting)
                     if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     state.error?.let {
                         Text(
@@ -100,7 +122,13 @@ private fun WordPressApp(posting: PostingViewModel) {
                         )
                     }
                     when (state.screen) {
-                        Screen.Connect -> ConnectScreen(state.busy, posting::connect, posting::openDemo)
+                        Screen.Connect -> ConnectScreen(state, posting::connect, posting::openDemo)
+                        Screen.Sites -> SitesScreen(state, posting)
+                        Screen.Dashboard -> DashboardScreen(state, posting)
+                        Screen.SiteSettings -> SiteSettingsScreen(state, posting)
+                        Screen.Me -> MeScreen(state, posting)
+                        Screen.AccountSettings -> AccountSettingsScreen(state, posting)
+                        Screen.AppSettings -> AppSettingsScreen(posting.appearance, posting::changeAppearance)
                         Screen.Posts -> PostsScreen(state, posting)
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                         Screen.Edit -> key(state.current?.id) {
@@ -111,13 +139,16 @@ private fun WordPressApp(posting: PostingViewModel) {
             }
         }
     }
-    BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.busy && state.screen != Screen.Edit) {
-        posting.back()
+    val handlesBack = when (state.screen) {
+        Screen.Connect -> state.sites.isNotEmpty() || state.busy
+        Screen.Dashboard, Screen.Edit -> false
+        else -> true
     }
+    BackHandler(handlesBack, posting::back)
 }
 
 @Composable
-private fun AppHeader(state: PostingState) {
+private fun AppHeader(state: PostingState, posting: PostingViewModel) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -127,25 +158,36 @@ private fun AppHeader(state: PostingState) {
             Modifier.size(38.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Text("W", color = Color.White, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleLarge)
+            Text("W", color = MaterialTheme.colorScheme.onPrimary, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleLarge)
         }
         Column(Modifier.weight(1f)) {
             Text("WordPress", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            if (state.siteLabel.isNotEmpty()) {
-                Text(state.siteLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (state.screen != Screen.Connect && state.screen != Screen.Sites) state.site?.let {
+                Text(it.label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (state.isDemo) {
+        if (state.isDemo && state.screen != Screen.Connect && state.screen != Screen.Sites) {
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
                 Text("Demo", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
             }
+        }
+        when (state.screen) {
+            Screen.Dashboard -> TextButton(posting::showMe, enabled = !state.busy) { Text("Me") }
+            Screen.Connect -> if (state.sites.isEmpty()) {
+                TextButton(posting::showMe, enabled = !state.busy) { Text("Me") }
+            } else {
+                TextButton(posting::back, enabled = !state.busy) { Text("Back") }
+            }
+            Screen.Preview, Screen.Edit -> Unit
+            else -> TextButton(posting::back, enabled = !state.busy) { Text("Back") }
         }
     }
     HorizontalDivider()
 }
 
 @Composable
-private fun ConnectScreen(busy: Boolean, connect: (String, String, String) -> Unit, openDemo: () -> Unit) {
+private fun ConnectScreen(state: PostingState, connect: (String, String, String) -> Unit, openDemo: () -> Unit) {
+    val busy = state.busy
     var site by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -153,8 +195,8 @@ private fun ConnectScreen(busy: Boolean, connect: (String, String, String) -> Un
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Connect your site", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text("Manage posts on a self-hosted WordPress site that uses HTTPS.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(if (state.sites.isEmpty()) "Connect your site" else "Add a site", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("Connect a self-hosted WordPress site that uses HTTPS.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
             site, { site = it }, Modifier.fillMaxWidth(),
             label = { Text("Site address") },
@@ -181,9 +223,11 @@ private fun ConnectScreen(busy: Boolean, connect: (String, String, String) -> Un
             modifier = Modifier.fillMaxWidth(),
             enabled = !busy && site.isNotBlank() && username.isNotBlank() && password.isNotBlank(),
         ) { Text("Connect") }
-        HorizontalDivider(Modifier.padding(vertical = 5.dp))
-        FilledTonalButton(openDemo, Modifier.fillMaxWidth(), enabled = !busy) { Text("Try demo") }
-        Text("No account needed. Demo posts are stored on this device.", style = MaterialTheme.typography.bodySmall)
+        if (state.sites.none { it.address == null }) {
+            HorizontalDivider(Modifier.padding(vertical = 5.dp))
+            FilledTonalButton(openDemo, Modifier.fillMaxWidth(), enabled = !busy) { Text("Try demo") }
+            Text("No account needed. Demo posts are stored on this device.", style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
@@ -196,13 +240,8 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
                 Text("Posts", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 Button(posting::create, enabled = !state.busy) { Text("New post") }
             }
-            Row {
-                TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
-                TextButton(posting::disconnect, enabled = !state.busy) {
-                    Text(if (state.isDemo) "Exit demo" else "Disconnect")
-                }
-            }
-            if (state.posts.isEmpty()) {
+            TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
+            if (state.posts.isEmpty() && !state.busy && state.error == null) {
                 Text("No posts yet. Create a post to get started.", Modifier.padding(vertical = 18.dp))
             }
         }
