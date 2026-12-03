@@ -28,6 +28,7 @@ internal data class ReaderState(
     val tagError: String? = null,
     val next: String? = null,
     val article: ReaderPost? = null,
+    val articleParents: List<ReaderPost> = emptyList(),
     val loading: Boolean = false,
     val loadingArticle: Boolean = false,
     val updating: Boolean = false,
@@ -92,7 +93,7 @@ internal class ReaderViewModel(
             val localArticle = if (token == null) saved.firstOrNull { it.key == reference?.key } else null
             val remoteArticle = reference?.takeIf { if (it.isExternal) it.feedId > 0 else it.siteId > 0 }
             if (localArticle != null) {
-                open(localArticle, refresh = remoteArticle != null && networkAvailable())
+                showArticle(localArticle, emptyList(), refresh = remoteArticle != null && networkAvailable())
             } else {
                 remoteArticle?.let(::open)
             }
@@ -125,7 +126,7 @@ internal class ReaderViewModel(
         if (state.updating) return
         val current = state.feed
         if (current == feed || current is ReaderFeed.Site && feed is ReaderFeed.Site && current.site.path == feed.site.path) {
-            if (state.article != null) back()
+            if (state.article != null) closeArticle()
             return
         }
         previousStreams.addLast(state)
@@ -136,7 +137,7 @@ internal class ReaderViewModel(
         articleJob?.cancel()
         state = state.copy(
             feed = feed, posts = emptyList(), sites = emptyList(), lists = emptyList(), interests = emptyList(),
-            next = null, article = null,
+            next = null, article = null, articleParents = emptyList(),
             error = null, offline = false, articleError = null, feedActionError = null, loadingArticle = false,
         )
         load()
@@ -229,9 +230,22 @@ internal class ReaderViewModel(
         }
     }
 
-    fun open(post: ReaderPost) = open(post, refresh = false)
+    fun open(post: ReaderPost) = showArticle(post, emptyList())
 
-    private fun open(post: ReaderPost, refresh: Boolean) {
+    fun openRelated(post: ReaderPost) {
+        if (state.updating) return
+        val article = state.article ?: return
+        if (post.key == article.key) return
+        val following = article.following.takeIf { article.isSameFollowSite(post) }
+        showArticle(post, state.articleParents + article, following)
+    }
+
+    private fun showArticle(
+        post: ReaderPost,
+        parents: List<ReaderPost>,
+        following: Boolean? = null,
+        refresh: Boolean = false,
+    ) {
         articleJob?.cancel()
         val accessToken = token
         val openingAccountSave = state.feed == ReaderFeed.Saved && accessToken != null
@@ -239,7 +253,8 @@ internal class ReaderViewModel(
             (if (post.useExcerpt) post.excerptHtml else post.contentHtml).isBlank()
         val needsKeys = accessToken != null && (openingAccountSave || state.accountKeys == null)
         state = state.copy(
-            article = post,
+            article = if (following != null) post.copy(following = following) else post,
+            articleParents = parents,
             articleError = null,
             loadingArticle = needsArticle || needsKeys,
             accountKeys = if (needsKeys) null else state.accountKeys,
@@ -259,7 +274,8 @@ internal class ReaderViewModel(
             try {
                 if (needsArticle) {
                     val article = withContext(Dispatchers.IO) { api.detail(post, accessToken) }
-                    state = state.copy(article = post.withDetail(article))
+                    val detail = post.withDetail(article)
+                    state = state.copy(article = if (following != null) detail.copy(following = following) else detail)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -274,8 +290,11 @@ internal class ReaderViewModel(
     fun back(): Boolean {
         if (state.updating) return true
         if (state.article != null) {
-            articleJob?.cancel()
-            state = state.copy(article = null, loadingArticle = false, articleError = null)
+            state.articleParents.lastOrNull()?.let {
+                showArticle(it, state.articleParents.dropLast(1))
+                return true
+            }
+            closeArticle()
             return true
         }
         val parent = previousStreams.removeLastOrNull() ?: return false
@@ -288,16 +307,24 @@ internal class ReaderViewModel(
         if (parent.loading && parent.posts.isEmpty() && parent.sites.isEmpty() &&
             parent.lists.isEmpty() && parent.interests.isEmpty()
         ) load()
-        parent.article?.let(::open)
+        parent.article?.let { showArticle(it, parent.articleParents) }
         return true
+    }
+
+    private fun closeArticle() {
+        articleJob?.cancel()
+        state = state.copy(article = null, articleParents = emptyList(), loadingArticle = false, articleError = null)
     }
 
     suspend fun comments(post: ReaderPost, page: Int): ReaderComments =
         withContext(Dispatchers.IO) { api.comments(post, token, page) }
 
-    suspend fun addComment(post: ReaderPost, content: String) {
+    suspend fun relatedPosts(post: ReaderPost): List<ReaderRelatedPost> =
+        withContext(Dispatchers.IO) { api.relatedPosts(post, token) }
+
+    suspend fun addComment(post: ReaderPost, content: String, parentId: Long?) {
         val accessToken = token ?: throw ReaderSignInRequired()
-        withContext(Dispatchers.IO) { api.addComment(post, accessToken, content) }
+        withContext(Dispatchers.IO) { api.addComment(post, accessToken, content, parentId) }
     }
 
     fun toggleSave(post: ReaderPost) {
@@ -338,11 +365,14 @@ internal class ReaderViewModel(
     fun toggleFollow(post: ReaderPost) = updateArticle { accessToken ->
         val following = !post.following
         withContext(Dispatchers.IO) { api.setFollowing(post, following, accessToken) }
-        fun matchesSite(candidate: ReaderPost): Boolean =
-            if (post.isExternal) candidate.isExternal && candidate.feedUrl == post.feedUrl
-            else !candidate.isExternal && candidate.siteId == post.siteId
-        updatePostStatus(::matchesSite, ReaderFeed.Following.takeUnless { following }) { it.copy(following = following) }
+        updatePostStatus({ post.isSameFollowSite(it) }, ReaderFeed.Following.takeUnless { following }) {
+            it.copy(following = following)
+        }
     }
+
+    private fun ReaderPost.isSameFollowSite(other: ReaderPost): Boolean =
+        canFollow && if (isExternal) other.isExternal && other.feedUrl == feedUrl
+        else !other.isExternal && other.siteId == siteId
 
     private fun updatePostStatus(
         matches: (ReaderPost) -> Boolean,
@@ -351,6 +381,7 @@ internal class ReaderViewModel(
     ) = updateStreams { stream ->
         stream.copy(
             article = stream.article?.let { if (matches(it)) update(it) else it },
+            articleParents = stream.articleParents.map { if (matches(it)) update(it) else it },
             posts = stream.posts.mapNotNull {
                 when {
                     !matches(it) -> it
