@@ -180,9 +180,18 @@ internal class OfflinePostSync(
         )
     }
 
-    fun search(posts: Posts, page: Int, term: String): PostPage {
-        val listed = posts.list(page, term)
+    fun search(posts: Posts, page: Int, term: String, cachedResults: List<Post> = emptyList()): PostPage {
         val pending = posts.offlineEditsKey?.let(edits::list).orEmpty().map(LocalPostEdit::asPost)
+        val listed = try {
+            posts.list(page, term)
+        } catch (error: IOException) {
+            if (!error.isConnectionFailure() || page != 1 ||
+                pending.none { edit -> edit.matchesSearch(term) || cachedResults.any { it.id == edit.id } }
+            ) {
+                throw error
+            }
+            PostPage(cachedResults)
+        }
         if (pending.isEmpty()) return listed
         val local = pending.associateBy(Post::id)
         val found = listed.posts.map { local[it.id] ?: it }.filter { it.id !in local || it.matchesSearch(term) }

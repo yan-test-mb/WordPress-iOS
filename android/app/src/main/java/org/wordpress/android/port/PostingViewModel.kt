@@ -1064,10 +1064,11 @@ class PostingViewModel internal constructor(
         searchJob = viewModelScope.launch {
             delay(delayMs)
             current()?.let { state = state.copy(search = it.copy(loading = true, error = null), refreshing = pulled) }
+            val cachedResults = current()?.results.orEmpty()
             try {
                 val (loadedPage, result) = withContext(Dispatchers.IO) {
                     var currentPage = if (reloadLoadedPages) 1 else page
-                    var results = offline.search(collection, currentPage, term)
+                    var results = offline.search(collection, currentPage, term, cachedResults)
                     while (currentPage < page && results.hasMore) {
                         val next = offline.search(collection, ++currentPage, term)
                         results = next.copy(posts = (results.posts + next.posts).distinctBy(Post::id))

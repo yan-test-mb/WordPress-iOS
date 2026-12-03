@@ -491,6 +491,46 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun savingASearchedDraftOfflineUpdatesTheSearchResult() {
+        val online = AtomicBoolean(true)
+        val post = """{"id":42,"status":"draft","title":{"raw":"Garden notes","rendered":"Garden notes"},
+            "content":{"raw":"","rendered":""}}"""
+        val transport = customPostTransport(postRequest = { _, path ->
+            if (!online.get()) throw IOException("Offline")
+            if (path.endsWith("/posts/42")) post else "[$post]"
+        })
+        withRestoredSession(transport) {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val edits = LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
+            val key = "https://example.org/wp-json/:user:1"
+            try {
+                waitFor("My Site")
+                compose.onNodeWithText("Posts").performClick()
+                waitFor("Search")
+                compose.onNodeWithText("Search").performClick()
+                compose.onNode(hasSetTextAction()).performTextReplacement("Garden")
+                waitFor("Garden notes")
+                compose.onNodeWithText("Garden notes").performClick()
+                waitFor("Edit post")
+                compose.onNodeWithText("Edit post").performClick()
+                compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Garden revision")
+                online.set(false)
+                compose.onNodeWithText("Save draft").performScrollTo().performClick()
+                waitFor("Back to posts")
+                compose.onNodeWithText("Back to posts").performClick()
+
+                waitFor("Garden revision")
+                compose.onNodeWithText("Garden revision").assertIsDisplayed()
+                compose.onNodeWithText("Garden notes").assertDoesNotExist()
+                compose.onNodeWithText("Couldn't connect to the site. Check the address and connection.").assertDoesNotExist()
+            } finally {
+                edits.remove(key, 42)
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun restoringWithoutAViewModelKeepsAnUnsavedSelfHostedPost() {
         withRestoredSession(customPostTransport(hasBooks = { false })) { scenario ->
             waitFor("My Site")
