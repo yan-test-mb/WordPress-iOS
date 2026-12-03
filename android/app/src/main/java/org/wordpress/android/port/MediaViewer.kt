@@ -36,10 +36,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
-internal fun MediaViewer(items: List<MediaItem>, selected: MediaItem, onClose: () -> Unit) {
+internal fun MediaViewer(
+    items: List<MediaItem>,
+    selected: MediaItem,
+    authorization: (HttpUrl) -> String?,
+    onClose: () -> Unit,
+) {
     val pages = items.filter { it.kind == MediaKind.Image || it.kind == MediaKind.Video }.ifEmpty { listOf(selected) }
     val pager = rememberPagerState(initialPage = pages.indexOfFirst { it.id == selected.id }.coerceAtLeast(0)) { pages.size }
     Surface(Modifier.fillMaxSize()) {
@@ -56,7 +62,7 @@ internal fun MediaViewer(items: List<MediaItem>, selected: MediaItem, onClose: (
             HorizontalPager(state = pager, key = { pages[it].id }, modifier = Modifier.fillMaxSize()) { index ->
                 val item = pages[index]
                 if (item.kind == MediaKind.Video) {
-                    VideoPage(item, active = pager.settledPage == index)
+                    VideoPage(item, active = pager.settledPage == index, authorization)
                 } else {
                     ZoomableImage(item)
                 }
@@ -101,7 +107,7 @@ private fun ZoomableImage(item: MediaItem) {
 }
 
 @Composable
-private fun VideoPage(item: MediaItem, active: Boolean) {
+private fun VideoPage(item: MediaItem, active: Boolean, authorization: (HttpUrl) -> String?) {
     val remote = item.sourceUrl?.toHttpUrlOrNull()?.takeIf {
         it.isHttps && it.username.isEmpty() && it.password.isEmpty()
     }
@@ -122,7 +128,9 @@ private fun VideoPage(item: MediaItem, active: Boolean) {
                             true
                         }
                         setOnPreparedListener { start() }
-                        setVideoURI(uri)
+                        val auth = remote?.let(authorization)
+                        if (auth == null) setVideoURI(uri)
+                        else setVideoURI(uri, mapOf("Authorization" to auth, "android-allow-cross-domain-redirect" to "0"))
                     }
                 },
                 modifier = Modifier.fillMaxSize(),

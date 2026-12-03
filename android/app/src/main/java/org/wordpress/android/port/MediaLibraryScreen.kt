@@ -112,7 +112,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
         }
     }
     if (selected != null && viewing) {
-        MediaViewer(state.items, selected, onClose = { viewing = false })
+        MediaViewer(state.items, selected, library::mediaAuthorization, onClose = { viewing = false })
         return
     }
     Column(Modifier.fillMaxSize()) {
