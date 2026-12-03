@@ -1,6 +1,8 @@
 package org.wordpress.android.port
 
 import java.io.IOException
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -45,7 +47,15 @@ internal class WordPressNotifications(
     }
 
     override fun setApproved(comment: NotificationComment, approved: Boolean) {
-        val body = JSONObject().put("status", if (approved) "approved" else "unapproved").put("context", "edit")
+        setCommentStatus(comment, if (approved) "approved" else "unapproved")
+    }
+
+    override fun moderate(comment: NotificationComment, moderation: CommentModeration) {
+        setCommentStatus(comment, moderation.status)
+    }
+
+    private fun setCommentStatus(comment: NotificationComment, status: String) {
+        val body = JSONObject().put("status", status).put("context", "edit")
         request(comment.route, body = body)
     }
 
@@ -96,6 +106,13 @@ private fun parseNotification(note: JSONObject): InboxNotification? {
         title = note.text("title"),
         body = body.mapNotNull { it.text("text") },
         comment = comment,
+        timestamp = note.text("timestamp")?.let {
+            try {
+                OffsetDateTime.parse(it).toInstant()
+            } catch (_: DateTimeParseException) {
+                null
+            }
+        },
     )
 }
 
@@ -110,6 +127,8 @@ private fun parseComment(note: JSONObject, block: JSONObject): NotificationComme
     return NotificationComment(
         site, comment, actions.flag("like-comment"), actions.flag("approve-comment"),
         actions.flag("replyto-comment") == true,
+        canTrash = actions.has("trash-comment"),
+        canSpam = actions.has("spam-comment"),
     )
 }
 

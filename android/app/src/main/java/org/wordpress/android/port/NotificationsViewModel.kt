@@ -1,5 +1,6 @@
 package org.wordpress.android.port
 
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -7,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONException
@@ -19,8 +21,10 @@ internal data class NotificationsState(
     val busy: Boolean = false,
     val error: Int? = null,
     val replySent: Boolean = false,
+    val refreshing: Boolean = false,
+    val moderatedComments: Map<String, CommentModeration> = emptyMap(),
 ) {
-    val visibleNotes: List<InboxNotification> get() = notes.filter(filter::includes)
+    val visibleNotes: List<InboxNotification> get() = notes.filter { it.id !in moderatedComments && filter.includes(it) }
     val selected: InboxNotification? get() = notes.firstOrNull { it.id == selectedId }
 }
 
@@ -57,6 +61,12 @@ internal class NotificationsViewModel : ViewModel() {
         state = state.copy(notes = notes)
     }
 
+    fun pullToRefresh() {
+        if (state.busy || repository == null) return
+        state = state.copy(refreshing = true)
+        refresh()
+    }
+
     fun filter(filter: NotificationFilter) {
         state = state.copy(filter = filter)
     }
@@ -76,7 +86,15 @@ internal class NotificationsViewModel : ViewModel() {
         updateRead(listOf(note.id), read)
     }
 
-    fun markAllRead() = updateRead(state.notes.filter(InboxNotification::unread).map(InboxNotification::id), true)
+    fun toggleRead(noteId: String) {
+        val note = state.notes.firstOrNull { it.id == noteId } ?: return
+        updateRead(listOf(noteId), read = note.unread)
+    }
+
+    fun markAllRead() = updateRead(
+        state.notes.filter { it.id !in state.moderatedComments && it.unread }.map(InboxNotification::id),
+        true,
+    )
 
     private fun updateRead(ids: List<String>, read: Boolean) {
         if (ids.isEmpty()) return
@@ -104,6 +122,22 @@ internal class NotificationsViewModel : ViewModel() {
         }
     }
 
+    fun moderate(moderation: CommentModeration) {
+        val note = state.selected ?: return
+        val comment = note.comment ?: return
+        if (!moderation.isAllowed(comment) || note.id in state.moderatedComments) return
+        val error = when (moderation) {
+            CommentModeration.Trash -> R.string.notifications_trash_error
+            CommentModeration.Spam -> R.string.notifications_spam_error
+        }
+        work(error, { moderate(comment, moderation) }) {
+            val moderated = state.notes.filter {
+                it.comment?.siteId == comment.siteId && it.comment.commentId == comment.commentId
+            }.associate { it.id to moderation }
+            state = state.copy(moderatedComments = state.moderatedComments + moderated)
+        }
+    }
+
     fun reply(content: String) {
         val note = state.selected ?: return
         val comment = note.comment ?: return
@@ -126,6 +160,7 @@ internal class NotificationsViewModel : ViewModel() {
         val source = repository ?: return
         if (state.busy) return
         val generation = loadGeneration
+        val refreshDeadline = if (state.refreshing) SystemClock.elapsedRealtime() + 1_500 else null
         state = state.copy(busy = true, error = null)
         viewModelScope.launch {
             try {
@@ -136,7 +171,10 @@ internal class NotificationsViewModel : ViewModel() {
             } catch (_: JSONException) {
                 if (loadGeneration == generation) state = state.copy(error = error)
             } finally {
-                if (loadGeneration == generation) state = state.copy(busy = false)
+                if (refreshDeadline != null && loadGeneration == generation) {
+                    delay((refreshDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                }
+                if (loadGeneration == generation) state = state.copy(busy = false, refreshing = false)
             }
         }
     }

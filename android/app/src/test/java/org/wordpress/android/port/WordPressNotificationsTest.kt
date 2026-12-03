@@ -1,6 +1,9 @@
 package org.wordpress.android.port
 
 import java.io.IOException
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
@@ -34,13 +37,14 @@ class WordPressNotificationsTest {
         respond(
             """
             {"notes":[
-              {"id":4937363362,"type":"comment","read":0,"title":"Comment",
+              {"id":4937363362,"type":"comment","read":0,"title":"Comment","timestamp":"2025-03-30T10:40:23+02:00",
                "subject":[{"text":"Someone commented"},{"text":"A question"}],
                "body":[{"type":"user","text":"Someone"},{"type":"comment","text":"A question",
                  "meta":{"ids":{"site":181977606,"comment":2}},
-                 "actions":{"approve-comment":false,"like-comment":true,"replyto-comment":true}}]},
+                 "actions":{"approve-comment":false,"like-comment":true,"replyto-comment":true,
+                            "trash-comment":false,"spam-comment":false}}]},
               {"id":"4937363649","type":"like","read":1,"subject":[{"text":"Someone liked a post"}]},
-              {"id":4937367020,"type":"follow","unread":true},
+              {"id":4937367020,"type":"follow","unread":true,"timestamp":"invalid"},
               {"id":4937367021,"type":"comment","meta":{"ids":{"site":181977606}},
                "body":[{"type":"comment","actions":{"replyto-comment":true}}]},
               {"id":4937367022,"type":"comment","meta":{"ids":{"site":181977606,"comment":3}},
@@ -63,11 +67,52 @@ class WordPressNotificationsTest {
         assertEquals("A question", notes[0].preview)
         assertEquals("Comment", notes[0].title)
         assertEquals(listOf("Someone", "A question"), notes[0].body)
-        assertEquals(NotificationComment(181977606, 2, true, false, true), notes[0].comment)
+        assertEquals(NotificationComment(181977606, 2, true, false, true, true, true), notes[0].comment)
+        assertEquals(Instant.parse("2025-03-30T08:40:23Z"), notes[0].timestamp)
         assertFalse(notes[1].unread)
         assertTrue(notes[2].unread)
+        assertNull(notes[2].timestamp)
         assertNull(notes[3].comment)
         assertEquals(NotificationComment(181977606, 3, null, null, false), notes[4].comment)
+    }
+
+    @Test
+    fun dateSectionsUseLocalCalendarDaysAndKeepTheOrderWithinEachBucket() {
+        val zone = ZoneId.of("America/Los_Angeles")
+        val today = LocalDate.of(2025, 3, 31)
+        val base = DemoNotifications().list().first()
+        fun note(id: String, date: LocalDate) =
+            base.copy(id = id, timestamp = date.atTime(23, 30).atZone(zone).toInstant())
+        val groups = NotificationDateSection.group(
+            listOf(
+                note("1", today),
+                note("2", today.minusDays(1)),
+                note("3", today.minusDays(2)),
+                note("4", today.minusDays(6)),
+                note("5", today.minusDays(7)),
+                note("6", today.minusDays(30)),
+                note("7", today.minusMonths(1)),
+                base.copy(id = "8", timestamp = null),
+            ),
+            zone,
+            today,
+        )
+        assertEquals(NotificationDateSection.entries, groups.keys.toList())
+        assertEquals(listOf(listOf("1", "8"), listOf("2"), listOf("3", "4"), listOf("5", "6"), listOf("7")),
+            groups.values.map { notes -> notes.map(InboxNotification::id) })
+    }
+
+    @Test
+    fun demoTrashAndSpamRemoveTheMatchingCommentOnReload() {
+        for (moderation in CommentModeration.entries) {
+            val demo = DemoNotifications()
+            val original = demo.list()
+            val note = original.single { it.comment != null }
+            val comment = checkNotNull(note.comment)
+            assertTrue(moderation.isAllowed(comment))
+            demo.moderate(comment, moderation)
+            assertEquals(original - note, demo.list())
+        }
     }
 
     @Test
@@ -123,6 +168,24 @@ class WordPressNotificationsTest {
         val reply = nextPost("$path/replies/new")
         assertEquals("Thanks!", reply.getString("content"))
         assertEquals("edit", reply.getString("context"))
+    }
+
+    @Test
+    fun trashAndSpamPostTheirStatusToTheCommentAndReportFailures() {
+        respond("{}")
+        server.enqueue(MockResponse().setResponseCode(403))
+        val comment = NotificationComment(181977606, 2, false, false, true)
+        val path = "/rest/v1.1/sites/181977606/comments/2"
+        api.moderate(comment, CommentModeration.Trash)
+        val trash = nextPost(path)
+        assertEquals("trash", trash.getString("status"))
+        assertEquals("edit", trash.getString("context"))
+        assertEquals(403, assertThrows(WordPressRequestException::class.java) {
+            api.moderate(comment, CommentModeration.Spam)
+        }.status)
+        val spam = nextPost(path)
+        assertEquals("spam", spam.getString("status"))
+        assertEquals("edit", spam.getString("context"))
     }
 
     @Test
