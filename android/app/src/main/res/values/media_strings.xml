@@ -3,6 +3,14 @@
     <string name="media_back_posts">Back to posts</string>
     <string name="media_back_library">Back to library</string>
     <string name="media_add">Add media</string>
+    <string name="media_picker_files">Choose files</string>
+    <string name="media_picker_camera">Take photo</string>
+    <string name="media_picker_unavailable">No app is available to open this source.</string>
+    <string name="media_capture_unavailable">The app couldn’t prepare a photo file.</string>
+    <string name="media_upload_attachment">Attachment</string>
+    <string name="media_upload_queued">Waiting to upload</string>
+    <string name="media_upload_retry">Retry</string>
+    <string name="media_upload_remove">Remove</string>
     <string name="media_refresh">Refresh</string>
     <string name="media_filter_all">All</string>
     <string name="media_filter_images">Images</string>

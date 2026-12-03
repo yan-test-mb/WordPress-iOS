@@ -1,5 +1,6 @@
 package org.wordpress.android.port
 
+import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.net.Uri
@@ -30,6 +31,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +41,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +60,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import java.io.File
 import java.io.IOException
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -81,20 +85,29 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     }
     BackHandler(onBack = back)
 
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
+    val resolver = context.contentResolver
     var picking by rememberSaveable { mutableStateOf(false) }
-    var pendingUpload by rememberSaveable { mutableStateOf<Uri?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        picking = false
-        pendingUpload = uri
-    }
-    LaunchedEffect(pendingUpload, state.busy) {
-        if (!state.busy) {
-            pendingUpload?.let { uri ->
-                pendingUpload = null
-                library.upload { resolver.mediaUpload(uri) }
+    var chooseSource by rememberSaveable { mutableStateOf(false) }
+    var captureUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var sourceError by rememberSaveable { mutableStateOf<Int?>(null) }
+    fun enqueue(uris: List<Uri>) {
+        library.enqueueUploads(uris.distinct().map { uri ->
+            MediaUploadInput(uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')) {
+                resolver.mediaUpload(uri)
             }
+        })
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        picking = false
+        enqueue(uris)
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        picking = false
+        captureUri?.let { uri ->
+            if (taken) enqueue(listOf(uri)) else resolver.delete(uri, null, null)
         }
+        captureUri = null
     }
     Column(Modifier.fillMaxSize()) {
         FlowRow(
@@ -106,23 +119,60 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                 Text(stringResource(if (selected == null) R.string.media_back_posts else R.string.media_back_library))
             }
             if (selected == null) {
-                Button(
-                    onClick = {
-                        if (!picking) {
-                            picking = true
-                            picker.launch(arrayOf("*/*"))
-                        }
-                    },
-                    enabled = !state.busy && !picking,
-                ) {
-                    Text(stringResource(R.string.media_add))
+                Box {
+                    Button(onClick = { if (!picking) chooseSource = true }, enabled = !picking) {
+                        Text(stringResource(R.string.media_add))
+                    }
+                    DropdownMenu(expanded = chooseSource, onDismissRequest = { chooseSource = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.media_picker_files)) },
+                            onClick = {
+                                chooseSource = false
+                                if (!picking) {
+                                    picking = true
+                                    sourceError = null
+                                    try {
+                                        picker.launch(arrayOf("*/*"))
+                                    } catch (_: ActivityNotFoundException) {
+                                        picking = false
+                                        sourceError = R.string.media_picker_unavailable
+                                    }
+                                }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.media_picker_camera)) },
+                            onClick = {
+                                chooseSource = false
+                                if (!picking) {
+                                    sourceError = null
+                                    val directory = File(context.cacheDir, "media-capture")
+                                    try {
+                                        directory.mkdirs()
+                                        val file = File.createTempFile("photo-", ".jpg", directory)
+                                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.media-capture", file)
+                                        captureUri = uri
+                                        picking = true
+                                        camera.launch(uri)
+                                    } catch (_: ActivityNotFoundException) {
+                                        captureUri?.let { resolver.delete(it, null, null) }
+                                        captureUri = null
+                                        picking = false
+                                        sourceError = R.string.media_picker_unavailable
+                                    } catch (_: IOException) {
+                                        sourceError = R.string.media_capture_unavailable
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
-        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (state.busy && !state.uploading) LinearProgressIndicator(Modifier.fillMaxWidth())
         val status = when {
-            state.uploading -> stringResource(R.string.media_uploading)
-            state.error != null -> state.error
+            sourceError != null -> stringResource(checkNotNull(sourceError))
+            state.error != null && state.uploads.none { it.error == state.error } -> state.error
             state.uploaded != null -> stringResource(R.string.media_uploaded_status, state.uploaded)
             else -> null
         }
@@ -130,7 +180,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
             MediaGrid(state, library, status)
         } else {
             if (status != null) {
-                MediaStatus(status, state.error != null, Modifier.padding(horizontal = 20.dp))
+                MediaStatus(status, sourceError != null || state.error != null, Modifier.padding(horizontal = 20.dp))
             }
             key(selected.id) {
                 MediaDetails(
@@ -193,6 +243,9 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, 
             if (status != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) { MediaStatus(status, state.error != null) }
             }
+            items(state.uploads, key = { "upload-${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { row ->
+                MediaUploadCard(row, library::retryUpload, library::removeUpload)
+            }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -242,6 +295,31 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, 
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     TextButton(library::loadMore, enabled = !state.busy) {
                         Text(stringResource(R.string.media_load_more))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaUploadCard(row: MediaUploadRow, retry: (Long) -> Unit, remove: (Long) -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(row.name ?: stringResource(R.string.media_upload_attachment), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            when (row.status) {
+                MediaUploadStatus.Queued -> Text(stringResource(R.string.media_upload_queued))
+                MediaUploadStatus.Uploading -> {
+                    Text(stringResource(R.string.media_uploading))
+                    val progress = row.progress
+                    if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+                }
+                MediaUploadStatus.Failed -> {
+                    row.error?.let { MediaStatus(it, true) }
+                    FlowRow {
+                        TextButton(onClick = { retry(row.id) }) { Text(stringResource(R.string.media_upload_retry)) }
+                        TextButton(onClick = { remove(row.id) }) { Text(stringResource(R.string.media_upload_remove)) }
                     }
                 }
             }

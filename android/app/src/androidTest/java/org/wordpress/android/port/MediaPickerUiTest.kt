@@ -1,6 +1,7 @@
 package org.wordpress.android.port
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
@@ -13,12 +14,14 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.lifecycleScope
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -57,6 +60,7 @@ class MediaPickerUiTest {
             }
         }
         val file = File.createTempFile("picker", ".txt", compose.activity.cacheDir)
+        val second = File.createTempFile("picker", ".txt", compose.activity.cacheDir)
         try {
             file.writeText("Picked file")
             compose.runOnUiThread { library.open(repository) }
@@ -66,7 +70,8 @@ class MediaPickerUiTest {
                 }
             }
             compose.waitUntil(5_000) { !library.state.busy }
-            compose.onNodeWithText("Add media").performTouchInput {
+            compose.onNodeWithText("Add media").performClick()
+            compose.onNodeWithText("Choose files").performTouchInput {
                 click()
                 advanceEventTime(30)
                 click()
@@ -76,15 +81,20 @@ class MediaPickerUiTest {
                 blockRefresh.set(true)
                 library.refresh()
                 owner.activityResultRegistry.dispatchResult(
-                    checkNotNull(pickerRequest), Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)),
+                    checkNotNull(pickerRequest), Activity.RESULT_OK, Intent().apply {
+                        clipData = ClipData.newRawUri("Media files", Uri.fromFile(file)).apply {
+                            addItem(ClipData.Item(Uri.fromFile(second)))
+                        }
+                    },
                 )
             }
             compose.waitForIdle()
             release.countDown()
 
-            compose.waitUntil(5_000) { library.state.uploaded == "attachment" }
+            compose.waitUntil(5_000) { library.state.uploaded == "attachment" && library.state.items.size == 6 }
             compose.onNodeWithText("Uploaded attachment").assertIsDisplayed()
             compose.onNodeWithText("Add media").performClick()
+            compose.onNodeWithText("Choose files").performClick()
             compose.runOnIdle {
                 assertEquals(2, pickerLaunches)
                 owner.activityResultRegistry.dispatchResult(checkNotNull(pickerRequest), Activity.RESULT_CANCELED, null)
@@ -93,6 +103,44 @@ class MediaPickerUiTest {
         } finally {
             release.countDown()
             file.delete()
+            second.delete()
+        }
+    }
+
+    @Test
+    fun failedUploadShowsProgressWhenRetriedAndCanBeRemoved() {
+        val demo = DemoMedia()
+        val offline = AtomicBoolean(true)
+        val release = CountDownLatch(1)
+        val media = object : MediaRepository by demo {
+            override fun upload(file: MediaUpload): MediaItem {
+                if (offline.get()) throw IOException("offline")
+                file.onProgress(1)
+                check(release.await(10, TimeUnit.SECONDS))
+                return demo.upload(file)
+            }
+        }
+        val library = MediaLibraryViewModel(compose.activity.lifecycleScope)
+        compose.runOnUiThread { library.open(media) }
+        compose.setContent { MediaLibraryScreen(library) {} }
+        val uploads = listOf("retry.jpg", "remove.jpg").map { name ->
+            MediaUploadInput(name) { MediaUpload(name, "image/jpeg", { byteArrayOf(1, 2).inputStream() }, size = 2) }
+        }
+        try {
+            compose.runOnIdle { library.enqueueUploads(uploads) }
+            compose.waitUntil(5_000) {
+                library.state.uploads.count { it.status == MediaUploadStatus.Failed } == 2 && !library.state.busy
+            }
+            compose.onAllNodesWithText("Remove")[1].performClick()
+            offline.set(false)
+            compose.onNodeWithText("Retry").performClick()
+            compose.waitUntil(5_000) { library.state.uploads.singleOrNull()?.progress == 50 }
+            compose.onNodeWithText("Uploading media…").assertIsDisplayed()
+            release.countDown()
+            compose.waitUntil(5_000) { library.state.uploads.isEmpty() && library.state.uploaded == "retry" }
+            compose.onNodeWithText("Uploaded retry").assertIsDisplayed()
+        } finally {
+            release.countDown()
         }
     }
 }

@@ -58,6 +58,35 @@ class MediaLibraryViewModelTest {
     }
 
     @Test
+    fun retriesOrRemovesOnlyTheFailedUploadsFromABatch() {
+        val demo = DemoMedia()
+        val completed = mutableListOf<String>()
+        var offline = true
+        val media = object : MediaRepository by demo {
+            override fun upload(file: MediaUpload): MediaItem {
+                if (offline && file.fileName != "first.jpg") throw IOException("offline")
+                return demo.upload(file).also { completed.add(it.fileName) }
+            }
+        }
+        val library = viewModel()
+        library.open(media)
+        fun input(name: String) = MediaUploadInput(name) {
+            MediaUpload(name, "image/jpeg", { byteArrayOf(1).inputStream() }, size = 1)
+        }
+
+        library.enqueueUploads(listOf(input("first.jpg"), input("retry.jpg"), input("remove.jpg")))
+        assertEquals(listOf("first.jpg"), completed)
+        val (retry, remove) = library.state.uploads
+        assertEquals(listOf(MediaUploadStatus.Failed, MediaUploadStatus.Failed), library.state.uploads.map { it.status })
+
+        offline = false
+        library.retryUpload(retry.id)
+        library.removeUpload(remove.id)
+        assertEquals(listOf("first.jpg", "retry.jpg"), completed)
+        assertTrue(library.state.uploads.isEmpty())
+    }
+
+    @Test
     fun loadsLaterPagesWhenTheFirstPageContainsNoMatchingDocuments() {
         val document = MediaItem(9, MediaMetadata("Guide"), "guide.txt", "text/plain")
         val repository = object : MediaRepository by DemoMedia() {

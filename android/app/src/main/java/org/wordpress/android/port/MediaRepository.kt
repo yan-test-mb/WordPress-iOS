@@ -63,6 +63,7 @@ internal data class MediaUpload(
     val open: () -> InputStream,
     val size: Long = -1,
     val localPreview: String? = null,
+    val onProgress: (Long) -> Unit = {},
 )
 
 internal interface MediaRepository {
@@ -117,7 +118,16 @@ internal class WordPressMedia(
             override fun contentLength() = file.size
 
             override fun writeTo(sink: BufferedSink) {
-                file.open().source().use { sink.writeAll(it) }
+                file.open().source().use { source ->
+                    var sent = 0L
+                    while (true) {
+                        val count = source.read(sink.buffer, 8_192)
+                        if (count == -1L) break
+                        sink.emitCompleteSegments()
+                        sent += count
+                        file.onProgress(sent)
+                    }
+                }
             }
         }
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
@@ -206,7 +216,16 @@ internal class DemoMedia : MediaRepository {
     }
 
     override fun upload(file: MediaUpload): MediaItem {
-        file.open().use { it.read() }
+        file.open().use { stream ->
+            val buffer = ByteArray(8_192)
+            var sent = 0L
+            while (true) {
+                val count = stream.read(buffer)
+                if (count == -1) break
+                sent += count
+                file.onProgress(sent)
+            }
+        }
         return MediaItem(
             id = nextId++,
             metadata = MediaMetadata(file.fileName.substringBeforeLast('.')),
