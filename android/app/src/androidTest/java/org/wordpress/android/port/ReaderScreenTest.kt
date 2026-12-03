@@ -29,6 +29,7 @@ import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.cancel
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -63,26 +64,41 @@ class ReaderScreenTest {
     fun savedStateReopensArticleWithAFreshReaderAndBackReturnsToItsFeed() {
         val restoration = StateRestorationTester(compose)
         val article = """{"ID":1,"site_ID":2,"title":"Example article","content":"Article body"}"""
-        launchReader(restoration = restoration, recreateReader = true) { path ->
-            when (path) {
-                "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$article}]}"""
-                "/rest/v1.2/read/sites/2/posts/1/" -> article
-                else -> error("Unexpected Reader request: $path")
+        val online = AtomicBoolean(true)
+        val prefs = compose.activity.getSharedPreferences("reader_saved_posts", Context.MODE_PRIVATE)
+        prefs.edit().remove("posts").commit()
+        try {
+            launchReader(networkAvailable = online::get, restoration = restoration, recreateReader = true) { path ->
+                if (!online.get()) throw IOException("No network")
+                when (path) {
+                    "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$article}]}"""
+                    "/rest/v1.2/read/sites/2/posts/1/" -> article.replace("Example article", "Updated article")
+                    else -> error("Unexpected Reader request: $path")
+                }
             }
+            waitFor("Example article")
+            compose.onNodeWithText("Example article").performClick()
+            compose.onNodeWithText("Save").performScrollTo().performClick()
+            waitFor("Remove save")
+            compose.onNodeWithText("Discover").assertDoesNotExist()
+            val original = reader
+
+            restoration.emulateSavedInstanceStateRestore()
+
+            compose.runOnIdle { check(reader !== original) }
+            waitFor("Updated article")
+            compose.onNodeWithText("Discover").assertDoesNotExist()
+
+            online.set(false)
+            restoration.emulateSavedInstanceStateRestore()
+
+            waitFor("Example article")
+            compose.onNodeWithText("Remove save").assertIsDisplayed()
+            compose.onNodeWithText("Back").performClick()
+            compose.onNodeWithText("Discover").assertIsSelected()
+        } finally {
+            prefs.edit().remove("posts").commit()
         }
-        waitFor("Example article")
-        compose.onNodeWithText("Example article").performClick()
-        compose.onNodeWithText("Discover").assertDoesNotExist()
-        val original = reader
-
-        restoration.emulateSavedInstanceStateRestore()
-
-        compose.runOnIdle { check(reader !== original) }
-        waitFor("Example article")
-        compose.onNodeWithText("Discover").assertDoesNotExist()
-        compose.onNodeWithText("Back").performClick()
-        waitFor("Example article")
-        compose.onNodeWithText("Discover").assertIsSelected()
     }
 
     @Test

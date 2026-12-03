@@ -90,7 +90,12 @@ internal class ReaderViewModel(
         if (restore != null) {
             val reference = restore.getString("post")?.let { ReaderPost.fromJson(JSONObject(it)) }
             val localArticle = if (token == null) saved.firstOrNull { it.key == reference?.key } else null
-            (localArticle ?: reference?.takeIf { if (it.isExternal) it.feedId > 0 else it.siteId > 0 })?.let(::open)
+            val remoteArticle = reference?.takeIf { if (it.isExternal) it.feedId > 0 else it.siteId > 0 }
+            if (localArticle != null) {
+                open(localArticle, refresh = remoteArticle != null && networkAvailable())
+            } else {
+                remoteArticle?.let(::open)
+            }
         }
     }
 
@@ -224,11 +229,14 @@ internal class ReaderViewModel(
         }
     }
 
-    fun open(post: ReaderPost) {
+    fun open(post: ReaderPost) = open(post, refresh = false)
+
+    private fun open(post: ReaderPost, refresh: Boolean) {
         articleJob?.cancel()
         val accessToken = token
         val openingAccountSave = state.feed == ReaderFeed.Saved && accessToken != null
-        val needsArticle = openingAccountSave || (if (post.useExcerpt) post.excerptHtml else post.contentHtml).isBlank()
+        val needsArticle = refresh || openingAccountSave ||
+            (if (post.useExcerpt) post.excerptHtml else post.contentHtml).isBlank()
         val needsKeys = accessToken != null && (openingAccountSave || state.accountKeys == null)
         state = state.copy(
             article = post,
