@@ -8,7 +8,6 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -85,44 +84,38 @@ class RevokedCredentialsUiTest {
         }
         val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
         compose.setContent { WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class], notifications) {} }
-        field("Username").performTextReplacement("test-user")
-        field("Application password").performTextReplacement("not-a-real-password")
+        compose.onNodeWithText("Enter your existing site address").performScrollTo().performClick()
+        fun attemptSignIn(site: String) {
+            enterSiteAddress(site)
+            field("Username").performTextReplacement("test-user")
+            field("Application password").performTextReplacement("not-a-real-password")
+            compose.onNodeWithText("Connect").performScrollTo().performClick()
+        }
 
         val disabled = "This site's WordPress REST API is disabled. Enable it to connect; XML-RPC-only sites aren't supported."
-        field("Site address").performTextReplacement("https://rest-disabled.test")
-        compose.onNodeWithText("Connect").performScrollTo().performClick()
+        attemptSignIn("https://rest-disabled.test")
         waitFor(disabled)
         compose.onNodeWithText(disabled).assertIsDisplayed()
         captureSignInScreenshot("A7-rest-disabled")
 
         val nonWordPress = "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."
-        field("Site address").performTextReplacement("https://not-wordpress.test")
+        compose.onNodeWithText("Back").performScrollTo().performClick()
         compose.onNodeWithText(disabled).assertDoesNotExist()
-        compose.onNodeWithText("Connect").performScrollTo().performClick()
+        attemptSignIn("https://not-wordpress.test")
         waitFor(nonWordPress)
         compose.onNodeWithText(nonWordPress).assertIsDisplayed()
         captureSignInScreenshot("A8-not-wordpress")
 
         val unreachable = "The site's hostname could not be found. Check the site address."
-        field("Site address").performTextReplacement("https://unreachable.test")
-        compose.onNodeWithText("Connect").performScrollTo().performClick()
+        compose.onNodeWithText("Back").performScrollTo().performClick()
+        attemptSignIn("https://unreachable.test")
         waitFor(unreachable)
         compose.onNodeWithText(unreachable).assertIsDisplayed()
         captureSignInScreenshot("A8-unreachable")
 
-        val clear = compose.onNodeWithContentDescription("Clear site address")
-        clear.assertIsDisplayed().performClick()
+        compose.onNodeWithText("Back").performScrollTo().performClick()
         compose.onNodeWithText(unreachable).assertDoesNotExist()
-        clear.assertDoesNotExist()
-        compose.onNodeWithText("Connect").assertIsNotEnabled()
-        captureSignInScreenshot("A9-address-cleared")
-
-        field("Site address").performTextReplacement("https://unreachable.test")
-        compose.onNodeWithText("Connect").performScrollTo().performClick()
-        waitFor(unreachable)
-        field("Site address").performTextReplacement("")
-        compose.onNodeWithText(unreachable).assertDoesNotExist()
-        compose.onNodeWithText("Connect").assertIsNotEnabled()
+        field("Site address").assertIsDisplayed()
     }
 
     @Test
@@ -143,7 +136,7 @@ class RevokedCredentialsUiTest {
         compose.onNodeWithText("Reconnect").assertIsDisplayed().performClick()
 
         compose.onNodeWithText("Connect your site").assertIsDisplayed()
-        compose.onNodeWithText("Connect").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Connect").assertDoesNotExist()
         connect("newpassword")
         waitFor("Fresh post")
         check(selfHostedSession.hasCredentials())
@@ -280,10 +273,16 @@ class RevokedCredentialsUiTest {
     }
 
     private fun connect(password: String) {
-        field("Site address").performTextReplacement("https://example.org")
+        compose.onNodeWithText("Enter your existing site address").performScrollTo().performClick()
+        enterSiteAddress("https://example.org")
         field("Username").performTextReplacement("writer")
         field("Application password").performTextReplacement(password)
         compose.onNodeWithText("Connect").performScrollTo().performClick()
+    }
+
+    private fun enterSiteAddress(site: String) {
+        field("Site address").performTextReplacement(site)
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
     }
 
     private fun field(label: String) = compose.onNode(hasSetTextAction() and hasText(label)).performScrollTo()

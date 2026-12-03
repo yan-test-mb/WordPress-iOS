@@ -5,6 +5,12 @@
     <string name="editor_format_strikethrough">Strikethrough</string>
     <string name="editor_format_code">Inline code</string>
     <string name="clear_site_address">Clear site address</string>
+    <string name="sign_in_enter_existing_site">Enter your existing site address</string>
+    <string name="sign_in_add_self_hosted_site">Add Self-Hosted Site</string>
+    <string name="sign_in_enter_wordpress_address">Enter the address of the WordPress site you’d like to connect.</string>
+    <string name="sign_in_continue">Continue</string>
+    <string name="sign_in_cancel">Cancel</string>
+    <string name="sign_in_back">Back</string>
     <string name="notifications_title">Notifications</string>
     <string name="notifications_back_posts">Back to posts</string>
     <string name="notifications_back_sites">Back to sites</string>
