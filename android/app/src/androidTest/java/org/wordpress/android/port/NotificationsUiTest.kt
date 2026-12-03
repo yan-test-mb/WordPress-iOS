@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.concurrent.atomic.AtomicReference
@@ -158,6 +159,24 @@ class NotificationsUiTest {
         }
         row.performClick()
         compose.onNodeWithText("6 Likes").assertIsDisplayed()
+    }
+
+    @Test
+    fun slowLeadingSwipePast56DpTogglesReadBeforeHalfTheRowWidth() {
+        openDemoInbox()
+        val subject = "Amechie Ajimobi and 5 others liked your post My Top 10 Pastry Recipes"
+        val row = compose.onNodeWithText(subject)
+        row.performTouchInput {
+            swipeRight(startX = left, endX = left + 96.dp.toPx(), durationMillis = 900)
+        }
+        val nowRead = SemanticsMatcher("offers Mark Unread") {
+            it.config.getOrElse(SemanticsActions.CustomActions) { emptyList() }.any { action ->
+                action.label == "Mark Unread"
+            }
+        }
+        compose.waitUntil("slow swipe marks the row read", 5_000) {
+            compose.onAllNodes(hasText(subject) and nowRead).fetchSemanticsNodes().size == 1
+        }
     }
 
     @Test

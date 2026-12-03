@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
 import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.DraggableAnchors
 import androidx.compose.foundation.gestures.Orientation
@@ -169,7 +170,11 @@ private fun NotificationRow(
     }
     val approvalWidth = 144.dp
     val approvalOffset = with(LocalDensity.current) { approvalWidth.toPx() }
+    val readThreshold = with(LocalDensity.current) { 56.dp.toPx() }
     val swipe = remember { AnchoredDraggableState(NotificationSwipe.Resting) }
+    val flingBehavior = AnchoredDraggableDefaults.flingBehavior(swipe, positionalThreshold = { distance ->
+        if (swipe.offset > 0f) readThreshold.coerceAtMost(distance) else distance / 2
+    })
     var rowWidth by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
     val revealed = swipe.settledValue == NotificationSwipe.ShowApproval
@@ -194,7 +199,7 @@ private fun NotificationRow(
     }
     Box(
         Modifier.fillMaxWidth().clipToBounds().onSizeChanged { rowWidth = it.width }
-            .anchoredDraggable(swipe, Orientation.Horizontal, enabled = enabled),
+            .anchoredDraggable(swipe, Orientation.Horizontal, enabled = enabled, flingBehavior = flingBehavior),
     ) {
         if (swipe.offset > 0f) {
             Box(
