@@ -489,6 +489,61 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun offlineFirstSaveAfterSnapshotDoesNotCreateAnotherPost() {
+        val snapshot = AtomicReference<Bundle>()
+        val firstSaveStarted = CountDownLatch(1)
+        val releaseFirstSave = CountDownLatch(1)
+        val attempts = AtomicInteger()
+        val creates = AtomicInteger()
+        val updates = AtomicInteger()
+        val transport = customPostTransport(postRequest = { method, path ->
+            when {
+                method == "POST" && path.endsWith("/posts") -> {
+                    if (attempts.incrementAndGet() == 1) {
+                        firstSaveStarted.countDown()
+                        check(releaseFirstSave.await(10, TimeUnit.SECONDS))
+                        throw IOException("Offline")
+                    }
+                    creates.incrementAndGet()
+                    bookResponse
+                }
+                method == "POST" && path.endsWith("/posts/42") -> {
+                    updates.incrementAndGet()
+                    bookResponse
+                }
+                path.endsWith("/posts/42") -> bookResponse
+                else -> "[]"
+            }
+        })
+        withRestoredSession(transport, snapshot) { scenario ->
+            openNewArticle()
+            lateinit var posting: PostingViewModel
+            scenario.onActivity { posting = ViewModelProvider(it)[PostingViewModel::class] }
+            compose.onNodeWithText("Save draft").performScrollTo().performClick()
+            try {
+                assertTrue(firstSaveStarted.await(10, TimeUnit.SECONDS))
+                scenario.onActivity {
+                    snapshot.set(Bundle().also { saved ->
+                        InstrumentationRegistry.getInstrumentation().callActivityOnSaveInstanceState(it, saved)
+                    })
+                }
+            } finally {
+                releaseFirstSave.countDown()
+            }
+            compose.waitUntil(10_000) { posting.state.current?.hasOfflineChanges == true && !posting.state.busy }
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Save draft")
+            compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Revised article")
+            compose.onNodeWithText("Save draft").performScrollTo().performClick()
+            compose.waitUntil(10_000) { creates.get() + updates.get() == 2 }
+            assertEquals(1, creates.get())
+            assertEquals(1, updates.get())
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun retryingCategoryCreationAfterReconnectingClearsTheError() {
         val offline = AtomicBoolean(true)
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
@@ -718,6 +773,7 @@ class SelfHostedSessionUiTest {
         rejectPassword: () -> Boolean = { false },
         hasBooks: () -> Boolean = { true },
         restrictPosts: () -> Boolean = { false },
+        postRequest: (String, String) -> String = { _, _ -> "[]" },
         online: () -> Boolean = { true },
     ) =
         OkHttpClient.Builder().addInterceptor { chain ->
@@ -730,7 +786,7 @@ class SelfHostedSessionUiTest {
                 else -> 200
             }
             val body = when (request.url.encodedPath) {
-                "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/posts", "/wp-json/wp/v2/posts/42" -> postRequest(request.method, request.url.encodedPath)
                 "/wp-json/wp/v2/media" -> "[]"
                 "/wp-json/wp/v2/books", "/wp-json/wp/v2/books/42" -> bookRequest(request.method, request.url.encodedPath)
                 "/wp-json/wp/v2/settings" -> """{"title":"Bookstore","timezone":"UTC"}"""
@@ -752,6 +808,14 @@ class SelfHostedSessionUiTest {
         compose.onNodeWithText("Add new").performClick()
         waitFor("New item in Books")
         compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Unsaved manuscript")
+    }
+
+    private fun openNewArticle() {
+        waitFor("My Site")
+        compose.onNodeWithText("Posts").performClick()
+        waitFor("New post")
+        compose.onNodeWithText("New post").performClick()
+        compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Unsaved article")
     }
 
     @Test

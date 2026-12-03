@@ -127,7 +127,9 @@ class PostingViewModel internal constructor(
     private var meParent = Screen.Connect
     private var sitesParent = Screen.Dashboard
     private val selfHostedSession = SelfHostedSessionStore(application)
-    private val offline = OfflinePostSync(LocalPostEdits(application.getSharedPreferences("offline-post-edits", 0)))
+    private val offline = OfflinePostSync(LocalPostEdits(application.getSharedPreferences("offline-post-edits", 0))) { token, id ->
+        customPostCreations.edit().putLong(token, id).commit()
+    }
     private val connectivity = checkNotNull(application.getSystemService(ConnectivityManager::class.java))
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         private var validatedNetwork: Network? = null
@@ -278,10 +280,11 @@ class PostingViewModel internal constructor(
         activeWork?.join()
         if (!canResumeSelfHostedPostDraft(draft) || state.busy || state.error != null) return
         val createdId = customPostCreations.getLong(draft.token, 0L)
-        if (createdId != 0L) {
-            val posts = currentPosts() ?: return
+        val posts = currentPosts() ?: return
+        val queuedPost = if (createdId == 0L) offline.queuedCreation(posts, draft.token) else null
+        if (createdId != 0L || queuedPost != null) {
             work(
-                load = { posts.open(createdId) },
+                load = { queuedPost ?: posts.open(createdId) },
                 reconnectOnRejection = true,
                 update = { post ->
                     pendingSelfHostedPostDraft = null
@@ -1066,7 +1069,7 @@ class PostingViewModel internal constructor(
         work(
             load = {
                 if (creationToken == null) {
-                    offline.save(posts, previous, title, body, options).also { result ->
+                    offline.save(posts, previous, title, body, options, selfHostedCreationToken).also { result ->
                         if (selfHostedCreationToken != null && result.post.id > 0L) {
                             customPostCreations.edit().putLong(selfHostedCreationToken, result.post.id).commit()
                         }
