@@ -76,9 +76,34 @@ class LocalPostEditsTest {
         posts.failure = null
         posts.server[7] = original.copy(title = "Remote title", body = "Remote body", modifiedGmt = newer)
         val conflict = checkNotNull(sync.open(posts, 7).conflict)
-        posts.failure = IOException()
+        posts.saveFailure = IOException()
         assertThrows(IOException::class.java) { sync.resolve(posts, conflict, keepLocal = true) }
+        posts.failure = IOException()
         assertEquals(local, sync.open(posts, 7).post)
+    }
+
+    @Test
+    fun keepingLocalRequiresApprovalOfTheLatestRemoteRevision() {
+        val original = posts.open(7)
+        posts.failure = IOException()
+        val local = sync.save(posts, original, original.title, "Local body", PostSaveOptions()).post
+        posts.failure = null
+        posts.server[7] = original.copy(body = "Remote body", modifiedGmt = newer)
+        val conflict = checkNotNull(sync.open(posts, 7).conflict)
+        val latest = original.copy(title = "Latest title", body = "Latest body", modifiedGmt = newer.plusSeconds(1))
+        posts.server[7] = latest
+
+        val refreshed = sync.resolve(posts, conflict, keepLocal = true)
+        assertEquals(PostConflict(local, latest), refreshed.conflict)
+        assertEquals(0, posts.uploads)
+        assertEquals(local, edits.list(posts.offlineEditsKey).single().asPost())
+
+        val resolved = sync.resolve(posts, checkNotNull(refreshed.conflict), keepLocal = true)
+        assertEquals(null, resolved.conflict)
+        assertEquals(latest.title, resolved.post.title)
+        assertEquals(local.body, resolved.post.body)
+        assertEquals(1, posts.uploads)
+        assertTrue(edits.list(posts.offlineEditsKey).isEmpty())
     }
 
     @Test
@@ -122,6 +147,7 @@ class LocalPostEditsTest {
         override val offlineEditsKey = "test site"
         val server = mutableMapOf(7L to Post(7, "Original", "Original body", modifiedGmt = Instant.EPOCH))
         var failure: IOException? = null
+        var saveFailure: IOException? = null
         var uploads = 0
         var uploadedOptions: PostSaveOptions? = null
 
@@ -133,6 +159,7 @@ class LocalPostEditsTest {
         }
 
         override fun save(previous: Post?, title: String, body: String, status: String?) = online {
+            saveFailure?.let { throw it }
             val id = previous?.id ?: server.keys.max() + 1
             uploads++
             Post(id, title, body, status ?: previous?.status ?: "draft", modifiedGmt = newer).also { server[id] = it }

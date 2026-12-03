@@ -360,9 +360,9 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         val conflict = state.conflict ?: return
         work(
             load = { offline.resolve(posts, conflict, keepLocal) },
-            update = { chosen ->
-                showPost(chosen, conflict.local.id)
-                state = state.copy(conflict = null)
+            update = { result ->
+                if (result.conflict == null) showPost(result.post, conflict.local.id)
+                state = state.copy(conflict = result.conflict)
             },
         )
     }

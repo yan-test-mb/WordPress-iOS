@@ -163,11 +163,21 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
         }
     }
 
-    fun resolve(posts: Posts, conflict: PostConflict, keepLocal: Boolean): Post {
+    fun resolve(posts: Posts, conflict: PostConflict, keepLocal: Boolean): PostSyncResult {
         val edit = checkNotNull(pending(posts, conflict.local.id))
-        val chosen = if (keepLocal) edit.upload(posts, conflict.remote) else conflict.remote
+        val chosen = if (keepLocal) {
+            val remote = posts.open(edit.id)
+            if (remote.modifiedGmt != conflict.remote.modifiedGmt) {
+                val local = edit.asPost()
+                return PostSyncResult(local, PostConflict(local, remote))
+            }
+            if (!remote.isEditable) throw WordPressRequestException(403)
+            edit.upload(posts, remote)
+        } else {
+            conflict.remote
+        }
         edits.remove(checkNotNull(posts.offlineEditsKey), edit.id)
-        return chosen
+        return PostSyncResult(chosen)
     }
 
     private fun sync(posts: Posts, edit: LocalPostEdit): PostSyncResult {
