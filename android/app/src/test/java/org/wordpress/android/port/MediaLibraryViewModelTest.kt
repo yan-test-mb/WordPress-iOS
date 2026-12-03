@@ -1,0 +1,110 @@
+package org.wordpress.android.port
+
+import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MediaLibraryViewModelTest {
+    @Test
+    fun filtersEditsAndDeletesDemoMedia() {
+        val repository = DemoMedia()
+        val library = viewModel()
+        library.open(repository)
+        assertEquals(4, library.state.items.size)
+
+        library.filter(MediaKind.Image)
+        library.select(library.state.items.single())
+        val metadata = MediaMetadata("New title", "New caption", "New alt")
+        library.save(metadata)
+        assertEquals(metadata, library.state.selected?.metadata)
+        assertEquals(metadata, library.state.items.single().metadata)
+
+        assertTrue(library.back())
+        library.select(library.state.items.single())
+        library.delete()
+        assertNull(library.state.selected)
+        assertTrue(library.state.items.isEmpty())
+
+        library.close()
+        library.open(repository)
+        assertNull(library.state.filter)
+        assertEquals(3, library.state.items.size)
+    }
+
+    @Test
+    fun uploadsSelectedFileAndKeepsCurrentFilterOnAnUploadFailure() {
+        val library = viewModel()
+        library.open(DemoMedia())
+        library.filter(MediaKind.Image)
+        library.upload {
+            MediaUpload("camera.png", "image/png", { "test".byteInputStream() }, localPreview = "content://test/photo")
+        }
+        assertEquals("camera", library.state.uploaded)
+        assertEquals("content://test/photo", library.state.items.first().thumbnail)
+
+        val existing = library.state.items
+        library.upload { throw IOException("Cannot open selected file") }
+        assertEquals(existing, library.state.items)
+        assertEquals(MediaKind.Image, library.state.filter)
+        assertNotNull(library.state.error)
+        assertFalse(library.state.busy)
+        assertFalse(library.state.uploading)
+    }
+
+    @Test
+    fun loadsLaterPagesWhenTheFirstPageContainsNoMatchingDocuments() {
+        val document = MediaItem(9, MediaMetadata("Guide"), "guide.txt", "text/plain")
+        val repository = object : MediaRepository by DemoMedia() {
+            override fun list(offset: Int, kind: MediaKind?): MediaPage =
+                if (offset == 0) MediaPage(emptyList(), nextOffset = 30) else MediaPage(listOf(document))
+        }
+        val library = viewModel()
+        library.open(repository)
+        library.filter(MediaKind.Document)
+        assertTrue(library.state.items.isEmpty())
+        assertTrue(library.state.hasMore)
+
+        library.loadMore()
+        assertEquals(listOf(document), library.state.items)
+        assertFalse(library.state.hasMore)
+    }
+
+    @Test
+    fun deletingAnItemKeepsLoadedPagesAndTheNextPageCursor() {
+        val repository = DemoMedia()
+        repeat(57) { index ->
+            repository.upload(MediaUpload("image-$index.png", "image/png", { byteArrayOf(1).inputStream() }))
+        }
+        val library = viewModel()
+        library.open(repository)
+        library.loadMore()
+        val loaded = library.state.items
+        assertEquals(60, loaded.size)
+        assertEquals(60, library.state.nextOffset)
+        val audio = loaded.last()
+        assertEquals("Audio introduction", audio.label)
+        library.select(audio)
+
+        library.delete()
+
+        assertNull(library.state.selected)
+        assertEquals(loaded.dropLast(1), library.state.items)
+        assertEquals(59, library.state.nextOffset)
+        assertTrue(library.state.hasMore)
+
+        library.loadMore()
+
+        val guide = library.state.items.last()
+        assertEquals("Site guide", guide.label)
+        assertEquals(loaded.dropLast(1) + guide, library.state.items)
+        assertFalse(library.state.hasMore)
+    }
+
+    private fun viewModel() = MediaLibraryViewModel(CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+}
