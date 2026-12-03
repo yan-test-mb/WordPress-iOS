@@ -168,6 +168,32 @@ class ReaderScreenTest {
     }
 
     @Test
+    fun backFromSiteKeepsLoadedPagesAndTheNextCursor() {
+        var requests = 0
+        launchReader { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> when (++requests) {
+                    1 -> """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"First","site_name":"Example Site"}}],"next_page_handle":"second"}"""
+                    2 -> """{"cards":[{"type":"post","data":{"ID":2,"site_ID":2,"title":"Second"}}],"next_page_handle":"third"}"""
+                    else -> error("Back should restore the loaded Discover feed without requesting it again")
+                }
+                "/rest/v1.2/read/sites/2/posts" -> """{"posts":[]}"""
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Load more")
+        compose.onNodeWithText("Load more").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { reader.state.next == "third" } }
+        compose.onNodeWithText("Example Site").performClick()
+        waitFor("No articles found.")
+        compose.onNodeWithText("Back").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("First", "Second"), reader.state.posts.map { it.titleHtml })
+            assertEquals("third", reader.state.next)
+        }
+    }
+
+    @Test
     fun disconnectedFeedShowsOfflineStatus() {
         launchReader(networkAvailable = { false }) { throw IOException("No network") }
         waitFor("No internet connection. Some content may be unavailable while offline.")

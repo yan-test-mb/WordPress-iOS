@@ -69,7 +69,7 @@ internal class ReaderViewModel(
     private var articleJob: Job? = null
     private var actionJob: Job? = null
     private var tagsJob: Job? = null
-    private val previousStreams = ArrayDeque<Pair<ReaderFeed, ReaderPost?>>()
+    private val previousStreams = ArrayDeque<ReaderState>()
 
     var state by mutableStateOf(ReaderState(savedKeys = saved.map(ReaderPost::key).toSet()))
         private set
@@ -93,7 +93,7 @@ internal class ReaderViewModel(
 
     fun openStream(feed: ReaderFeed) {
         if (state.updating || state.feed == feed) return
-        previousStreams.addLast(state.feed to state.article)
+        previousStreams.addLast(state)
         showFeed(feed)
     }
 
@@ -240,9 +240,17 @@ internal class ReaderViewModel(
             state = state.copy(article = null, loadingArticle = false, articleError = null)
             return true
         }
-        val (feed, article) = previousStreams.removeLastOrNull() ?: return false
-        showFeed(feed)
-        if (article != null) open(article)
+        val parent = previousStreams.removeLastOrNull() ?: return false
+        feedJob?.cancel()
+        state = state.copy(
+            feed = parent.feed, posts = parent.posts, sites = parent.sites, lists = parent.lists,
+            interests = parent.interests, next = parent.next, loading = false,
+            error = parent.error, offline = parent.offline, feedActionError = parent.feedActionError,
+        )
+        if (parent.loading && parent.posts.isEmpty() && parent.sites.isEmpty() &&
+            parent.lists.isEmpty() && parent.interests.isEmpty()
+        ) load()
+        parent.article?.let(::open)
         return true
     }
 
