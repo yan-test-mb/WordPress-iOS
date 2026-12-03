@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Build
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -12,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -42,6 +44,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -54,6 +57,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -64,6 +68,24 @@ class ReaderScreenTest {
     @After
     fun closeReader() {
         if (::reader.isInitialized) reader.viewModelScope.cancel()
+    }
+
+    @Test
+    fun arabicDateKeepsItsOrderInAnEnglishByline() {
+        launchReader(locale = Locale.forLanguageTag("ar")) {
+            """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Dated article",
+                "author":{"name":"A writer"},"date":"2026-12-03T10:00:00Z"}}]}"""
+        }
+        waitFor("Dated article")
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("By A writer", substring = true, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        val layout = results.single()
+        val label = layout.layoutInput.text.text
+        val fields = label.indices.filter { label[it].isDigit() && (it == 0 || !label[it - 1].isDigit()) }
+        assertEquals(label, 3, fields.size)
+        val (day, month, year) = fields.map { layout.getBoundingBox(it).left }
+        assertTrue("The Arabic date should read day/month/year from right to left", day > month && month > year)
     }
 
     @Test
@@ -709,6 +731,7 @@ class ReaderScreenTest {
         restoration: StateRestorationTester? = null,
         narrow: Boolean = false,
         recreateReader: Boolean = false,
+        locale: Locale? = null,
         response: (String) -> String,
     ) {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -732,6 +755,11 @@ class ReaderScreenTest {
                 if (narrow) {
                     CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
                         Box(Modifier.width(320.dp)) { ReaderScreen(reader, close = {}) }
+                    }
+                } else if (locale != null) {
+                    val configuration = Configuration(LocalConfiguration.current).apply { setLocale(locale) }
+                    CompositionLocalProvider(LocalConfiguration provides configuration) {
+                        ReaderScreen(reader, close = {}, accessToken = token?.let { { it } })
                     }
                 } else {
                     ReaderScreen(reader, close = {}, accessToken = token?.let { { it } })
