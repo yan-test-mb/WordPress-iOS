@@ -77,4 +77,17 @@ class PostEditDraftTest {
         assertEquals("Re-enter the post password or remove password protection.", restored.validate())
         assertNull(restored.copy(password = password).validate())
     }
+
+    @Test
+    fun reenteringThePasswordOfARestoredPinnedDraftDoesNotUnpinIt() {
+        val savedOnSite = PostSettingsDraft(status = "pending", sticky = true)
+        val edited = savedOnSite.copy(password = "selected-password")
+        val saver = postSettingsDraftSaver
+        val saved = checkNotNull(with(saver) { SaverScope { true }.save(edited) })
+        val restored = checkNotNull(saver.restore(saved))
+
+        val reentered = restored.copy(password = "replacement-password")
+        assertTrue(reentered.stickyAfterPasswordChange(savedOnSite, restored))
+        assertFalse(reentered.stickyAfterPasswordChange(savedOnSite, savedOnSite))
+    }
 }

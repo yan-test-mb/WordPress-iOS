@@ -61,9 +61,7 @@ internal fun PostSettingsDialog(
     var picker by rememberSaveable { mutableStateOf<PostChoiceKind?>(null) }
     var confirmDiscard by rememberSaveable(initial) { mutableStateOf(false) }
     var stickyOverride by rememberSaveable(initial) { mutableStateOf<Boolean?>(null) }
-    val unpinForNewPassword = savedSettings.sticky && savedSettings.password.isBlank() &&
-        initial.password.isBlank() && draft.password.isNotBlank()
-    val sticky = stickyOverride ?: (draft.sticky && !unpinForNewPassword)
+    val sticky = stickyOverride ?: draft.stickyAfterPasswordChange(savedSettings, initial)
     val validationError = draft.validate()
     val hasChanges = draft.copy(sticky = sticky) != initial
     val requestDismiss = {

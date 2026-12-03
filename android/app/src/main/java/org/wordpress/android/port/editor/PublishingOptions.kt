@@ -59,6 +59,11 @@ data class PostSettingsDraft(
 
     internal fun withoutPassword() = copy(password = "", passwordNeedsReentry = false)
 
+    internal fun stickyAfterPasswordChange(saved: PostSettingsDraft, initial: PostSettingsDraft): Boolean {
+        val addingPassword = !saved.hasPasswordProtection && !initial.hasPasswordProtection && hasPasswordProtection
+        return sticky && !(saved.sticky && addingPassword)
+    }
+
     fun parsedScheduledInstant(): Instant? {
         val trimmed = scheduledDateGmt.trim()
         if (trimmed.isEmpty()) return null
