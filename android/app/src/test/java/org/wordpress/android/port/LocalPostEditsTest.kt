@@ -232,6 +232,32 @@ class LocalPostEditsTest {
     }
 
     @Test
+    fun rejectedOfflinePostReopensWithoutRetryUntilTheEditIsSavedAgain() {
+        val original = posts.open(7).copy(password = "protected")
+        posts.server[7] = original
+        posts.failure = IOException()
+        sync.save(posts, original, "Local title", "Local body", PostSaveOptions(sticky = true))
+        posts.failure = null
+        val message = "Sorry, you cannot stick a private post."
+        posts.saveFailure = WordPressRequestException(400, validationMessage = message)
+
+        sync.list(posts, 1)
+        assertEquals(true, posts.uploadedOptions?.sticky)
+        posts.uploadedOptions = null
+        val reopened = OfflinePostSync(LocalPostEdits(storage)).open(posts, 7)
+        assertEquals(message, reopened.validationError)
+        assertEquals("Local body", reopened.post.body)
+        assertTrue(reopened.post.hasOfflineChanges)
+        assertNull(posts.uploadedOptions)
+
+        posts.saveFailure = null
+        val corrected = sync.save(posts, reopened.post, reopened.post.title, reopened.post.body, PostSaveOptions(sticky = false))
+        assertNull(corrected.validationError)
+        assertFalse(corrected.post.hasOfflineChanges)
+        assertEquals(1, posts.uploads)
+    }
+
+    @Test
     fun openingAMissingRemotePostKeepsThePendingEdit() {
         val original = posts.open(7)
         posts.failure = IOException()

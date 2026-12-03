@@ -56,6 +56,7 @@ data class PostSaveOptions(
     val categoryIds: List<Long>? = null,
     val tagIds: List<Long>? = null,
     val authorId: Long? = null,
+    val explicitlySticksWithPassword: Boolean = false,
     val featuredMediaId: Long? = null,
 )
 

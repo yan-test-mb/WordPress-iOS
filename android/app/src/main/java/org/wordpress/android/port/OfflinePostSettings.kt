@@ -29,7 +29,7 @@ internal fun PostSaveOptions.changesFrom(previous: PostSaveOptions): PostSaveOpt
         clearDateGmt = clearDateGmt && previous.dateGmt != null,
         excerpt = excerpt.takeUnless { it == previous.excerpt },
         slug = slug.takeUnless { it == previous.slug },
-        sticky = sticky.takeUnless { it == previous.sticky },
+        sticky = sticky.takeUnless { it == previous.sticky && !explicitlySticksWithPassword },
         format = format.takeUnless { it == previous.format },
         commentStatus = commentStatus.takeUnless { it == previous.commentStatus },
         pingStatus = pingStatus.takeUnless { it == previous.pingStatus },
@@ -55,6 +55,9 @@ internal fun PostSaveOptions.overlay(newer: PostSaveOptions) = PostSaveOptions(
     categoryIds = newer.categoryIds ?: categoryIds,
     tagIds = newer.tagIds ?: tagIds,
     authorId = newer.authorId ?: authorId,
+    explicitlySticksWithPassword = (newer.sticky ?: sticky) == true &&
+        !(newer.password ?: password).isNullOrBlank() &&
+        (newer.explicitlySticksWithPassword || explicitlySticksWithPassword),
     featuredMediaId = newer.featuredMediaId ?: featuredMediaId,
 )
 
@@ -72,6 +75,7 @@ internal fun PostSaveOptions.encode(): JSONObject = JSONObject()
     .put("categories", categoryIds?.let(::JSONArray))
     .put("tags", tagIds?.let(::JSONArray))
     .put("author", authorId)
+    .put("explicitlySticksWithPassword", explicitlySticksWithPassword)
     .put("featuredMediaId", featuredMediaId)
 
 internal fun JSONObject.decodePostOptions() = PostSaveOptions(
@@ -88,6 +92,7 @@ internal fun JSONObject.decodePostOptions() = PostSaveOptions(
     categoryIds = optJSONArray("categories")?.ids(),
     tagIds = optJSONArray("tags")?.ids(),
     authorId = optLong("author").takeIf { it > 0 },
+    explicitlySticksWithPassword = optBoolean("explicitlySticksWithPassword"),
     featuredMediaId = if (isNull("featuredMediaId") || !has("featuredMediaId")) null else getLong("featuredMediaId"),
 )
 

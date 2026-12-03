@@ -296,7 +296,7 @@ class WordPressPosts private constructor(
         if (options.slug != null && options.slug != (previous?.slug ?: "")) {
             params.put("slug", options.slug)
         }
-        if (customType == null && options.sticky != null && options.sticky != (previous?.sticky ?: false)) {
+        if (customType == null && options.sticky != null && (options.sticky != (previous?.sticky ?: false) || options.explicitlySticksWithPassword)) {
             params.put("sticky", options.sticky)
         }
         if (customType.supports("post-formats") && options.format != null && options.format != (previous?.format ?: "standard")) {
@@ -332,6 +332,7 @@ class WordPressPosts private constructor(
             "context" to "edit",
             body = params,
             namespace = postsNamespace,
+            postWrite = true,
         ).body), hasTitle)
     }
 
@@ -345,6 +346,7 @@ class WordPressPosts private constructor(
         signingIn: Boolean = false,
         allowMissingPage: Boolean = false,
         namespace: String = "wp/v2",
+        postWrite: Boolean = false,
     ): Reply {
         val url = (if (route == null) root else siteEndpoint(route, namespace)).newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
@@ -373,6 +375,11 @@ class WordPressPosts private constructor(
                     wordpressCom,
                     postStatusForbidden = response.code == 403 || forbiddenPostStatus(error) == 403,
                     restCode = error?.optString("code").orEmpty(),
+                    validationMessage = if (postWrite && response.code == 400) {
+                        error?.opt("message") as? String
+                    } else {
+                        null
+                    },
                 )
             }
             return Reply(
@@ -665,6 +672,7 @@ class WordPressRequestException(
     wordpressCom: Boolean = false,
     internal val postStatusForbidden: Boolean = false,
     internal val restCode: String = "",
+    internal val validationMessage: String? = null,
 ) : IOException(
     when {
         credentialsRejected -> if (wordpressCom) "WordPress.com rejected this session. Sign out and sign in again."
@@ -674,6 +682,7 @@ class WordPressRequestException(
         status == 403 -> "Your WordPress account does not have permission for this action."
         status == 404 -> "WordPress couldn't find the REST endpoint or post."
         status == 429 -> "The site is receiving too many requests. Try again shortly."
+        !validationMessage.isNullOrBlank() -> validationMessage
         else -> "WordPress couldn't complete the request (HTTP $status)."
     },
 )

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -28,9 +29,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
@@ -46,6 +49,7 @@ import org.wordpress.android.port.supports
 internal fun PostSettingsDialog(
     initial: PostSettingsDraft,
     choices: PostChoiceCatalog,
+    savedSettings: PostSettingsDraft,
     customType: CustomPostType?,
     mediaRepository: MediaRepository? = null,
     onApply: (PostSettingsDraft) -> Unit,
@@ -53,10 +57,20 @@ internal fun PostSettingsDialog(
 ) {
     var draft by rememberSaveable(initial, stateSaver = postSettingsDraftSaver) { mutableStateOf(initial) }
     var picker by rememberSaveable { mutableStateOf<PostChoiceKind?>(null) }
+    var confirmDiscard by rememberSaveable(initial) { mutableStateOf(false) }
+    var stickyOverride by rememberSaveable(initial) { mutableStateOf<Boolean?>(null) }
+    val unpinForNewPassword = savedSettings.sticky && savedSettings.password.isBlank() &&
+        initial.password.isBlank() && draft.password.isNotBlank()
+    val sticky = stickyOverride ?: (draft.sticky && !unpinForNewPassword)
     val validationError = draft.validate()
+    val hasChanges = draft.copy(sticky = sticky) != initial
+    val requestDismiss = {
+        if (hasChanges) confirmDiscard = true else onDismiss()
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
+        properties = DialogProperties(dismissOnClickOutside = !hasChanges),
         title = { Text("Post settings", fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -212,8 +226,8 @@ internal fun PostSettingsDialog(
                     if (customType == null) {
                         SettingToggleRow(
                             title = "Stick to the top of the blog",
-                            checked = draft.sticky,
-                            onCheckedChange = { draft = draft.copy(sticky = it) },
+                            checked = sticky,
+                            onCheckedChange = { stickyOverride = it },
                         )
                     }
                     SettingToggleRow(
@@ -239,14 +253,16 @@ internal fun PostSettingsDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onApply(draft) },
+                onClick = {
+                    onApply(draft.copy(sticky = sticky))
+                },
                 enabled = validationError == null,
             ) {
                 Text("Done")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = requestDismiss) {
                 Text("Cancel")
             }
         },
@@ -262,6 +278,16 @@ internal fun PostSettingsDialog(
                 }
             },
             dismiss = { picker = null },
+        )
+    }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            text = { Text("You have unsaved changes. Are you sure you want to discard them?") },
+            confirmButton = {
+                TextButton(onClick = onDismiss) { Text("Discard Changes", color = MaterialTheme.colorScheme.error) }
+            },
         )
     }
 }
@@ -380,12 +406,12 @@ private fun SettingToggleRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onCheckedChange),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(title, modifier = Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

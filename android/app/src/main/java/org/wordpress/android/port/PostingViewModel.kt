@@ -792,13 +792,14 @@ class PostingViewModel internal constructor(
         val posts = currentPosts() ?: return
         work(
             load = { offline.open(posts, id) },
-            update = { (post, conflict) ->
+            update = { (post, conflict, validationError) ->
                 if (conflict != null && openResolver) {
                     state = state.copy(posts = updatedPosts(post, id))
                 } else {
                     showPost(post, id)
                 }
                 updateConflict(id, post, conflict, openResolver)
+                if (validationError != null) state = state.copy(screen = Screen.Edit, error = validationError)
             },
         )
     }
@@ -845,7 +846,11 @@ class PostingViewModel internal constructor(
                     PostSyncResult(demo.create(creationToken, title, body, options))
                 }
             },
-            update = { (saved, conflict) ->
+            update = { (saved, conflict, validationError) ->
+                if (validationError != null) {
+                    state = state.copy(current = saved, posts = updatedPosts(saved, previous?.id ?: saved.id), error = validationError)
+                    return@work
+                }
                 val previousId = previous?.id ?: saved.id
                 val isUpdatingPublished = previous?.status == "publish" && saved.status == "publish"
                 val keepEditorOpen = conflict == null && !saved.hasOfflineChanges && (
@@ -918,8 +923,8 @@ class PostingViewModel internal constructor(
         val posts = currentPosts() ?: return
         work(
             load = { offline.open(posts, id) },
-            update = { (post, conflict) ->
-                state = state.copy(posts = updatedPosts(post, id))
+            update = { (post, conflict, validationError) ->
+                state = state.copy(posts = updatedPosts(post, id), error = validationError)
                 updateConflict(id, post, conflict, openResolver = true)
             },
         )

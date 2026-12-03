@@ -215,6 +215,8 @@ internal fun BlockEditorScreen(
             categoryIds = settings.categoryIds.takeUnless { it.toSet() == post?.categoryIds.orEmpty().toSet() },
             tagIds = settings.tagIds.takeUnless { it.toSet() == post?.tagIds.orEmpty().toSet() },
             authorId = settings.authorId.takeUnless { it == post?.authorId },
+            explicitlySticksWithPassword = settings.sticky && settings.password.isNotBlank() &&
+                initialSettings.sticky && initialSettings.password.isBlank() && effectiveStatus != "private",
             featuredMediaId = settings.featuredMediaId,
         )
     }
@@ -536,6 +538,7 @@ internal fun BlockEditorScreen(
         PostSettingsDialog(
             initial = draft.settings,
             choices = choices,
+            savedSettings = initialSettings,
             customType = customType,
             mediaRepository = mediaRepository,
             onApply = { updated ->
