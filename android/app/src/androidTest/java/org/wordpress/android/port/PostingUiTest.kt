@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -164,6 +166,7 @@ class PostingUiTest {
     fun postPreviewActionsStayReadableAtLargeFontOnANarrowScreen() {
         withNarrowLargeFontDisplay {
             openDemo()
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Your first draft"))
             node("Your first draft").performScrollTo().performTouchInput { click() }
             waitFor("Edit post")
 
@@ -181,6 +184,7 @@ class PostingUiTest {
             assertSingleLine("WordPress")
             openDemo()
             assertSingleLine("WordPress")
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Your first draft"))
             node("Your first draft").performScrollTo().performTouchInput { click() }
             waitFor("Edit post")
             assertSingleLine("WordPress")
