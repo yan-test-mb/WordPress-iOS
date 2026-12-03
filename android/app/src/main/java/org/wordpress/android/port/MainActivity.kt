@@ -121,6 +121,7 @@ private const val DEMO_SEARCH_QUERY = "demoSearchQuery"
 private const val SITE_SETTINGS_ID = "siteSettingsId"
 private const val SITE_SETTINGS_TITLE = "siteSettingsTitle"
 private const val SITE_SETTINGS_TAGLINE = "siteSettingsTagline"
+private const val CUSTOM_POST_DRAFT = "customPostDraft"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
@@ -147,7 +148,15 @@ class MainActivity : ComponentActivity() {
             title = savedInstanceState?.getString(SITE_SETTINGS_TITLE),
             tagline = savedInstanceState?.getString(SITE_SETTINGS_TAGLINE),
         )
-        posting.restoreSavedConnections(settingsSite, settingsDraft)
+        val customPostDraft = savedInstanceState?.getStringArrayList(CUSTOM_POST_DRAFT)
+            ?.takeIf { it.size in 5..6 }
+            ?.let { fields ->
+                val (site, username, token, type, filter) = fields
+                CustomPostDraftLocation(
+                    site, username, fields.getOrNull(5)?.toLongOrNull(), token, type, CustomPostFilter.valueOf(filter),
+                )
+            }
+        posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft)
         setContent {
             val dark = when (posting.appearance) {
                 AppAppearance.System -> isSystemInDarkTheme()
@@ -204,6 +213,12 @@ class MainActivity : ComponentActivity() {
             outState.putString(SITE_SETTINGS_ID, state.site?.id)
             outState.putString(SITE_SETTINGS_TITLE, state.siteSettingsDraft.title)
             outState.putString(SITE_SETTINGS_TAGLINE, state.siteSettingsDraft.tagline)
+        }
+        posting.customPostDraftLocation()?.let { draft ->
+            outState.putStringArrayList(
+                CUSTOM_POST_DRAFT,
+                arrayListOf(draft.siteId, draft.username, draft.token, draft.typeSlug, draft.filter.name, draft.userId?.toString().orEmpty()),
+            )
         }
     }
 }
@@ -400,7 +415,7 @@ internal fun WordPressApp(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    key(state.connectionId) {
+                    key(state.customPostDraftToken.takeIf { state.screen == Screen.Edit } ?: state.connectionId) {
                         when (state.screen) {
                             Screen.Connect -> ConnectScreen(
                                 checkNotNull(connectionForm), state, posting.wordPressComConfigured, openWordPressComSignIn,
