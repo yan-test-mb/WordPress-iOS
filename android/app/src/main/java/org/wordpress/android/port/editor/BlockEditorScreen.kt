@@ -36,10 +36,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.wordpress.android.port.MediaItem
 import org.wordpress.android.port.MediaRepository
@@ -103,19 +104,12 @@ internal fun BlockEditorScreen(
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
     var imageSitePickerBlockId by remember { mutableStateOf<String?>(null) }
     var deviceUploadBlockId by rememberSaveable(post?.id) { mutableStateOf<String?>(null) }
-    var pendingDeviceImageUri by rememberSaveable(post?.id) { mutableStateOf<Uri?>(null) }
     var uploadingBlockImage by remember { mutableStateOf(false) }
     var mediaUploadError by remember { mutableStateOf<String?>(null) }
     var publishOverrideStatus by rememberSaveable(post?.id) { mutableStateOf<String?>(null) }
 
     val resolver = LocalContext.current.contentResolver
-    val deviceImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            pendingDeviceImageUri = uri
-        } else {
-            deviceUploadBlockId = null
-        }
-    }
+    val scope = rememberCoroutineScope()
 
     val syncBlocks = { nextBlocks: List<EditorBlock>, recordUndo: Boolean ->
         if (recordUndo) {
@@ -146,23 +140,24 @@ internal fun BlockEditorScreen(
         }
     }
 
-    LaunchedEffect(pendingDeviceImageUri, deviceUploadBlockId, mediaRepository) {
-        val uri = pendingDeviceImageUri ?: return@LaunchedEffect
-        val targetId = deviceUploadBlockId ?: return@LaunchedEffect
-        val repo = mediaRepository ?: return@LaunchedEffect
-        uploadingBlockImage = true
-        mediaUploadError = null
-        try {
-            val uploaded = withContext(Dispatchers.IO) { repo.upload(resolver.mediaUpload(uri)) }
-            applyPickedImageToBlock(targetId, uploaded)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            mediaUploadError = mediaErrorMessage(failure)
-        } finally {
-            uploadingBlockImage = false
-            pendingDeviceImageUri = null
-            deviceUploadBlockId = null
+    val deviceImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val targetId = deviceUploadBlockId
+        deviceUploadBlockId = null
+        val repo = mediaRepository
+        if (uri == null || targetId == null || repo == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            uploadingBlockImage = true
+            mediaUploadError = null
+            try {
+                val uploaded = withContext(Dispatchers.IO) { repo.upload(resolver.mediaUpload(uri)) }
+                applyPickedImageToBlock(targetId, uploaded)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                mediaUploadError = mediaErrorMessage(failure)
+            } finally {
+                uploadingBlockImage = false
+            }
         }
     }
 

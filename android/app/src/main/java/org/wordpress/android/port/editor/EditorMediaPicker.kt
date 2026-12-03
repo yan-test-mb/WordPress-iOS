@@ -188,10 +188,25 @@ internal fun FeaturedImageSection(
     var uploading by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
     var loadedItem by remember(featuredMediaId) { mutableStateOf<MediaItem?>(null) }
-    var pendingUploadUri by rememberSaveable { mutableStateOf<Uri?>(null) }
 
     val devicePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        pendingUploadUri = uri
+        val repo = mediaRepository ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            uploading = true
+            uploadError = null
+            try {
+                val uploaded = withContext(Dispatchers.IO) { repo.upload(resolver.mediaUpload(uri)) }
+                loadedItem = uploaded
+                onFeaturedMediaChange(uploaded.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                uploadError = mediaErrorMessage(failure)
+            } finally {
+                uploading = false
+            }
+        }
     }
 
     LaunchedEffect(featuredMediaId, mediaRepository) {
@@ -201,25 +216,6 @@ internal fun FeaturedImageSection(
             loadedItem = withContext(Dispatchers.IO) {
                 runCatching { mediaRepository.get(featuredMediaId) }.getOrNull()
             }
-        }
-    }
-
-    LaunchedEffect(pendingUploadUri, mediaRepository) {
-        val uri = pendingUploadUri ?: return@LaunchedEffect
-        val repo = mediaRepository ?: return@LaunchedEffect
-        uploading = true
-        uploadError = null
-        try {
-            val uploaded = withContext(Dispatchers.IO) { repo.upload(resolver.mediaUpload(uri)) }
-            loadedItem = uploaded
-            onFeaturedMediaChange(uploaded.id)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            uploadError = mediaErrorMessage(failure)
-        } finally {
-            uploading = false
-            pendingUploadUri = null
         }
     }
 
