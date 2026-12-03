@@ -69,7 +69,7 @@ class SiteSessionsTest {
 
     private fun session(id: String): SiteSession {
         val posts = object : Posts {
-            override fun list(page: Int): PostPage = error("Unexpected list")
+            override fun list(page: Int, search: String): PostPage = error("Unexpected list")
             override fun open(id: Long): Post = error("Unexpected open")
             override fun save(previous: Post?, title: String, body: String, status: String?): Post = error("Unexpected save")
         }

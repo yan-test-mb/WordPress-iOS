@@ -79,7 +79,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 @Composable
-internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToken: (() -> String)? = null) {
+internal fun ReaderScreen(
+    reader: ReaderViewModel,
+    close: () -> Unit,
+    accessToken: (() -> String)? = null,
+    onReblog: ((ReaderPost) -> Unit)? = null,
+) {
     val articleLocation = rememberSaveable(
         reader,
         saver = Saver(save = { reader.saveArticleLocation() ?: it.value }, restore = { mutableStateOf<Bundle?>(it) }),
@@ -123,7 +128,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
         HorizontalDivider()
         val article = state.article
         if (article != null) {
-            ReaderArticle(article, state, reader) { commentsPostKey = article.key }
+            ReaderArticle(article, state, reader, onReblog) { commentsPostKey = article.key }
         } else {
             ReaderFeedPicker(state.feed, state.followedTags.orEmpty(), reader::select)
             if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -221,7 +226,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                     }
                 }
                 items(state.posts, key = ReaderPost::key) { post ->
-                    ReaderCard(post, state, reader) { commentsPostKey = post.key }
+                    ReaderCard(post, state, reader, onReblog) { commentsPostKey = post.key }
                 }
                 if (state.next != null) {
                     item {
@@ -420,7 +425,13 @@ private fun ReaderFeedPicker(feed: ReaderFeed, followedTags: List<ReaderTag>, se
 }
 
 @Composable
-private fun ReaderCard(post: ReaderPost, state: ReaderState, reader: ReaderViewModel, showComments: () -> Unit) {
+private fun ReaderCard(
+    post: ReaderPost,
+    state: ReaderState,
+    reader: ReaderViewModel,
+    onReblog: ((ReaderPost) -> Unit)?,
+    showComments: () -> Unit,
+) {
     Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
         val site = post.readerSite
         ReaderSiteHeading(post, onClick = site?.let { { reader.openStream(ReaderFeed.Site(it)) } })
@@ -438,6 +449,9 @@ private fun ReaderCard(post: ReaderPost, state: ReaderState, reader: ReaderViewM
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
+            if (state.signedIn && !post.isPrivate && onReblog != null) {
+                TextButton({ onReblog(post) }, enabled = !state.updating) { Text("Reblog") }
+            }
             if (post.canReadComments) TextButton(showComments) { Text("Comments (${post.commentCount})") }
             if (state.signedIn && post.canLike) TextButton({ reader.toggleLike(post) }, enabled = !state.updating) {
                 Text(if (post.liked) "Unlike (${post.likeCount})" else "Like (${post.likeCount})")
@@ -507,7 +521,13 @@ private fun ReaderByline(post: ReaderPost, showTime: Boolean) {
 }
 
 @Composable
-private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderViewModel, showComments: () -> Unit) {
+private fun ReaderArticle(
+    post: ReaderPost,
+    state: ReaderState,
+    reader: ReaderViewModel,
+    onReblog: ((ReaderPost) -> Unit)?,
+    showComments: () -> Unit,
+) {
     val context = LocalContext.current
     val related by produceState(emptyList<ReaderRelatedPost>(), post.key, state.signedIn) {
         value = emptyList()
@@ -532,6 +552,9 @@ private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderVi
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
             val canUpdate = state.signedIn && !state.updating && !state.loadingArticle
+            if (state.signedIn && !post.isPrivate && onReblog != null) {
+                TextButton({ onReblog(post) }, enabled = canUpdate) { Text("Reblog") }
+            }
             if (post.canLike) TextButton({ reader.toggleLike(post) }, enabled = canUpdate) {
                 Text(if (post.liked) "Unlike (${post.likeCount})" else "Like (${post.likeCount})")
             }
