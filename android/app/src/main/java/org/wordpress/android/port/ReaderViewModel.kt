@@ -20,6 +20,7 @@ internal data class ReaderState(
     val posts: List<ReaderPost> = emptyList(),
     val sites: List<ReaderSite> = emptyList(),
     val lists: List<ReaderList> = emptyList(),
+    val interests: List<ReaderTag> = emptyList(),
     val followedTags: List<ReaderTag>? = null,
     val loadingTags: Boolean = false,
     val tagError: String? = null,
@@ -87,7 +88,8 @@ internal class ReaderViewModel(
     fun select(feed: ReaderFeed) {
         articleJob?.cancel()
         state = state.copy(
-            feed = feed, posts = emptyList(), sites = emptyList(), lists = emptyList(), next = null, article = null,
+            feed = feed, posts = emptyList(), sites = emptyList(), lists = emptyList(), interests = emptyList(),
+            next = null, article = null,
             error = null, offline = false, articleError = null, feedActionError = null, loadingArticle = false,
         )
         load()
@@ -97,7 +99,9 @@ internal class ReaderViewModel(
         if (more && (state.next == null || state.loading)) return
         feedJob?.cancel()
         val feed = state.feed
-        if (feed == ReaderFeed.TagPicker || feed is ReaderFeed.Tag) {
+        if (feed == ReaderFeed.TagPicker || feed is ReaderFeed.Tag || feed == ReaderFeed.Interests ||
+            feed == ReaderFeed.Discover || feed is ReaderFeed.DiscoverStream
+        ) {
             if (state.followedTags == null && !state.loadingTags) loadTags()
         }
         if (feed == ReaderFeed.TagPicker || feed == ReaderFeed.SearchPicker) {
@@ -121,7 +125,7 @@ internal class ReaderViewModel(
                 val posts = if (more) state.posts + page.posts else page.posts
                 val sites = if (more) state.sites + page.sites else page.sites
                 state = state.copy(loading = false, posts = posts.distinctBy(ReaderPost::key), sites = sites.distinct(),
-                    lists = page.lists, next = page.next)
+                    lists = page.lists, interests = page.interests, next = page.next)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

@@ -284,6 +284,13 @@ class ReaderApiTest {
         assertEquals("/rest/v1.2/read/list/alice/design/posts", server.takeRequest().requestUrl!!.encodedPath)
     }
 
+    @Test
+    fun interestsLoadFromTheDiscoverInterestCatalog() {
+        respond("""{"interests":[{"slug":"art","title":"Art"},{"slug":"","title":"Ignore"}]}""")
+        assertEquals(listOf(ReaderTag("art", "Art")), api.page(ReaderFeed.Interests, "test").interests)
+        assertEquals("/wpcom/v2/read/interests", server.takeRequest().requestUrl!!.encodedPath)
+    }
+
     private fun respond(body: String) = server.enqueue(MockResponse().setBody(body))
 
     private val article = """{"ID":125073,"site_ID":70135762,"site_name":"Longreads",

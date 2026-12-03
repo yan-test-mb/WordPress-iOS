@@ -66,6 +66,7 @@ class ReaderScreenTest {
                 "/wpcom/v2/read/streams/discover" ->
                     """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Example article",
                         "URL":"https://example.org","likes_enabled":true,"like_count":3}}]}"""
+                "/rest/v1.3/read/menu" -> "{}"
                 "/rest/v1.1/sites/2/posts/1/likes/new", "/rest/v1.1/sites/2/follows/new" -> "{}"
                 "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
                 "/wpcom/v2/read/saved/new" -> """{"saved":true,"key":{"blog_id":2,"post_id":1}}"""

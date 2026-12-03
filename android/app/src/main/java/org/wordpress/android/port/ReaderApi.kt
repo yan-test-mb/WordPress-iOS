@@ -27,10 +27,11 @@ internal sealed interface ReaderFeed {
     data class Site(val site: ReaderSite) : ReaderFeed
     data object Subscriptions : ReaderFeed
     data object Lists : ReaderFeed
+    data object Interests : ReaderFeed
     data class ListStream(val list: ReaderList) : ReaderFeed
 
     val requiresAccount: Boolean get() = this == Following || this == Liked || this == Saved ||
-        this == Subscriptions || this == Lists || this is ListStream
+        this == Subscriptions || this == Lists || this is ListStream || this == Interests
 }
 
 internal enum class ReaderDiscoverChannel(val label: String) {
@@ -195,6 +196,7 @@ internal data class ReaderPage(
     val next: String?,
     val sites: List<ReaderSite> = emptyList(),
     val lists: List<ReaderList> = emptyList(),
+    val interests: List<ReaderTag> = emptyList(),
 )
 
 internal data class ReaderTag(val slug: String, val title: String)
@@ -207,6 +209,13 @@ internal class ReaderApi(
 
     fun page(feed: ReaderFeed, token: String?, cursor: String? = null): ReaderPage {
         if (feed.requiresAccount && token.isNullOrBlank()) throw ReaderSignInRequired()
+        if (feed == ReaderFeed.Interests) {
+            val interests = call(root.newBuilder().addPathSegments("wpcom/v2/read/interests").build(), token)
+                .getJSONArray("interests").readerObjects()
+                .map { ReaderTag(it.string("slug"), it.string("title")) }
+                .filter { it.slug.isNotBlank() }.distinctBy(ReaderTag::slug)
+            return ReaderPage(emptyList(), null, interests = interests)
+        }
         if (feed == ReaderFeed.Lists) {
             val subscribed = subscribedTopics(checkNotNull(token))
             val lists = subscribed.keys().asSequence().mapNotNull { subscribed.optJSONObject(it) }
@@ -236,7 +245,8 @@ internal class ReaderApi(
                 ReaderDiscoverChannel.FirstPosts -> "wpcom/v2/read/streams/first-posts" to null
                 ReaderDiscoverChannel.DailyPrompts -> "rest/v1.2/read/tags" to tagSlug
             }
-            ReaderFeed.TagPicker, ReaderFeed.SearchPicker, ReaderFeed.Lists -> error("No Reader stream selected.")
+            ReaderFeed.TagPicker, ReaderFeed.SearchPicker, ReaderFeed.Lists, ReaderFeed.Interests ->
+                error("No Reader stream selected.")
         }
         val url = root.newBuilder().addPathSegments(path).apply {
             if (tag != null) addPathSegment(tag).addPathSegment("posts")

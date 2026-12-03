@@ -110,7 +110,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
         if (article != null) {
             ReaderArticle(article, state, reader)
         } else {
-            ReaderFeedPicker(state.feed, reader::select)
+            ReaderFeedPicker(state.feed, state.followedTags.orEmpty(), reader::select)
             if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(state = feedScroll, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 state.feedActionError?.let { error ->
@@ -122,7 +122,9 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                     }
                 } else if (state.error != null) {
                     item { Text(state.error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-                } else if (!state.loading && state.posts.isEmpty() && state.sites.isEmpty() && state.lists.isEmpty()) {
+                } else if (!state.loading && state.posts.isEmpty() && state.sites.isEmpty() && state.lists.isEmpty() &&
+                    state.interests.isEmpty()
+                ) {
                     item {
                         Text(
                             when (state.feed) {
@@ -135,6 +137,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                                 is ReaderFeed.Search -> "No search results."
                                 ReaderFeed.Subscriptions -> "You haven’t subscribed to any sites yet."
                                 ReaderFeed.Lists -> "No Reader lists."
+                                ReaderFeed.Interests -> "No interests found."
                                 else -> "No articles found."
                             },
                             Modifier.padding(16.dp),
@@ -156,7 +159,22 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                         Text(readerText(list.title).ifBlank { list.slug })
                     }
                 }
-                if (state.signedIn && (state.feed == ReaderFeed.TagPicker || state.feed is ReaderFeed.Tag)) {
+                if (state.feed == ReaderFeed.Interests) {
+                    items(state.interests, key = ReaderTag::slug) { interest ->
+                        val followed = state.followedTags?.any { it.slug == interest.slug } == true
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton({ reader.select(ReaderFeed.Tag(interest.slug)) }, Modifier.weight(1f)) {
+                                Text(readerText(interest.title).ifBlank { interest.slug })
+                            }
+                            TextButton({ reader.toggleTag(interest) }, enabled = !state.loadingTags && state.followedTags != null) {
+                                Text(if (followed) "Unfollow" else "Follow")
+                            }
+                        }
+                    }
+                }
+                if (state.signedIn && (state.feed == ReaderFeed.TagPicker || state.feed is ReaderFeed.Tag ||
+                        state.feed == ReaderFeed.Interests)
+                ) {
                     if (state.loadingTags) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     state.tagError?.let { error ->
                         item {
@@ -173,7 +191,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                                 Text(if (followed) "Unfollow tag" else "Follow tag")
                             }
                         }
-                    } else if (tag == null && !followedTags.isNullOrEmpty()) {
+                    } else if (state.feed == ReaderFeed.TagPicker && !followedTags.isNullOrEmpty()) {
                         item { Text("Followed tags", Modifier.padding(horizontal = 16.dp)) }
                         items(followedTags, key = { "tag:${it.slug}" }) { followed ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -203,10 +221,10 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
 }
 
 @Composable
-private fun ReaderFeedPicker(feed: ReaderFeed, select: (ReaderFeed) -> Unit) {
+private fun ReaderFeedPicker(feed: ReaderFeed, followedTags: List<ReaderTag>, select: (ReaderFeed) -> Unit) {
     val showTags = feed == ReaderFeed.TagPicker || feed is ReaderFeed.Tag
     val showSearch = feed == ReaderFeed.SearchPicker || feed is ReaderFeed.Search
-    val showDiscover = feed == ReaderFeed.Discover || feed is ReaderFeed.DiscoverStream
+    val showDiscover = feed == ReaderFeed.Discover || feed is ReaderFeed.DiscoverStream || feed == ReaderFeed.Interests
     var tag by rememberSaveable { mutableStateOf((feed as? ReaderFeed.Tag)?.slug.orEmpty()) }
     var query by rememberSaveable { mutableStateOf((feed as? ReaderFeed.Search)?.query.orEmpty()) }
     var searchSites by rememberSaveable { mutableStateOf((feed as? ReaderFeed.Search)?.sites == true) }
@@ -234,6 +252,10 @@ private fun ReaderFeedPicker(feed: ReaderFeed, select: (ReaderFeed) -> Unit) {
             for (channel in ReaderDiscoverChannel.entries) {
                 val stream = ReaderFeed.DiscoverStream(channel)
                 FilterChip(feed == stream, { select(stream) }, { Text(channel.label) })
+            }
+            FilterChip(feed == ReaderFeed.Interests, { select(ReaderFeed.Interests) }, { Text("Interests") })
+            for (tag in followedTags.filterNot { it.slug == "dailyprompt" }) {
+                FilterChip(false, { select(ReaderFeed.Tag(tag.slug)) }, { Text(readerText(tag.title).ifBlank { tag.slug }) })
             }
         }
     }
