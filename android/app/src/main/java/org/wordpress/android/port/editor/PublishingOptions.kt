@@ -48,6 +48,7 @@ data class PostSettingsDraft(
     val allowComments: Boolean = true,
     val allowPings: Boolean = true,
     val password: String = "",
+    val featuredMediaId: Long = 0L,
 ) {
     fun parsedScheduledInstant(): Instant? {
         val trimmed = scheduledDateGmt.trim()
@@ -122,6 +123,7 @@ data class PostSettingsDraft(
                 allowComments = post.commentStatus != "closed",
                 allowPings = post.pingStatus != "closed",
                 password = post.password,
+                featuredMediaId = post.featuredMediaId,
             )
         }
     }
