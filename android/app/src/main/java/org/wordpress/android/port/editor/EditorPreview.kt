@@ -96,7 +96,7 @@ fun EditorPreview(title: String, summary: String, html: String, onClose: () -> U
                 }
                 HorizontalDivider()
                 TextButton(onClick = onClose, modifier = Modifier.padding(8.dp).align(Alignment.End)) {
-                    Text("Close")
+                    Text("Dismiss")
                 }
             }
         }

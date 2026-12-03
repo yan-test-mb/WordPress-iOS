@@ -24,8 +24,12 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -85,9 +89,47 @@ class PostPreviewUiTest {
         val mobileHeight = heading.fetchSemanticsNode().boundsInRoot.height
         assertTrue("desktop scales the page down", desktopHeight < mobileHeight)
 
-        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Desktop").performClick()
+        compose.activityRule.scenario.recreate()
+        waitForDescription("Desktop preview")
+        heading.assertIsDisplayed()
+
+        compose.onNodeWithText("Dismiss").performClick()
         waitFor("More")
-        assertTrue(compose.onAllNodesWithContentDescription("Mobile preview").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithContentDescription("Desktop preview").fetchSemanticsNodes().isEmpty())
+
+        hideKeyboard()
+        compose.onNodeWithText("More").performTouchInput { click() }
+        waitFor("Preview")
+        compose.onNodeWithText("Preview").performClick()
+        waitForDescription("Mobile preview")
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription("Mobile preview").fetchSemanticsNodes().isEmpty()
+        }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText("Discard unsaved changes?").fetchSemanticsNodes().isEmpty())
+        compose.onNode(hasSetTextAction() and hasText("Editor preview")).assertIsDisplayed()
+    }
+
+    private fun waitForDescription(description: String) {
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun hideKeyboard() {
+        compose.waitForIdle()
+        val ime = WindowInsetsCompat.Type.ime()
+        compose.activityRule.scenario.onActivity { activity ->
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(ime)
+        }
+        compose.waitUntil(5_000) {
+            compose.runOnUiThread {
+                val decor = compose.activity.window.decorView
+                decor.hasWindowFocus() && ViewCompat.getRootWindowInsets(decor)?.isVisible(ime) == false
+            }
+        }
     }
 
     @Test
