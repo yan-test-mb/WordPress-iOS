@@ -1,6 +1,8 @@
 package org.wordpress.android.port
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -13,6 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +27,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -219,6 +224,7 @@ private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderVi
                 Text(if (state.isSaved(post)) "Remove save" else "Save")
             }
             if (webUrl(post.url)) TextButton({ openReaderLink(context, post.url) }) { Text("Open original") }
+            if (webUrl(post.url)) ReaderSharing(context, post)
         }
         if (!state.signedIn && (post.canLike || post.canFollow)) {
             Text("Sign in to WordPress.com to like or follow.", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
@@ -231,6 +237,25 @@ private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderVi
         val content = post.articleHtml
         if (content.isNotBlank()) ReaderArticleBody(post, content, Modifier.fillMaxWidth().weight(1f))
         else if (!state.loadingArticle) Text("No article content is available.", Modifier.padding(16.dp))
+    }
+}
+
+@Composable
+private fun ReaderSharing(context: Context, post: ReaderPost) {
+    var menuOpen by rememberSaveable(post.key) { mutableStateOf(false) }
+    TextButton({
+        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, post.url)
+        context.startActivity(Intent.createChooser(share, null))
+    }) { Text("Share") }
+    Box {
+        TextButton({ menuOpen = true }) { Text("More") }
+        DropdownMenu(menuOpen, { menuOpen = false }) {
+            DropdownMenuItem(text = { Text("Copy link") }, onClick = {
+                context.getSystemService(ClipboardManager::class.java)
+                    ?.setPrimaryClip(ClipData.newPlainText("Article link", post.url))
+                menuOpen = false
+            })
+        }
     }
 }
 
