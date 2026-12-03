@@ -303,7 +303,13 @@ internal fun WordPressApp(
                             Screen.Stats -> StatsScreen(posting.statsSource, posting::back, posting::reconnectFromStats)
                             Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit, clockPreference)
                             Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
-                                BlockEditorScreen(state.current, state.busy, posting::back, posting::save)
+                                BlockEditorScreen(
+                                    post = state.current,
+                                    busy = state.busy,
+                                    back = posting::back,
+                                    save = posting::save,
+                                    mediaRepository = posting.currentMediaRepository(),
+                                )
                             }
                         }
                     }

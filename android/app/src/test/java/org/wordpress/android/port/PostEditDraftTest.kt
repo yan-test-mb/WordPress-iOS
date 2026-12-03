@@ -24,6 +24,7 @@ class PostEditDraftTest {
                 allowComments = false,
                 allowPings = false,
                 password = "secret",
+                featuredMediaId = 42L,
             ),
         )
         val saver = postEditDraftSaver(7L)

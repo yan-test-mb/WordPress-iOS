@@ -222,4 +222,43 @@ class GutenbergBlocksTest {
         assertEquals(orderedList, GutenbergCodec.transform(orderedList, BlockType.LIST))
         assertEquals(quote, GutenbergCodec.transform(quote, BlockType.QUOTE))
     }
+
+    @Test
+    fun preservesSingleNewlineAndCustomBlockSeparatorsByteForByte() {
+        val singleNewlineHtml =
+            "<!-- wp:paragraph -->\n<p>First</p>\n<!-- /wp:paragraph -->\n" +
+                "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Second</h2>\n<!-- /wp:heading -->\n" +
+                "<!-- wp:paragraph -->\n<p>Third</p>\n<!-- /wp:paragraph -->\n"
+
+        val parsed = GutenbergCodec.parse(singleNewlineHtml)
+        assertEquals(3, parsed.size)
+        assertEquals(singleNewlineHtml, GutenbergCodec.serialize(parsed))
+
+        // Editing the first block preserves the single-newline separator between untouched blocks
+        val editedFirst = (parsed[0] as EditorBlock.Paragraph).copy(text = "Updated first", originalRaw = null)
+        val reserialized = GutenbergCodec.serialize(listOf(editedFirst, parsed[1], parsed[2]))
+        assertEquals(
+            "<!-- wp:paragraph -->\n<p>Updated first</p>\n<!-- /wp:paragraph -->\n" +
+                "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Second</h2>\n<!-- /wp:heading -->\n" +
+                "<!-- wp:paragraph -->\n<p>Third</p>\n<!-- /wp:paragraph -->\n",
+            reserialized,
+        )
+    }
+
+    @Test
+    fun serializesPickedMediaImageBlockWithIdAltAndCaption() {
+        val image = EditorBlock.Image(
+            id = "img-1",
+            mediaId = 77L,
+            url = "https://example.com/wp-content/uploads/cat.jpg",
+            alt = "Sleeping cat",
+            caption = "Afternoon nap",
+        )
+        val html = GutenbergCodec.serialize(listOf(image))
+        assertTrue(html.contains("<!-- wp:image {\"id\":77} -->"))
+        assertTrue(html.contains("src=\"https://example.com/wp-content/uploads/cat.jpg\""))
+        assertTrue(html.contains("alt=\"Sleeping cat\""))
+        assertTrue(html.contains("class=\"wp-image-77\""))
+        assertTrue(html.contains("<figcaption class=\"wp-element-caption\">Afternoon nap</figcaption>"))
+    }
 }

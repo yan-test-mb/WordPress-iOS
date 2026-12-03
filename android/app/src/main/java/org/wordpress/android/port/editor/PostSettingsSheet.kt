@@ -32,11 +32,13 @@ import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import org.wordpress.android.port.MediaRepository
 import org.wordpress.android.port.postSettingsDraftSaver
 
 @Composable
 internal fun PostSettingsDialog(
     initial: PostSettingsDraft,
+    mediaRepository: MediaRepository? = null,
     onApply: (PostSettingsDraft) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -78,6 +80,14 @@ internal fun PostSettingsDialog(
                         )
                     }
                 }
+
+                HorizontalDivider()
+
+                FeaturedImageSection(
+                    featuredMediaId = draft.featuredMediaId,
+                    mediaRepository = mediaRepository,
+                    onFeaturedMediaChange = { draft = draft.copy(featuredMediaId = it) },
+                )
 
                 HorizontalDivider()
 
@@ -216,6 +226,8 @@ internal fun PostSettingsDialog(
 @Composable
 internal fun PrepublishingDialog(
     settings: PostSettingsDraft,
+    mediaRepository: MediaRepository? = null,
+    onFeaturedMediaChange: (Long) -> Unit = {},
     onEditSettings: () -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
@@ -238,7 +250,10 @@ internal fun PrepublishingDialog(
         onDismissRequest = onDismiss,
         title = { Text(heading, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 SummaryRow("Status", PostStatusOption.fromApi(settings.status).label)
                 SummaryRow("Visibility", settings.visibilityLabel())
                 SummaryRow("Publish date", settings.timingLabel())
@@ -251,6 +266,12 @@ internal fun PrepublishingDialog(
                 if (settings.sticky) {
                     SummaryRow("Sticky", "Pinned to top")
                 }
+                HorizontalDivider()
+                FeaturedImageSection(
+                    featuredMediaId = settings.featuredMediaId,
+                    mediaRepository = mediaRepository,
+                    onFeaturedMediaChange = onFeaturedMediaChange,
+                )
                 if (validationError != null) {
                     Spacer(Modifier.height(4.dp))
                     Text(
