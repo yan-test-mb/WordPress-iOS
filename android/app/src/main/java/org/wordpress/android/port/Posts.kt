@@ -2,6 +2,8 @@ package org.wordpress.android.port
 
 import android.content.SharedPreferences
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -21,7 +23,17 @@ data class Post(
     val commentStatus: String = "open",
     val pingStatus: String = "open",
     val password: String = "",
-)
+    val siteDate: LocalDateTime? = null,
+) {
+    val isScheduled: Boolean get() = status == "future"
+}
+
+internal fun List<Post>.withScheduledPostsInOrder(): List<Post> {
+    val scheduled = filter(Post::isScheduled)
+        .sortedWith(compareBy(nullsLast<Instant>()) { it.dateGmt ?: it.siteDate?.toInstant(ZoneOffset.UTC) })
+        .iterator()
+    return map { if (it.isScheduled) scheduled.next() else it }
+}
 
 data class PostSaveOptions(
     val status: String? = null,
