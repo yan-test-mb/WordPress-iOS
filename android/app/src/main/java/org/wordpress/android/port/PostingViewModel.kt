@@ -45,7 +45,7 @@ data class PostingState(
     val error: String? = null,
     val conflict: PostConflict? = null,
     val postConflicts: Map<Long, PostConflict> = emptyMap(),
-    val showPublishSuccess: Boolean = false,
+    val publishedPost: Post? = null,
 ) {
     val isDemo: Boolean get() = site?.id == DemoSite.id
 }
@@ -624,7 +624,7 @@ class PostingViewModel internal constructor(
             update = { (saved, conflict) ->
                 showPost(saved, previous?.id ?: saved.id)
                 if (saved.status == "publish" && previous?.status != "publish" && !saved.hasOfflineChanges && conflict == null) {
-                    state = state.copy(showPublishSuccess = true)
+                    state = state.copy(screen = Screen.Posts, current = null, publishedPost = saved)
                 }
                 updateConflict(previous?.id ?: saved.id, saved, conflict)
             },
@@ -634,12 +634,12 @@ class PostingViewModel internal constructor(
     private fun showPost(post: Post, previousId: Long) {
         state = state.copy(
             screen = Screen.Preview, current = post, posts = updatedPosts(post, previousId),
-            demoCreationToken = null, showPublishSuccess = false,
+            demoCreationToken = null, publishedPost = null,
         )
     }
 
     fun dismissPublishSuccess() {
-        state = state.copy(showPublishSuccess = false)
+        state = state.copy(publishedPost = null)
     }
 
     private fun updatedPosts(post: Post, previousId: Long): List<Post> {

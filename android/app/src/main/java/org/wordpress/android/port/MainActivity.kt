@@ -56,6 +56,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -192,6 +196,18 @@ internal fun WordPressApp(
     val state = posting.state
     val clockPreference = rememberClockPreference()
     var showNotifications by rememberSaveable { mutableStateOf(false) }
+    var showPublishedActions by rememberSaveable { mutableStateOf(false) }
+    val publishNotice = remember { SnackbarHostState() }
+    val publishedPost = state.publishedPost.takeIf { state.screen == Screen.Posts && !showNotifications }
+    LaunchedEffect(publishedPost, showPublishedActions) {
+        if (publishedPost != null && !showPublishedActions) {
+            val result = publishNotice.showSnackbar("Post published", actionLabel = "View", withDismissAction = true)
+            if (result == SnackbarResult.ActionPerformed) showPublishedActions = true
+            else posting.dismissPublishSuccess()
+        } else if (publishedPost == null) {
+            showPublishedActions = false
+        }
+    }
     val fromSites = state.screen == Screen.Sites
     val inNotifications = showNotifications && (state.screen == Screen.Posts || fromSites && state.signedInToWordPressCom)
     val demoNotifications = !fromSites && state.isDemo
@@ -272,13 +288,27 @@ internal fun WordPressApp(
                         }
                     }
                 }
+                SnackbarHost(publishNotice, Modifier.align(Alignment.BottomCenter).padding(16.dp)) { data ->
+                    Snackbar(
+                        action = { TextButton(onClick = data::performAction) { Text("View") } },
+                        dismissAction = { TextButton(onClick = data::dismiss) { Text("Dismiss") } },
+                    ) {
+                        Column {
+                            Text(data.visuals.message)
+                            publishedPost?.let { Text(it.titleForDisplay()) }
+                        }
+                    }
+                }
             }
         }
         state.conflict?.let {
             ResolvePostConflict(it, state.busy, state.error, posting::cancelConflict, posting::resolveConflict)
         }
-        if (state.screen == Screen.Preview && state.showPublishSuccess) {
-            state.current?.let { PublishedPostNotice(it, posting::dismissPublishSuccess) }
+        if (publishedPost != null && showPublishedActions) {
+            PublishedPostNotice(publishedPost, viewInApp = { posting.open(publishedPost.id) }) {
+                posting.dismissPublishSuccess()
+                showPublishedActions = false
+            }
         }
     }
 }
@@ -620,7 +650,7 @@ private fun PostSyncActions(post: Post, conflicted: Boolean, busy: Boolean, retr
 }
 
 @Composable
-private fun PublishedPostNotice(post: Post, dismiss: () -> Unit) {
+private fun PublishedPostNotice(post: Post, viewInApp: () -> Unit, dismiss: () -> Unit) {
     val context = LocalContext.current
     val link = post.link.toUri().takeIf { it.scheme in setOf("http", "https") && !it.host.isNullOrBlank() }
     AlertDialog(
@@ -628,13 +658,16 @@ private fun PublishedPostNotice(post: Post, dismiss: () -> Unit) {
         title = { Text("Post published!") },
         text = {
             Column {
+                Text(post.titleForDisplay())
                 TextButton(onClick = {
                     dismiss()
-                    if (link != null) {
+                    if (link == null) {
+                        viewInApp()
+                    } else {
                         try {
                             context.startActivity(Intent(Intent.ACTION_VIEW, link))
                         } catch (_: ActivityNotFoundException) {
-                            // The app preview remains open.
+                            viewInApp()
                         }
                     }
                 }) { Text("View post") }
