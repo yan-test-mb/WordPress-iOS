@@ -328,7 +328,7 @@ class WordPressPostsTest {
             reply(request, 200, "[]")
         }
 
-        val credentials = SelfHostedCredentials("https://example.org/blog/?rest_route=/", "writer", "abcd efgh")
+        val credentials = SelfHostedCredentials("https://example.org/blog/?rest_route=/", "writer", "abcd efgh", canCreatePost = false)
         val posts = WordPressPosts.restore(credentials, transport)
         assertTrue(requests.isEmpty())
 
@@ -336,6 +336,7 @@ class WordPressPostsTest {
         val request = requests.single()
         assertEquals("/blog/", request.url.encodedPath)
         assertEquals("/wp/v2/posts", request.url.queryParameter("rest_route"))
+        assertEquals("publish", request.url.queryParameter("status"))
         assertEquals(Credentials.basic("writer", "abcdefgh"), request.header("Authorization"))
     }
 

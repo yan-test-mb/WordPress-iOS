@@ -30,9 +30,10 @@ class WordPressPosts private constructor(
 
     val siteLabel: String get() = site.host
     val siteAddress: String get() = site.toString()
+    internal val canCreatePost: Boolean get() = listStatus == "any"
 
     internal fun credentials(password: String): SelfHostedCredentials =
-        SelfHostedCredentials(root.toString(), checkNotNull(selfHostedUsername), password)
+        SelfHostedCredentials(root.toString(), checkNotNull(selfHostedUsername), password, canCreatePost)
 
     internal fun siteMetadata(): SiteMetadata {
         var canManageSite = true
@@ -210,7 +211,7 @@ class WordPressPosts private constructor(
         internal fun forWordPressCom(site: SiteSummary, token: String, client: OkHttpClient): WordPressPosts =
             WordPressPosts(
                 WordPressComOAuth.api, WordPressComOAuth.api, "Bearer $token", client, checkNotNull(site.wordpressComId),
-                listStatus = if (site.canCreatePost) "any" else "publish",
+                listStatus = postListStatus(site.canCreatePost),
             )
 
         fun connect(site: String, username: String, password: String, client: OkHttpClient = OkHttpClient()): WordPressPosts {
@@ -225,10 +226,14 @@ class WordPressPosts private constructor(
                     val account = JSONObject(posts.request("users/me", "context" to "edit").body)
                     account.getLong("id")
                     val canonicalLogin = account.optString("username")
-                    if ('@' in login && canonicalLogin.isNotBlank() && ':' !in canonicalLogin && canonicalLogin != login) {
-                        return WordPressPosts(posts.site, root, authorization(canonicalLogin, password), noRedirects, selfHostedUsername = canonicalLogin)
-                    }
-                    return posts
+                    val authenticatedLogin = if ('@' in login && canonicalLogin.isNotBlank() && ':' !in canonicalLogin) {
+                        canonicalLogin
+                    } else login
+                    val canEditPosts = account.optJSONObject("capabilities")?.optBoolean("edit_posts") != false
+                    return WordPressPosts(
+                        posts.site, root, authorization(authenticatedLogin, password), noRedirects,
+                        listStatus = postListStatus(canEditPosts), selfHostedUsername = authenticatedLogin,
+                    )
                 } catch (error: WordPressRequestException) {
                     if (error.status != 404 || index == roots.lastIndex) throw error
                 } catch (_: JSONException) {
@@ -242,9 +247,12 @@ class WordPressPosts private constructor(
             requireSiteUrl(credentials.siteRoot).let { root ->
                 WordPressPosts(
                     siteAddress(root), root, authorization(credentials.username, credentials.password),
-                    noRedirects(client), selfHostedUsername = credentials.username,
+                    noRedirects(client), listStatus = postListStatus(credentials.canCreatePost),
+                    selfHostedUsername = credentials.username,
                 )
             }
+
+        private fun postListStatus(canEditPosts: Boolean): String = if (canEditPosts) "any" else "publish"
 
         private fun authorization(username: String, password: String): String {
             require(username.isNotBlank() && ':' !in username) { "Enter a WordPress username without a colon." }

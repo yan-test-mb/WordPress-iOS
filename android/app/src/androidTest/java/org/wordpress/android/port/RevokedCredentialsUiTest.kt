@@ -40,12 +40,17 @@ class RevokedCredentialsUiTest {
         val subscriber = request.header("Authorization") == Credentials.basic("subscriber", "test-password")
         val rejected = revoked.get() && oldPassword
         val (status, body) = when (request.url.encodedPath) {
-            "/wp-json/wp/v2/users/me" -> 200 to
-                """{"id":1,"username":"subscriber","name":"Subscriber","email":"subscriber@example.org"}"""
+            "/wp-json/wp/v2/users/me" -> 200 to if (subscriber) {
+                """{"id":1,"username":"subscriber","name":"Subscriber","email":"subscriber@example.org","capabilities":{"read":true}}"""
+            } else """{"id":1}"""
             "/wp-json/wp/v2/settings" -> if (subscriber) 403 to "{}" else 200 to """{"title":"Self-hosted site"}"""
             "/wp-json/" -> 200 to """{"name":"Self-hosted site"}"""
             "/wp-json/wp/v2/posts" -> if (subscriber) {
-                400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":403}}}}}"""
+                if (request.url.queryParameter("status") == "publish") {
+                    200 to """[{"id":1,"status":"publish","title":{"rendered":"Published post"},"content":{"rendered":"Hello"}}]"""
+                } else {
+                    400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":403}}}}}"""
+                }
             } else if (rejected) {
                 400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
             } else {
@@ -70,6 +75,16 @@ class RevokedCredentialsUiTest {
         compose.onNodeWithText("Account settings").performClick()
         waitFor("Display name")
         compose.onNodeWithText("subscriber@example.org").assertIsDisplayed()
+    }
+
+    @Test
+    fun subscriberSeesPublishedPostsWithoutANewPostAction() {
+        setUpSelfHostedApp()
+        connect("test-password", username = "subscriber")
+        openPosts()
+        waitFor("Published post")
+        compose.onNodeWithText("New post").assertDoesNotExist()
+        check(selfHostedSession.read()?.canCreatePost == false)
     }
 
     @Test
