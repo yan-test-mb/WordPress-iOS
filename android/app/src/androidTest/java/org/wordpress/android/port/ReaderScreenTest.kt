@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Point
 import android.os.Build
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -12,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,9 +22,11 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,6 +35,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -42,18 +47,25 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import java.io.IOException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -64,6 +76,50 @@ class ReaderScreenTest {
     @After
     fun closeReader() {
         if (::reader.isInitialized) reader.viewModelScope.cancel()
+    }
+
+    @Test
+    fun tappingAnArticlePhotoOpensTheGalleryAtThatPhotoAndCanDismissIt() {
+        val restoration = StateRestorationTester(compose)
+        val article = """{"ID":1,"site_ID":2,"title":"Photo article","URL":"https://example.org/article/",
+            "content":"<figure class='wp-block-gallery'><img src='/first.jpg' alt='First photo' width='120' height='70'><br><img src='/second.jpg' alt='Second photo' width='120' height='70'></figure>"}"""
+        launchReader(restoration = restoration) { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$article}]}"""
+                "/rest/v1.2/read/sites/2/posts/1/" -> article
+                else -> """{"posts":[]}"""
+            }
+        }
+        waitFor("Photo article")
+        compose.onNodeWithText("Photo article").performClick()
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        fun tapSecondPhoto() {
+            lateinit var photo: UiObject2
+            compose.waitUntil(10_000) {
+                val image = device.findObject(By.desc("Second photo")) ?: device.findObject(By.text("Second photo"))
+                if (image != null) photo = image
+                image != null
+            }
+            photo.click()
+        }
+        tapSecondPhoto()
+        val close = compose.onNodeWithContentDescription("Close viewer")
+        close.assertIsDisplayed()
+        compose.onNodeWithText("2 / 2").assertIsDisplayed()
+        device.swipe(device.displayWidth / 5, device.displayHeight / 2, device.displayWidth * 4 / 5, device.displayHeight / 2, 30)
+        waitFor("1 / 2")
+        restoration.emulateSavedInstanceStateRestore()
+        waitFor("1 / 2")
+        val dialog = compose.onNode(isDialog())
+        dialog.performTouchInput { swipe(center, center + Offset(0f, height * 0.05f), durationMillis = 400) }
+        close.assertIsDisplayed()
+        dialog.performTouchInput { swipe(center, center + Offset(0f, height * 0.3f), durationMillis = 120) }
+        close.assertDoesNotExist()
+        compose.onNodeWithText("Photo article").assertIsDisplayed()
+        tapSecondPhoto()
+        close.performClick()
+        close.assertDoesNotExist()
+        compose.onNodeWithText("Photo article").assertIsDisplayed()
     }
 
     @Test
@@ -236,7 +292,7 @@ class ReaderScreenTest {
         val parentScrollY = openRelatedFromBottomOfParent()
         compose.onNodeWithText("Back").performClick()
         waitFor("Parent article")
-        compose.waitUntil(10_000) {
+        compose.waitUntil("parent WebView restores scrollY=$parentScrollY", 10_000) {
             compose.runOnUiThread { currentWebView()?.scrollY == parentScrollY }
         }
     }
@@ -245,17 +301,45 @@ class ReaderScreenTest {
     fun reopeningArticleAfterLeavingItsRelatedChainStartsAtTheTop() {
         launchRelatedArticles()
         compose.onNodeWithText("Example site").performClick()
-        openRelatedFromBottomOfParent()
+        waitForSiteArticleFeed()
+        waitFor("Site parent article")
+        compose.onNodeWithText("Site parent article").performScrollTo().performClick()
+        val parent = compose.runOnIdle { checkNotNull(reader.state.article) }
+        compose.waitUntil(10_000) {
+            compose.runOnUiThread {
+                currentWebView()?.let { webView ->
+                    if (reader.articleScroll(parent).first > 0 && webView.scrollY > 0) true
+                    else {
+                        webView.pageDown(true)
+                        false
+                    }
+                } ?: false
+            }
+        }
+        val previousScrollY = compose.runOnIdle { reader.articleScroll(parent).first }
+        assertTrue(previousScrollY > 0)
+        val related = runBlocking { reader.relatedPosts(parent).single().post }
+        compose.runOnIdle { reader.openRelated(related) }
+        compose.onNodeWithText("Related article").assertIsDisplayed()
 
         compose.onNodeWithText("Example site").performClick()
-        waitFor("Parent article")
-        compose.onNodeWithText("Parent article").performClick()
+        waitForSiteArticleFeed()
+        compose.onNodeWithText("Site parent article").performScrollTo().performClick()
 
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         compose.waitUntil(10_000) {
-            device.findObject(By.text("Long article"))?.visibleBounds?.height()?.let { it > 0 } == true
+            device.findObject(By.text("Long article"))?.visibleBounds?.height()?.let { it > 0 } == true &&
+                compose.runOnUiThread { currentWebView()?.canScrollVertically(1) == true }
         }
         assertEquals(0, compose.runOnUiThread { checkNotNull(currentWebView()).scrollY })
+    }
+
+    private fun waitForSiteArticleFeed() {
+        compose.waitUntil(10_000) {
+            compose.runOnIdle {
+                reader.state.feed is ReaderFeed.Site && reader.state.article == null && !reader.state.loading
+            }
+        }
     }
 
     private fun launchRelatedArticles() {
@@ -264,7 +348,7 @@ class ReaderScreenTest {
         launchReader { path ->
             when (path) {
                 "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$article}]}"""
-                "/rest/v1.2/read/sites/2/posts" -> """{"posts":[$article]}"""
+                "/rest/v1.2/read/sites/2/posts" -> """{"posts":[${article.replace("Parent article", "Site parent article")}]}"""
                 "/rest/v1.2/read/site/2/post/1/related" -> """{"posts":[$related]}"""
                 else -> """{"posts":[]}"""
             }
@@ -274,19 +358,65 @@ class ReaderScreenTest {
 
     private fun openRelatedFromBottomOfParent(): Int {
         waitFor("Parent article")
-        compose.onNodeWithText("Parent article").performClick()
+        compose.onNodeWithText("Parent article").performScrollTo().performClick()
+        val parent = compose.runOnIdle { checkNotNull(reader.state.article) }
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        lateinit var relatedLink: UiObject2
-        compose.waitUntil(10_000) {
-            compose.runOnUiThread { currentWebView()?.pageDown(true) }
-            val link = device.findObject(By.descContains("Related article")) ?: device.findObject(By.text("Related article"))
-            if (link != null && link.visibleBounds.height() > 0) relatedLink = link
-            link != null && link.visibleBounds.height() > 0
+        lateinit var linkPoint: Point
+        var parentScrollY = 0
+        compose.waitUntil("related footer link is visible and the parent scroll position is saved", 10_000) {
+            val view = compose.runOnUiThread { currentWebView() } ?: return@waitUntil false
+            val point = webTargetPoint(view, "footer a.reader-related") ?: return@waitUntil false
+            val savedScrollY = compose.runOnUiThread {
+                view.scrollY.takeIf { currentWebView() === view && it == reader.articleScroll(parent).first } ?: 0
+            }
+            if (savedScrollY > 0) {
+                linkPoint = point
+                parentScrollY = savedScrollY
+            }
+            savedScrollY > 0
         }
-        val parentScrollY = compose.runOnUiThread { checkNotNull(currentWebView()).scrollY }
-        relatedLink.click()
-        waitFor("Related article")
+        assertTrue(device.click(linkPoint.x, linkPoint.y))
+        compose.waitUntil("footer tap opens the related article", 10_000) {
+            compose.runOnIdle { reader.state.article?.id == 3L }
+        }
+        compose.onNodeWithText("Related article").assertIsDisplayed()
         return parentScrollY
+    }
+
+    private fun webTargetPoint(view: WebView, selector: String): Point? {
+        val result = CompletableFuture<String>()
+        val javascriptWasEnabled = compose.runOnUiThread {
+            view.settings.javaScriptEnabled.also {
+                view.settings.javaScriptEnabled = true
+                view.evaluateJavascript(
+                    """(() => {
+                        const target = document.querySelector(${JSONObject.quote(selector)});
+                        if (!target) return null;
+                        target.scrollIntoView({block: 'center'});
+                        const {left, top, width, height} = target.getBoundingClientRect();
+                        const x = left + width / 2, y = top + height / 2;
+                        return target.contains(document.elementFromPoint(x, y)) ? [x, y, innerWidth] : null;
+                    })()""",
+                ) { value -> result.complete(value) }
+            }
+        }
+        val coordinates = try {
+            result.get(1, TimeUnit.SECONDS)
+        } catch (_: TimeoutException) {
+            return null
+        } finally {
+            compose.runOnUiThread {
+                if (view.isAttachedToWindow) view.settings.javaScriptEnabled = javascriptWasEnabled
+            }
+        }
+        if (coordinates == "null") return null
+        val point = JSONArray(coordinates)
+        return compose.runOnUiThread {
+            if (currentWebView() !== view) return@runOnUiThread null
+            val origin = IntArray(2).also(view::getLocationOnScreen)
+            val scale = view.width / point.getDouble(2)
+            Point(origin[0] + (point.getDouble(0) * scale).roundToInt(), origin[1] + (point.getDouble(1) * scale).roundToInt())
+        }
     }
 
     private fun currentWebView(group: ViewGroup = compose.activity.window.decorView as ViewGroup): WebView? =
@@ -463,6 +593,7 @@ class ReaderScreenTest {
     @Test
     fun commentReplyKeepsItsTargetAcrossRestorationAndPostsToTheThread() {
         val restoration = StateRestorationTester(compose)
+        val postedToThread = AtomicBoolean(false)
         val releaseComments = CountDownLatch(1)
         launchReader("test", restoration = restoration) { path ->
             when (path) {
@@ -473,7 +604,11 @@ class ReaderScreenTest {
                     check(releaseComments.await(10, TimeUnit.SECONDS))
                     """{"found":1,"comments":[{"ID":9,"author":{"name":"Alice"},"content":"First comment"}]}"""
                 }
-                "/rest/v1.1/sites/2/comments/9/replies/new", "/rest/v1.3/read/menu" -> "{}"
+                "/rest/v1.1/sites/2/comments/9/replies/new" -> {
+                    postedToThread.set(true)
+                    "{}"
+                }
+                "/rest/v1.3/read/menu" -> "{}"
                 "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
                 else -> error("Unexpected Reader request: $path")
             }
@@ -491,11 +626,13 @@ class ReaderScreenTest {
         compose.onNodeWithText("Cancel reply to Alice").assertIsDisplayed()
         restoration.emulateSavedInstanceStateRestore()
         waitFor("Cancel reply to Alice")
+        waitFor("First comment")
         compose.onNode(hasSetTextAction()).performTextInput("Thread reply")
         val postReply = hasText("Post reply") and isEnabled()
         compose.waitUntil(5_000) { compose.onAllNodes(postReply).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(postReply).performClick()
         waitFor("Write a comment")
+        assertTrue(postedToThread.get())
         compose.onNodeWithText("Cancel reply to Alice").assertDoesNotExist()
     }
 
