@@ -54,6 +54,7 @@ import org.wordpress.android.port.PostEditDraft
 import org.wordpress.android.port.PostSaveOptions
 import org.wordpress.android.port.R
 import org.wordpress.android.port.postEditDraftSaver
+import org.wordpress.android.port.supports
 
 @Composable
 internal fun BlockEditorScreen(
@@ -64,7 +65,7 @@ internal fun BlockEditorScreen(
     customType: CustomPostType? = null,
 ) {
     val customTypeName = customType?.name
-    val hasTitle = customType?.features?.contains("title") != false
+    val hasTitle = customType.supports("title")
     val initialTitle = post?.title.orEmpty()
     val initialBody = post?.body.orEmpty()
     val initialSettings = remember(post) { PostSettingsDraft.fromPost(post) }
@@ -435,6 +436,7 @@ internal fun BlockEditorScreen(
     if (showSettings) {
         PostSettingsDialog(
             initial = draft.settings,
+            customType = customType,
             onApply = { updated ->
                 draft = draft.copy(settings = updated)
                 showSettings = false

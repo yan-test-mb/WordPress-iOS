@@ -40,7 +40,7 @@ class WordPressPosts private constructor(
     private var scheduledCursor: ScheduledCursor? = null
     private val postsRoute get() = customType?.restBase ?: "posts"
     private val postsNamespace get() = customType?.restNamespace ?: "wp/v2"
-    private val hasTitle get() = customType?.features?.contains("title") != false
+    private val hasTitle get() = customType.supports("title")
     private val readClient = client.newBuilder().retryOnConnectionFailure(true).build()
     private val writeClient = if (wordpressComId != null) client else client.newBuilder()
         .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
@@ -252,22 +252,22 @@ class WordPressPosts private constructor(
             }
         }
 
-        if (options.excerpt != null && options.excerpt != (previous?.excerpt ?: "")) {
+        if (customType.supports("excerpt") && options.excerpt != null && options.excerpt != (previous?.excerpt ?: "")) {
             params.put("excerpt", options.excerpt)
         }
         if (options.slug != null && options.slug != (previous?.slug ?: "")) {
             params.put("slug", options.slug)
         }
-        if (options.sticky != null && options.sticky != (previous?.sticky ?: false)) {
+        if (customType == null && options.sticky != null && options.sticky != (previous?.sticky ?: false)) {
             params.put("sticky", options.sticky)
         }
-        if (options.format != null && options.format != (previous?.format ?: "standard")) {
+        if (customType.supports("post-formats") && options.format != null && options.format != (previous?.format ?: "standard")) {
             params.put("format", options.format)
         }
-        if (options.commentStatus != null && (previous == null || options.commentStatus != previous.commentStatus)) {
+        if (customType.supports("comments") && options.commentStatus != null && options.commentStatus != previous?.commentStatus) {
             params.put("comment_status", options.commentStatus)
         }
-        if (options.pingStatus != null && (previous == null || options.pingStatus != previous.pingStatus)) {
+        if (customType.supports("comments") && options.pingStatus != null && options.pingStatus != previous?.pingStatus) {
             params.put("ping_status", options.pingStatus)
         }
         if (options.password != null && options.password != (previous?.password ?: "")) {

@@ -128,6 +128,33 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun customPostWritesOnlySendSettingsSupportedByTheirType() {
+        val transport = transport { request ->
+            if (request.method == "GET") {
+                reply(request, 200, """{"id":1}""")
+            } else {
+                val payload = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+                assertEquals("book-slug", payload.getString("slug"))
+                if (request.url.encodedPath.endsWith("/articles")) {
+                    assertEquals("Excerpt", payload.getString("excerpt"))
+                } else {
+                    assertFalse(payload.has("excerpt"))
+                }
+                for (key in listOf("sticky", "format", "comment_status", "ping_status")) assertFalse(payload.has(key))
+                reply(request, 200, draft)
+            }
+        }
+        val site = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val options = PostSaveOptions(
+            excerpt = "Excerpt", slug = "book-slug", sticky = true, format = "aside", commentStatus = "closed", pingStatus = "closed",
+        )
+        for ((slug, features) in mapOf("books" to emptySet(), "articles" to setOf("excerpt"))) {
+            val type = CustomPostType(slug, slug, slug, "wp/v2", features + setOf("editor", "title"))
+            site.forType(type, CustomPostFilter.All).save(null, "Title", "Body", options)
+        }
+    }
+
+    @Test
     fun retainsUtcAndSiteLocalScheduledDatesForListAndPreview() {
         val future = JSONObject(draft)
             .put("status", "future")

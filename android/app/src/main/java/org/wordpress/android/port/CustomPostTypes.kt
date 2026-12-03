@@ -10,6 +10,8 @@ data class CustomPostType internal constructor(
     internal val features: Set<String>,
 )
 
+internal fun CustomPostType?.supports(feature: String): Boolean = this == null || feature in features
+
 enum class CustomPostFilter(internal val label: Int, internal val statuses: String) {
     All(R.string.custom_posts_filter_all, "any"),
     Published(R.string.custom_posts_filter_published, "publish,private"),

@@ -32,11 +32,14 @@ import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import org.wordpress.android.port.CustomPostType
 import org.wordpress.android.port.postSettingsDraftSaver
+import org.wordpress.android.port.supports
 
 @Composable
 internal fun PostSettingsDialog(
     initial: PostSettingsDraft,
+    customType: CustomPostType?,
     onApply: (PostSettingsDraft) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -129,13 +132,15 @@ internal fun PostSettingsDialog(
 
                 HorizontalDivider()
 
-                OutlinedTextField(
-                    value = draft.excerpt,
-                    onValueChange = { draft = draft.copy(excerpt = it) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Excerpt") },
-                    minLines = 2,
-                )
+                if (customType.supports("excerpt")) {
+                    OutlinedTextField(
+                        value = draft.excerpt,
+                        onValueChange = { draft = draft.copy(excerpt = it) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Excerpt") },
+                        minLines = 2,
+                    )
+                }
 
                 OutlinedTextField(
                     value = draft.slug,
@@ -156,37 +161,42 @@ internal fun PostSettingsDialog(
                     )
                 }
 
-                Text("Post format", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PostFormatOption.entries.forEach { option ->
-                        FilterChip(
-                            selected = draft.format == option.apiValue,
-                            onClick = { draft = draft.copy(format = option.apiValue) },
-                            label = { Text(option.label) },
-                        )
+                if (customType.supports("post-formats")) {
+                    Text("Post format", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PostFormatOption.entries.forEach { option ->
+                            FilterChip(
+                                selected = draft.format == option.apiValue,
+                                onClick = { draft = draft.copy(format = option.apiValue) },
+                                label = { Text(option.label) },
+                            )
+                        }
                     }
                 }
 
-                HorizontalDivider()
-
-                SettingToggleRow(
-                    title = "Stick to the top of the blog",
-                    checked = draft.sticky,
-                    onCheckedChange = { draft = draft.copy(sticky = it) },
-                )
-                SettingToggleRow(
-                    title = "Allow comments",
-                    checked = draft.allowComments,
-                    onCheckedChange = { draft = draft.copy(allowComments = it) },
-                )
-                SettingToggleRow(
-                    title = "Allow pingbacks & trackbacks",
-                    checked = draft.allowPings,
-                    onCheckedChange = { draft = draft.copy(allowPings = it) },
-                )
+                if (customType.supports("comments")) {
+                    HorizontalDivider()
+                    if (customType == null) {
+                        SettingToggleRow(
+                            title = "Stick to the top of the blog",
+                            checked = draft.sticky,
+                            onCheckedChange = { draft = draft.copy(sticky = it) },
+                        )
+                    }
+                    SettingToggleRow(
+                        title = "Allow comments",
+                        checked = draft.allowComments,
+                        onCheckedChange = { draft = draft.copy(allowComments = it) },
+                    )
+                    SettingToggleRow(
+                        title = "Allow pingbacks & trackbacks",
+                        checked = draft.allowPings,
+                        onCheckedChange = { draft = draft.copy(allowPings = it) },
+                    )
+                }
 
                 if (validationError != null) {
                     Text(
