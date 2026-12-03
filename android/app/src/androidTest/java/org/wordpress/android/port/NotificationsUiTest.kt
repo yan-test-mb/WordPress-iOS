@@ -3,6 +3,7 @@ package org.wordpress.android.port
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -62,6 +63,7 @@ class NotificationsUiTest {
         val replyField = hasSetTextAction() and hasText("Write a reply")
         val composer = compose.onNode(replyField)
         composer.performScrollTo().assertIsEnabled().performTextReplacement("First reply")
+        composer.assertTextContains("First reply")
         compose.onNodeWithText("Reply").performScrollTo().assertIsEnabled().performClick()
 
         compose.waitUntil("reply was sent and the composer reset", 5_000) {
@@ -74,5 +76,4 @@ class NotificationsUiTest {
         compose.onNodeWithText("Reply sent.").assertDoesNotExist()
         compose.onNode(hasSetTextAction() and hasText("Second reply")).assertExists()
     }
-
 }
