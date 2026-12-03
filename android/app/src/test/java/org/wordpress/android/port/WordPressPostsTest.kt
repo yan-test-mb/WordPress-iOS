@@ -69,11 +69,15 @@ class WordPressPostsTest {
 
         assertEquals("/wp-json/wp/v2/posts", writes[0].first)
         assertEquals("draft", writes[0].second.getString("status"))
+        assertFalse(writes[0].second.has("date_gmt"))
         assertEquals("/wp-json/wp/v2/posts/7", writes[1].first)
         assertFalse(writes[1].second.has("status"))
+        assertFalse(writes[1].second.has("date_gmt"))
         assertEquals("Edited", writes[1].second.getString("title"))
         assertEquals("<!-- wp:paragraph --><p>Changed</p><!-- /wp:paragraph -->", writes[1].second.getString("content"))
         assertEquals("publish", writes[2].second.getString("status"))
+        assertTrue(writes[2].second.has("date_gmt"))
+        assertTrue(writes[2].second.isNull("date_gmt"))
     }
 
     @Test
