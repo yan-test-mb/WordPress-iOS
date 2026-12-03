@@ -52,7 +52,13 @@ data class PostSettingsDraft(
     val tagIds: List<Long> = emptyList(),
     val authorId: Long? = null,
     val featuredMediaId: Long = 0L,
+    val passwordNeedsReentry: Boolean = false,
 ) {
+    internal val hasPasswordProtection: Boolean get() = passwordNeedsReentry || password.isNotBlank()
+    internal val isPasswordMissing: Boolean get() = passwordNeedsReentry && password.isBlank()
+
+    internal fun withoutPassword() = copy(password = "", passwordNeedsReentry = false)
+
     fun parsedScheduledInstant(): Instant? {
         val trimmed = scheduledDateGmt.trim()
         if (trimmed.isEmpty()) return null
@@ -67,11 +73,12 @@ data class PostSettingsDraft(
 
     fun visibilityLabel(): String = when {
         status == "private" -> "Private"
-        password.isNotBlank() -> "Password protected"
+        hasPasswordProtection -> "Password protected"
         else -> "Public"
     }
 
     fun validate(clock: Clock = Clock.systemUTC()): String? {
+        if (isPasswordMissing) return "Re-enter the post password or remove password protection."
         val trimmedDate = scheduledDateGmt.trim()
         if (trimmedDate.isNotEmpty()) {
             val parsed = parsedScheduledInstant()

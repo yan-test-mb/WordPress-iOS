@@ -203,8 +203,8 @@ internal fun BlockEditorScreen(
         }
     }
 
-    fun buildSaveOptions(targetStatus: String?, settings: PostSettingsDraft = draft.settings): PostSaveOptions {
-        val effectiveStatus = targetStatus ?: settings.status
+    fun buildSaveOptions(settings: PostSettingsDraft): PostSaveOptions {
+        val effectiveStatus = settings.status
         val scheduledInstant = settings.parsedScheduledInstant()
         return PostSaveOptions(
             status = effectiveStatus,
@@ -226,6 +226,14 @@ internal fun BlockEditorScreen(
         )
     }
 
+    fun saveWithSettings(settings: PostSettingsDraft) {
+        if (settings.isPasswordMissing) {
+            showSettings = true
+        } else {
+            save(draft.title, currentBody, buildSaveOptions(settings))
+        }
+    }
+
     val triggerSave = { targetStatus: String? ->
         val effectiveStatus = targetStatus ?: draft.settings.status
         val effectiveSettings = draft.settings.copy(status = effectiveStatus)
@@ -237,7 +245,7 @@ internal fun BlockEditorScreen(
             publishOverrideDate = null
             draft = draft.copy(confirmPublish = true)
         } else {
-            save(draft.title, currentBody, buildSaveOptions(effectiveStatus))
+            saveWithSettings(effectiveSettings)
         }
     }
 
@@ -334,7 +342,7 @@ internal fun BlockEditorScreen(
                                 enabled = canSave,
                                 onClick = {
                                     showMoreMenu = false
-                                    save(draft.title, currentBody, buildSaveOptions("draft"))
+                                    saveWithSettings(draft.settings.copy(status = "draft"))
                                 },
                             )
                         }
@@ -512,7 +520,7 @@ internal fun BlockEditorScreen(
         ) {
             if (allowQuickPublish && draft.settings.status == "draft") {
                 Button(
-                    onClick = { save(draft.title, currentBody, buildSaveOptions("draft")) },
+                    onClick = { saveWithSettings(draft.settings.copy(status = "draft")) },
                     modifier = Modifier.weight(1f),
                     enabled = canSave,
                 ) {
@@ -722,7 +730,7 @@ internal fun BlockEditorScreen(
                 draft = draft.copy(confirmPublish = false)
                 publishOverrideStatus = null
                 publishOverrideDate = null
-                save(draft.title, currentBody, buildSaveOptions(statusToConfirm, confirmSettings))
+                saveWithSettings(confirmSettings)
             },
             onDismiss = {
                 publishOverrideStatus = null
