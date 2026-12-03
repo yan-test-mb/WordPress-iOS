@@ -197,13 +197,8 @@ class MainActivity : ComponentActivity() {
             outState.putString(SITE_SETTINGS_TITLE, state.siteSettingsDraft.title)
             outState.putString(SITE_SETTINGS_TAGLINE, state.siteSettingsDraft.tagline)
         }
-        if (state.screen == Screen.Edit && state.current == null && state.site?.wordpressComId == null) {
-            val site = state.site?.id
-            val token = state.customPostDraftToken
-            val type = state.customPostType?.slug
-            if (site != null && token != null && type != null) {
-                outState.putStringArrayList(CUSTOM_POST_DRAFT, arrayListOf(site, token, type, state.customPostFilter.name))
-            }
+        posting.customPostDraftLocation()?.let { draft ->
+            outState.putStringArrayList(CUSTOM_POST_DRAFT, arrayListOf(draft.siteId, draft.token, draft.typeSlug, draft.filter.name))
         }
     }
 }

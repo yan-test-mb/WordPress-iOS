@@ -134,6 +134,7 @@ class PostingViewModel internal constructor(
     private var restoredConnections = false
     private var activeWork: Job? = null
     private var customTypeDiscovery: Job? = null
+    private var pendingCustomPostDraft: CustomPostDraftLocation? = null
     internal val mediaLibrary = MediaLibraryViewModel(viewModelScope)
     internal var statsSource: StatsSource? = null
         private set
@@ -200,25 +201,50 @@ class PostingViewModel internal constructor(
         restoredConnections = true
         val startupWork = activeWork
         val selectSelfHosted = startupWork == null && !state.isDemo
+        pendingCustomPostDraft = customPostDraft.takeIf { selectSelfHosted }
         viewModelScope.launch {
             startupWork?.join()
             if (selfHostedSession.hasCredentials()) {
                 restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft)
                 activeWork?.join()
                 if (state.screen == Screen.SiteSettings) loadSiteSettings()
-                if (selectSelfHosted && customPostDraft != null && state.site?.id == customPostDraft.siteId) {
-                    customTypeDiscovery?.join()
-                    val type = state.customPostTypes.firstOrNull { it.slug == customPostDraft.typeSlug }
-                    if (type != null && state.screen == Screen.Dashboard && !state.busy) {
-                        navigate(Screen.Posts)
-                        changePostList(type, customPostDraft.filter)
-                        activeWork?.join()
-                        create(customPostDraft.token)
-                    }
-                }
             }
             restoreWordPressCom()
         }
+    }
+
+    internal fun customPostDraftLocation(): CustomPostDraftLocation? {
+        val siteId = state.site?.id
+        val type = state.customPostType?.slug
+        val token = state.customPostDraftToken
+        if (state.screen == Screen.Edit && state.current == null && siteId != null && type != null && token != null) {
+            return CustomPostDraftLocation(siteId, token, type, state.customPostFilter)
+        }
+        return pendingCustomPostDraft?.takeIf {
+            siteId == null || canResumeCustomPostDraft(it)
+        }
+    }
+
+    private fun canResumeCustomPostDraft(draft: CustomPostDraftLocation): Boolean =
+        state.site?.id == draft.siteId && (state.screen == Screen.Dashboard ||
+            state.screen == Screen.Posts && state.customPostType?.slug == draft.typeSlug &&
+            state.customPostFilter == draft.filter)
+
+    private suspend fun restoreCustomPostDraft(types: List<CustomPostType>) {
+        val draft = pendingCustomPostDraft ?: return
+        activeWork?.join()
+        if (!canResumeCustomPostDraft(draft) || state.busy) return
+        val type = types.firstOrNull { it.slug == draft.typeSlug }
+        if (type == null) {
+            pendingCustomPostDraft = null
+            return
+        }
+        navigate(Screen.Posts)
+        changePostList(type, draft.filter)
+        activeWork?.join()
+        if (!canResumeCustomPostDraft(draft) || state.busy || state.error != null) return
+        pendingCustomPostDraft = null
+        create(draft.token)
     }
 
     private fun restoreWordPressCom() {
@@ -236,6 +262,10 @@ class PostingViewModel internal constructor(
             return
         }
         if (state.conflict != null) return
+        if (pendingCustomPostDraft?.let(::canResumeCustomPostDraft) == true) {
+            if (customTypeDiscovery?.isActive != true) discoverCustomPostTypes()
+            return
+        }
         if ((activeSession?.posts as? WordPressPosts)?.needsSelfHostedUserId == true &&
             state.screen in setOf(Screen.Posts, Screen.Preview)
         ) {
@@ -476,7 +506,10 @@ class PostingViewModel internal constructor(
                     null
                 }
             }
-            if (state.connectionId == connectionId && types != null) state = state.copy(customPostTypes = types)
+            if (state.connectionId == connectionId && types != null) {
+                state = state.copy(customPostTypes = types)
+                restoreCustomPostDraft(types)
+            }
         }
     }
 

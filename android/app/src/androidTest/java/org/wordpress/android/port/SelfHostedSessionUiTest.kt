@@ -2,6 +2,8 @@ package org.wordpress.android.port
 
 import android.app.Activity
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
@@ -22,6 +24,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import okhttp3.OkHttpClient
@@ -124,6 +127,41 @@ class SelfHostedSessionUiTest {
             compose.onNodeWithText("New post").performClick()
             compose.onNode(hasText("Title") and hasSetTextAction()).assertIsDisplayed()
             compose.onNodeWithText("Unsaved manuscript").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun customPostDraftRestoresWhenConnectivityReturns() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        val connectivity = checkNotNull(instrumentation.targetContext.getSystemService(ConnectivityManager::class.java))
+        val discoveryFailed = AtomicBoolean()
+        withRestoredSession(customPostTransport {
+            if (connectivity.activeNetwork == null) {
+                discoveryFailed.set(true)
+                throw IOException("Offline")
+            }
+            true
+        }) { scenario ->
+            openNewBook()
+            try {
+                device.executeShellCommand("svc data disable")
+                device.executeShellCommand("svc wifi disable")
+                compose.waitUntil(15_000) { connectivity.activeNetwork == null }
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+                compose.waitUntil(10_000) { discoveryFailed.get() }
+            } finally {
+                device.executeShellCommand("svc wifi enable")
+                device.executeShellCommand("svc data enable")
+                compose.waitUntil("default network is validated", 25_000) {
+                    connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+                        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                }
+            }
+            waitFor("New item in Books")
+            compose.onNodeWithText("Unsaved manuscript").assertIsDisplayed()
         }
     }
 
