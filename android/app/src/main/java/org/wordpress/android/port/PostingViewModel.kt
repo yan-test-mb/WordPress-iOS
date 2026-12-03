@@ -52,6 +52,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     private val activeSession get() = sessions[state.site?.id]
     private var hasLoadedWordPressComSites = false
     private var meParent = Screen.Connect
+    private var sitesParent = Screen.Dashboard
     internal var statsSource: StatsSource? = null
         private set
 
@@ -224,6 +225,8 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun showSites() {
+        if (state.busy || state.screen == Screen.Sites) return
+        sitesParent = state.screen
         navigate(Screen.Sites)
         restoreWordPressCom()
     }
@@ -414,7 +417,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
                 cancelWordPressCom()
                 state
             } else state.copy(screen = if (state.sites.isEmpty() && !state.signedInToWordPressCom) Screen.Connect else Screen.Sites, error = null)
-            Screen.Sites -> if (state.site != null) state.copy(screen = Screen.Dashboard, error = null) else state
+            Screen.Sites -> if (state.site != null) state.copy(screen = sitesParent, error = null) else state
             Screen.Dashboard -> state
             Screen.Me -> state.copy(screen = meParent, error = null)
             Screen.Stats -> {

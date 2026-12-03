@@ -6,6 +6,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -16,6 +18,18 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SitesUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun closingSitePickerReturnsToThePostsItWasOpenedFrom() {
+        compose.onNodeWithText("Try demo").performScrollTo().performClick()
+        compose.onNodeWithText("Posts").performClick()
+        compose.activityRule.scenario.onActivity { activity ->
+            ViewModelProvider(activity)[PostingViewModel::class.java].showSites()
+        }
+        compose.onNodeWithText("My Sites").assertIsDisplayed()
+        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText("New post").assertIsDisplayed()
+    }
 
     @Test
     fun oneSitePickerShowsAndSearchesBothConnectionTypes() {
