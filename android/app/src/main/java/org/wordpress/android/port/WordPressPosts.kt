@@ -332,8 +332,17 @@ class WordPressPosts private constructor(
         }
 
         if (previous != null && params.length() == 0) return open(previous.id)
+        val route = if (previous == null) postsRoute else "$postsRoute/${previous.id}"
+        // WordPress checks the stored sticky flag before applying the update.
+        if (wordpressComId == null && previous?.sticky == true && params.opt("sticky") == false &&
+            params.optString("password").isNotEmpty()
+        ) {
+            request(route, "context" to "edit", body = JSONObject().put("sticky", false),
+                namespace = postsNamespace, postWrite = true)
+            params.remove("sticky")
+        }
         return parsePost(JSONObject(request(
-            if (previous == null) postsRoute else "$postsRoute/${previous.id}",
+            route,
             "context" to "edit",
             body = params,
             namespace = postsNamespace,

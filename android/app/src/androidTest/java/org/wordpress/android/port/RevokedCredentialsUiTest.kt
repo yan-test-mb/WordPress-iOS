@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -53,6 +54,8 @@ class RevokedCredentialsUiTest {
     private val offline = AtomicBoolean()
     private val canListAllPosts = AtomicBoolean()
     private val startsPasswordProtected = AtomicBoolean()
+    private val savedSticky = AtomicBoolean(true)
+    private val savedPostPassword = AtomicReference("")
     private val explicitlyResticks = AtomicBoolean()
     private val replacesPassword = AtomicBoolean()
     private val transport = OkHttpClient.Builder().addInterceptor { chain ->
@@ -98,13 +101,17 @@ class RevokedCredentialsUiTest {
                     check(payload.getBoolean("sticky") && payload.getString("password") == password)
                     400 to """{"code":"rest_invalid_field","message":"Sorry, you cannot stick a private post.","data":{"status":400}}"""
                 } else {
-                    check(!payload.getBoolean("sticky") && payload.getString("password") == "post-password")
-                    200 to """{"id":1,"status":"pending","sticky":false,"password":"post-password","title":{"raw":"Cached post","rendered":"Cached post"},"content":{"raw":"Hello","rendered":"Hello"}}"""
+                    if (savedSticky.get() && payload.optString("password").isNotEmpty()) {
+                        400 to """{"code":"rest_invalid_field","message":"A sticky post can not be password protected.","data":{"status":400}}"""
+                    } else {
+                        if (payload.has("sticky")) savedSticky.set(payload.getBoolean("sticky"))
+                        if (payload.has("password")) savedPostPassword.set(payload.getString("password"))
+                        200 to pendingPost(savedSticky.get(), savedPostPassword.get())
+                    }
                 }
             } else {
                 val protected = startsPasswordProtected.get()
-                val password = if (protected) "post-password" else ""
-                200 to """{"id":1,"status":"pending","sticky":${!protected},"password":"$password","title":{"raw":"Cached post","rendered":"Cached post"},"content":{"raw":"Hello","rendered":"Hello"}}"""
+                200 to pendingPost(!protected && savedSticky.get(), if (protected) "post-password" else savedPostPassword.get())
             }
             else -> error("Unexpected route: ${request.url}")
         }
@@ -112,6 +119,9 @@ class RevokedCredentialsUiTest {
             .code(status).message(status.toString()).header("X-WP-TotalPages", if (scheduled) "0" else "2")
             .body(body.toResponseBody()).build()
     }.build()
+
+    private fun pendingPost(sticky: Boolean, password: String) =
+        """{"id":1,"status":"pending","sticky":$sticky,"password":"$password","title":{"raw":"Cached post","rendered":"Cached post"},"content":{"raw":"Hello","rendered":"Hello"}}"""
 
     @After
     fun clearSelfHostedSession() = selfHostedSession.clear()
@@ -307,10 +317,14 @@ class RevokedCredentialsUiTest {
         compose.onNodeWithText("Pending review · Public").performClick()
         compose.onNodeWithText("Stick to the top of the blog").performScrollTo().assertIsOn()
         field("Post password (optional)").performTextReplacement("post-password")
+        compose.onNodeWithText("Stick to the top of the blog").performScrollTo().assertIsOff()
         compose.onNodeWithText("Done").performClick()
         compose.onNodeWithText("Update pending post").performScrollTo().performClick()
         waitFor("Back to posts")
         compose.onNodeWithText("Cached post").assertIsDisplayed()
+        compose.onNodeWithText("Password protected").assertIsDisplayed()
+        check(!savedSticky.get())
+        check(savedPostPassword.get() == "post-password")
     }
 
     @Test
