@@ -136,7 +136,8 @@ class WordPressPosts private constructor(
     internal fun forType(type: CustomPostType, filter: CustomPostFilter): WordPressPosts =
         WordPressPosts(site, root, authorization, client, wordpressComId, listStatus, userId, selfHostedUsername, type, filter)
 
-    override fun list(page: Int): PostPage {
+    override fun list(page: Int, search: String): PostPage {
+        val term = search.trim()
         if (customType != null) {
             val listed = listPosts(
                 customFilter.statuses, page,
@@ -146,16 +147,21 @@ class WordPressPosts private constructor(
         }
         var status = listStatus
         val mixed = try {
-            listPosts(status, page, "desc")
+            listPosts(status, page, "desc", term)
         } catch (error: WordPressRequestException) {
             if (wordpressComId != null || error.credentialsRejected ||
                 !(error.postStatusForbidden || error.legacyStatusError)
             ) throw error
             status = "publish"
-            listPosts(status, page, "desc")
+            listPosts(status, page, "desc", term)
         }
-        if (status != "any") {
-            return PostPage(mixed.posts, page < mixed.totalPages, canCreatePost = if (wordpressComId == null) false else null)
+        if (status != "any" || term.isNotEmpty()) {
+            val canCreatePost = when {
+                wordpressComId != null -> null
+                status != "any" -> false
+                else -> true
+            }
+            return PostPage(mixed.posts, page < mixed.totalPages, canCreatePost = canCreatePost)
         }
 
         val scheduled = listScheduledPosts(page).iterator()
@@ -185,15 +191,16 @@ class WordPressPosts private constructor(
 
     private data class ScheduledCursor(val nextPage: Int, val totalPages: Int)
 
-    private fun listPosts(status: String, page: Int, order: String): ListedPosts {
+    private fun listPosts(status: String, page: Int, order: String, search: String = ""): ListedPosts {
+        val query = listOfNotNull(
+            "context" to if (customType == null) "view" else "edit",
+            "status" to status, "per_page" to "20", "page" to page.toString(),
+            "orderby" to if (customFilter == CustomPostFilter.Drafts) "modified" else "date",
+            "order" to order,
+            search.takeIf { it.isNotEmpty() }?.let { "search" to it },
+        )
         val response = try {
-            request(
-                postsRoute, "context" to if (customType == null) "view" else "edit",
-                "status" to status, "per_page" to "20", "page" to page.toString(),
-                "orderby" to if (customFilter == CustomPostFilter.Drafts) "modified" else "date",
-                "order" to order, namespace = postsNamespace,
-                allowMissingPage = status == "future" && page > 1,
-            )
+            request(postsRoute, *query.toTypedArray(), namespace = postsNamespace, allowMissingPage = status == "future" && page > 1)
         } catch (error: WordPressRequestException) {
             if (status != "publish" && error.legacyStatusError && currentUserRejectsCredentials()) {
                 throw WordPressRequestException(error.status, credentialsRejected = true)

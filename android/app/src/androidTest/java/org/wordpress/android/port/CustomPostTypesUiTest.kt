@@ -3,6 +3,7 @@ package org.wordpress.android.port
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -192,8 +193,13 @@ class CustomPostTypesUiTest {
         node("A new book").performClick()
         waitFor("Edit item")
         node("Edit item").performClick()
-        compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("An updated book")
-        node("Update").performScrollTo().performClick()
+        node("Update").performScrollTo().assertIsNotEnabled()
+        compose.onNode(hasText("Title") and hasSetTextAction()).performScrollTo().performTextReplacement("An updated book")
+        node("Update").performScrollTo().assertIsEnabled().performClick()
+        waitFor("Post updated.")
+        node("Edit item in Books").performScrollTo().assertIsDisplayed()
+        node("Update").performScrollTo().assertIsNotEnabled()
+        node("Cancel").performScrollTo().performClick()
         waitFor("Back to Books")
         node("An updated book").assertIsDisplayed()
         node("Back to Books").performClick()
