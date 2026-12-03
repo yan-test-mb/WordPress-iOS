@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -50,6 +51,39 @@ class ReaderViewModelTest {
                 assertEquals(null, state.article)
                 assertTrue(state.articleParents.isEmpty())
             }
+        }
+    }
+
+    @Test
+    fun relatedArticleFromTheSameSiteInheritsTheUpdatedFollowStatus() = runBlocking {
+        val first = article(1)
+        val staleRelated = article(2)
+        val lastFollowPath = AtomicReference<String>()
+        val client = readerClient { path ->
+            when {
+                path == "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
+                path == "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
+                "/follows/" in path -> {
+                    lastFollowPath.set(path)
+                    "{}"
+                }
+                else -> "{}"
+            }
+        }
+        withReader(client) {
+            start("test")
+            open(first)
+            awaitState { !it.loadingArticle }
+            toggleFollow(first)
+            assertTrue(checkNotNull(awaitState { !it.updating }.article).following)
+            assertEquals("/rest/v1.1/sites/2/follows/new", lastFollowPath.get())
+
+            openRelated(staleRelated)
+            val related = checkNotNull(state.article)
+            assertTrue(related.following)
+            toggleFollow(related)
+            assertFalse(checkNotNull(awaitState { !it.updating }.article).following)
+            assertEquals("/rest/v1.1/sites/2/follows/mine/delete", lastFollowPath.get())
         }
     }
 

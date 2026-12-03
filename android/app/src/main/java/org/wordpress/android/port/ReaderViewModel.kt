@@ -205,17 +205,19 @@ internal class ReaderViewModel(
     fun openRelated(post: ReaderPost) {
         if (state.updating) return
         val article = state.article ?: return
-        if (post.key != article.key) showArticle(post, state.articleParents + article)
+        if (post.key == article.key) return
+        val following = article.following.takeIf { article.isSameFollowSite(post) }
+        showArticle(post, state.articleParents + article, following)
     }
 
-    private fun showArticle(post: ReaderPost, parents: List<ReaderPost>) {
+    private fun showArticle(post: ReaderPost, parents: List<ReaderPost>, following: Boolean? = null) {
         articleJob?.cancel()
         val accessToken = token
         val openingAccountSave = state.feed == ReaderFeed.Saved && accessToken != null
         val needsArticle = openingAccountSave || (if (post.useExcerpt) post.excerptHtml else post.contentHtml).isBlank()
         val needsKeys = accessToken != null && (openingAccountSave || state.accountKeys == null)
         state = state.copy(
-            article = post,
+            article = if (following != null) post.copy(following = following) else post,
             articleParents = parents,
             articleError = null,
             loadingArticle = needsArticle || needsKeys,
@@ -236,7 +238,8 @@ internal class ReaderViewModel(
             try {
                 if (needsArticle) {
                     val article = withContext(Dispatchers.IO) { api.detail(post, accessToken) }
-                    state = state.copy(article = post.withDetail(article))
+                    val detail = post.withDetail(article)
+                    state = state.copy(article = if (following != null) detail.copy(following = following) else detail)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -326,11 +329,14 @@ internal class ReaderViewModel(
     fun toggleFollow(post: ReaderPost) = updateArticle { accessToken ->
         val following = !post.following
         withContext(Dispatchers.IO) { api.setFollowing(post, following, accessToken) }
-        fun matchesSite(candidate: ReaderPost): Boolean =
-            if (post.isExternal) candidate.isExternal && candidate.feedUrl == post.feedUrl
-            else !candidate.isExternal && candidate.siteId == post.siteId
-        updatePostStatus(::matchesSite, ReaderFeed.Following.takeUnless { following }) { it.copy(following = following) }
+        updatePostStatus({ post.isSameFollowSite(it) }, ReaderFeed.Following.takeUnless { following }) {
+            it.copy(following = following)
+        }
     }
+
+    private fun ReaderPost.isSameFollowSite(other: ReaderPost): Boolean =
+        canFollow && if (isExternal) other.isExternal && other.feedUrl == feedUrl
+        else !other.isExternal && other.siteId == siteId
 
     private fun updatePostStatus(
         matches: (ReaderPost) -> Boolean,
