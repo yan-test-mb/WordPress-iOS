@@ -77,6 +77,15 @@ class RevokedCredentialsUiTest {
 
     @Test
     fun refreshAfterOAuthRevocationClearsTheTokenAndStartsSignInAgain() {
+        reconnectAfterOAuthRevocation(fromStats = false)
+    }
+
+    @Test
+    fun statsPermissionErrorKeepsSessionButRevokedTokenStartsSignInAgain() {
+        reconnectAfterOAuthRevocation(fromStats = true)
+    }
+
+    private fun reconnectAfterOAuthRevocation(fromStats: Boolean) {
         val activity = compose.activity
         val session = WordPressComSessionStore(activity)
         val redirectUri = "https://example.org/oauth2-callback"
@@ -94,6 +103,13 @@ class RevokedCredentialsUiTest {
                     val title = if (oldToken) "Cached OAuth post" else "Fresh OAuth post"
                     200 to """[{"id":1,"status":"publish","title":{"rendered":"$title"},"content":{"rendered":"Hello"}}]"""
                 }
+                "/rest/v1.1/sites/7/stats/visits/" -> if (revoked.get() && oldToken) {
+                    400 to """{"error":"invalid_token"}"""
+                } else {
+                    403 to """{"error":"unauthorized"}"""
+                }
+                in StatsRanking.entries.map { "/rest/v1.1/sites/7/stats/${it.endpoint}/" } ->
+                    200 to """{"summary":null}"""
                 else -> error("Unexpected route: ${request.url}")
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
@@ -121,12 +137,18 @@ class RevokedCredentialsUiTest {
             waitFor("OAuth site")
             compose.onNodeWithText("OAuth site").performClick()
             waitFor("Cached OAuth post")
+            if (fromStats) {
+                compose.onNodeWithText("Stats").performClick()
+                waitFor("These stats aren’t available with this account or site plan.")
+                check(session.hasToken())
+            }
             revoked.set(true)
-            compose.onNodeWithText("Refresh").performClick()
+            compose.onNodeWithText(if (fromStats) "Refresh stats" else "Refresh").performClick()
 
             waitFor("Reconnect your site")
             compose.onNodeWithText("WordPress.com no longer accepts this sign-in.", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Cached OAuth post").assertDoesNotExist()
+            if (fromStats) compose.onNodeWithText("Traffic").assertDoesNotExist()
             check(!session.hasToken())
             compose.onNodeWithText("Reconnect").performClick()
             finishSignIn()

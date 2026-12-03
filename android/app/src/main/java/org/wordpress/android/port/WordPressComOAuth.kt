@@ -90,6 +90,9 @@ internal class WordPressComOAuth(
     fun posts(site: WordPressComSite, token: String): WordPressPosts =
         WordPressPosts.forWordPressCom(site, token, http)
 
+    fun stats(siteId: Long, token: String): StatsSource =
+        WordPressComStats(siteId, token, client = http)
+
     private fun execute(request: Request): JSONObject = http.newCall(request).execute().use { response ->
         if (!response.isSuccessful) {
             throw WordPressComAuthException(
