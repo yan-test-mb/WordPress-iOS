@@ -48,6 +48,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,7 +56,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -191,6 +194,7 @@ internal fun WordPressApp(
     val state = posting.state
     val clockPreference = rememberClockPreference()
     var showNotifications by rememberSaveable { mutableStateOf(false) }
+    var scheduledOnly by rememberSaveable(state.connectionId) { mutableStateOf(false) }
     val fromSites = state.screen == Screen.Sites
     val inNotifications = showNotifications && (state.screen == Screen.Posts || fromSites && state.signedInToWordPressCom)
     val demoNotifications = !fromSites && state.isDemo
@@ -257,7 +261,10 @@ internal fun WordPressApp(
                             Screen.Me -> MeScreen(state, posting)
                             Screen.AccountSettings -> AccountSettingsScreen(state, posting)
                             Screen.AppSettings -> AppSettingsScreen(posting.appearance, posting::changeAppearance)
-                            Screen.Posts -> PostsScreen(state, posting, openNotifications, clockPreference)
+                            Screen.Posts -> PostsScreen(
+                                state, posting, openNotifications, clockPreference, scheduledOnly,
+                                onTabSelected = { scheduledOnly = it },
+                            )
                             Screen.Media -> MediaLibraryScreen(posting.mediaLibrary, posting::back)
                             Screen.Reconnect -> ReconnectScreen(state.reconnectWordPressCom) {
                                 posting.reconnect()
@@ -528,14 +535,20 @@ private fun ReconnectScreen(isWordPressCom: Boolean, reconnect: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PostsScreen(
     state: PostingState,
     posting: PostingViewModel,
     openNotifications: () -> Unit,
     clockPreference: String?,
+    scheduledOnly: Boolean,
+    onTabSelected: (Boolean) -> Unit,
 ) {
-    val posts = remember(state.posts) { state.posts.withScheduledPostsInOrder() }
+    val posts = remember(state.posts, scheduledOnly) {
+        val visiblePosts = if (scheduledOnly) state.posts.filter(Post::isScheduled) else state.posts
+        visiblePosts.withScheduledPostsInOrder()
+    }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         item {
             Spacer(Modifier.height(24.dp))
@@ -552,8 +565,17 @@ private fun PostsScreen(
                 }
             }
             TextButton(openNotifications, enabled = !state.busy) { Text(stringResource(R.string.notifications_title)) }
-            if (state.posts.isEmpty() && !state.busy && state.error == null) {
-                val message = if (state.site?.canCreatePost == true) "No posts yet. Create a post to get started." else "No published posts yet."
+            SecondaryTabRow(selectedTabIndex = if (scheduledOnly) 1 else 0) {
+                Tab(selected = !scheduledOnly, onClick = { onTabSelected(false) }, text = { Text("All posts") })
+                Tab(selected = scheduledOnly, onClick = { onTabSelected(true) }, text = { Text("Scheduled") })
+            }
+            if (posts.isEmpty() && !state.busy && state.error == null) {
+                val message = when {
+                    scheduledOnly && state.hasMore -> "No scheduled posts on the loaded pages."
+                    scheduledOnly -> "No scheduled posts yet."
+                    state.site?.canCreatePost == true -> "No posts yet. Create a post to get started."
+                    else -> "No published posts yet."
+                }
                 Text(message, Modifier.padding(vertical = 18.dp))
             }
         }

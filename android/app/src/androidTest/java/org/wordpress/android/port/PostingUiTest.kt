@@ -21,6 +21,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.filterToOne
@@ -60,6 +61,7 @@ import androidx.test.uiautomator.UiDevice
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
 import java.util.Date
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -200,10 +202,19 @@ class PostingUiTest {
         assertEquals(soonerRow.fetchSemanticsNode().id, node(soonerLabel).assertIsDisplayed().fetchSemanticsNode().id)
         assertEquals(laterRow.fetchSemanticsNode().id, node(laterLabel).assertIsDisplayed().fetchSemanticsNode().id)
 
+        click("Scheduled")
+        node("Scheduled").assertIsSelected()
+        draftRow.assertDoesNotExist()
+        assertTrue(soonerRow.fetchSemanticsNode().boundsInRoot.top < laterRow.fetchSemanticsNode().boundsInRoot.top)
+        captureScheduleScreenshot("android-scheduled-tab")
         soonerRow.performClick()
         waitFor("Back to posts")
         node(soonerLabel).assertIsDisplayed()
         node(laterLabel).assertDoesNotExist()
+        click("Back to posts")
+        node("Scheduled").assertIsSelected()
+        click("All posts")
+        draftRow.assertIsDisplayed()
     }
 
     @Test
@@ -555,9 +566,9 @@ class PostingUiTest {
         field("Title").performTextReplacement("Scheduling settings test")
         click("Publish…", scroll = true)
         click("Edit post settings")
-        click("+1 hour")
-        val date = "2099-03-08T09:00:00"
-        field("UTC timestamp").performTextReplacement(date)
+        node("Choose date and time").performScrollTo().performClick()
+        val dateLabel = chooseTomorrow(capture = true)
+        compose.onNode(dateLabel).assertIsDisplayed()
         field("Excerpt").performTextReplacement("Unsaved excerpt")
         device.pressBack()
         node("Post settings").assertIsDisplayed()
@@ -565,12 +576,61 @@ class PostingUiTest {
         compose.activityRule.scenario.recreate()
 
         node("Post settings").assertIsDisplayed()
-        field("UTC timestamp").assertTextContains(date)
+        compose.onNode(dateLabel).assertIsDisplayed()
         field("Excerpt").assertTextContains("Unsaved excerpt")
         click("Done")
         click("Schedule…", scroll = true)
         node("Schedule this post?").assertIsDisplayed()
-        node("$date UTC").assertIsDisplayed()
+        compose.onNode(dateLabel).assertIsDisplayed()
+    }
+
+    @Test
+    fun cancelPrepublishAfterPickingFutureDateKeepsThePostADraft() {
+        openDemo()
+        click("New post")
+        field("Title").performTextReplacement("Keep this draft")
+        click("Publish…", scroll = true)
+        click("Publish date: Immediately")
+        chooseTomorrow()
+        node("Schedule this post?").assertIsDisplayed()
+        click("Cancel")
+        node("Draft · Public").assertIsDisplayed()
+        click("Publish…", scroll = true)
+        node("Publish date: Immediately").assertIsDisplayed()
+        click("Cancel")
+        click("Save draft", scroll = true)
+        waitFor("Back to posts")
+        click("Back to posts")
+        node("Keep this draft").assertIsDisplayed()
+        click("Scheduled")
+        node("Keep this draft").assertDoesNotExist()
+    }
+
+    private fun chooseTomorrow(capture: Boolean = false): SemanticsMatcher {
+        waitFor("Next")
+        val tomorrow = LocalDate.now().plusDays(1)
+        val formatter = java.text.DateFormat.getDateInstance(
+            java.text.DateFormat.MEDIUM, instrumentation.targetContext.resources.configuration.locales[0],
+        )
+        val date = formatter.format(java.sql.Date.valueOf(tomorrow.toString()))
+        if (capture) captureScheduleScreenshot("android-schedule-date-picker")
+        val calendarDay = java.text.DateFormat.getDateInstance(
+            java.text.DateFormat.LONG, instrumentation.targetContext.resources.configuration.locales[0],
+        ).format(java.sql.Date.valueOf(tomorrow.toString()))
+        val day = hasText(calendarDay, substring = true)
+        if (tomorrow.dayOfMonth == 1) compose.onNodeWithContentDescription("Next month").performClick()
+        compose.onNode(hasClickAction() and day).performClick()
+        click("Next")
+        waitFor("Select time")
+        if (capture) captureScheduleScreenshot("android-schedule-time-picker")
+        click("Set date and time")
+        return hasText(date, substring = true)
+    }
+
+    private fun captureScheduleScreenshot(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("captureScheduleScreenshots") != "true") return
+        val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+        check(device.takeScreenshot(File(directory, "$name.png")))
     }
 
     @Test

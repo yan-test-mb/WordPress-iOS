@@ -30,7 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.Instant
-import java.time.ZoneOffset
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import org.wordpress.android.port.postSettingsDraftSaver
 
@@ -41,6 +41,8 @@ internal fun PostSettingsDialog(
     onDismiss: () -> Unit,
 ) {
     var draft by rememberSaveable(initial, stateSaver = postSettingsDraftSaver) { mutableStateOf(initial) }
+    var pickingDate by rememberSaveable(initial) { mutableStateOf(false) }
+    val zone = ZoneId.systemDefault()
     val validationError = draft.validate()
 
     AlertDialog(
@@ -81,15 +83,11 @@ internal fun PostSettingsDialog(
 
                 HorizontalDivider()
 
-                Text("Publish date (UTC)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                OutlinedTextField(
-                    value = draft.scheduledDateGmt,
-                    onValueChange = { draft = draft.copy(scheduledDateGmt = it) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("UTC timestamp") },
-                    placeholder = { Text("Immediately (or 2026-12-31T09:00:00)") },
-                    singleLine = true,
-                )
+                Text("Publish date", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                OutlinedButton(onClick = { pickingDate = true }) {
+                    Text("Choose date and time")
+                }
+                draft.parsedScheduledInstant()?.let { Text(scheduleDateLabel(it, zone)) }
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -111,7 +109,7 @@ internal fun PostSettingsDialog(
                     }
                     OutlinedButton(onClick = {
                         val tomorrow = Instant.now()
-                            .atZone(ZoneOffset.UTC)
+                            .atZone(zone)
                             .plusDays(1)
                             .withHour(9)
                             .withMinute(0)
@@ -211,15 +209,31 @@ internal fun PostSettingsDialog(
             }
         },
     )
+    if (pickingDate) {
+        PostSchedulePicker(
+            draft.parsedScheduledInstant(),
+            zone,
+            onDismiss = { pickingDate = false },
+            onSelect = {
+                val status = if (it.isAfter(Instant.now())) "future"
+                    else if (draft.status == "future") "draft" else draft.status
+                draft = draft.copy(scheduledDateGmt = PostSettingsDraft.formatUtc(it), status = status)
+                pickingDate = false
+            },
+        )
+    }
 }
 
 @Composable
 internal fun PrepublishingDialog(
     settings: PostSettingsDraft,
+    onScheduleDate: (Instant) -> Unit,
     onEditSettings: () -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val zone = ZoneId.systemDefault()
+    var pickingDate by rememberSaveable { mutableStateOf(false) }
     val validationError = settings.validate()
     val heading = when (settings.status) {
         "future" -> "Schedule this post?"
@@ -241,7 +255,14 @@ internal fun PrepublishingDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SummaryRow("Status", PostStatusOption.fromApi(settings.status).label)
                 SummaryRow("Visibility", settings.visibilityLabel())
-                SummaryRow("Publish date", settings.timingLabel())
+                val publishDate = settings.parsedScheduledInstant()?.let { scheduleDateLabel(it, zone) }
+                if (settings.status in setOf("publish", "future")) {
+                    TextButton(onClick = { pickingDate = true }) {
+                        Text("Publish date: ${publishDate ?: "Immediately"}")
+                    }
+                } else {
+                    SummaryRow("Publish date", publishDate ?: "Immediately")
+                }
                 if (settings.slug.isNotBlank()) {
                     SummaryRow("Slug", settings.slug)
                 }
@@ -284,6 +305,17 @@ internal fun PrepublishingDialog(
             }
         },
     )
+    if (pickingDate) {
+        PostSchedulePicker(
+            settings.parsedScheduledInstant(),
+            zone,
+            onDismiss = { pickingDate = false },
+            onSelect = {
+                onScheduleDate(it)
+                pickingDate = false
+            },
+        )
+    }
 }
 
 @Composable

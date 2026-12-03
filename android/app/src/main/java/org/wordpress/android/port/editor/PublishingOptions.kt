@@ -67,21 +67,16 @@ data class PostSettingsDraft(
         else -> "Public"
     }
 
-    fun timingLabel(): String {
-        val trimmed = scheduledDateGmt.trim()
-        return if (trimmed.isEmpty()) "Immediately" else "${trimmed.removeSuffix("Z")} UTC"
-    }
-
     fun validate(clock: Clock = Clock.systemUTC()): String? {
         val trimmedDate = scheduledDateGmt.trim()
         if (trimmedDate.isNotEmpty()) {
             val parsed = parsedScheduledInstant()
-                ?: return "Enter a valid UTC date like 2026-12-31T09:00:00."
+                ?: return "Choose a valid publish date and time."
             if (status == "future" && !parsed.isAfter(Instant.now(clock).plusSeconds(60))) {
-                return "Scheduled publish date must be more than 1 minute in the future (UTC)."
+                return "Scheduled publish date must be more than 1 minute in the future."
             }
         } else if (status == "future") {
-            return "Set a future UTC publish date to schedule this post."
+            return "Set a future publish date to schedule this post."
         }
         if (status == "private" && password.isNotBlank()) {
             return "Private posts cannot also have a password."

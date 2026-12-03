@@ -89,6 +89,7 @@ internal fun BlockEditorScreen(
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
     var publishOverrideStatus by rememberSaveable(post?.id) { mutableStateOf<String?>(null) }
+    var publishOverrideDate by rememberSaveable(post?.id) { mutableStateOf<String?>(null) }
 
     val syncBlocks = { nextBlocks: List<EditorBlock>, recordUndo: Boolean ->
         if (recordUndo) {
@@ -116,11 +117,10 @@ internal fun BlockEditorScreen(
         }
     }
 
-    val buildSaveOptions = { targetStatus: String? ->
-        val settings = draft.settings
+    fun buildSaveOptions(targetStatus: String?, settings: PostSettingsDraft = draft.settings): PostSaveOptions {
         val effectiveStatus = targetStatus ?: settings.status
         val scheduledInstant = settings.parsedScheduledInstant()
-        PostSaveOptions(
+        return PostSaveOptions(
             status = effectiveStatus,
             dateGmt = scheduledInstant,
             clearDateGmt = scheduledInstant == null && effectiveStatus == "publish" && post?.dateGmt != null,
@@ -143,6 +143,7 @@ internal fun BlockEditorScreen(
             showSettings = true
         } else if (effectiveSettings.needsPrepublishingConfirmation(post?.status)) {
             publishOverrideStatus = effectiveStatus
+            publishOverrideDate = null
             draft = draft.copy(confirmPublish = true)
         } else {
             save(draft.title, currentBody, buildSaveOptions(effectiveStatus))
@@ -546,21 +547,31 @@ internal fun BlockEditorScreen(
 
     if (draft.confirmPublish) {
         val statusToConfirm = publishOverrideStatus ?: draft.settings.status
-        val confirmSettings = draft.settings.copy(status = statusToConfirm)
+        val confirmSettings = draft.settings.copy(
+            status = statusToConfirm,
+            scheduledDateGmt = publishOverrideDate ?: draft.settings.scheduledDateGmt,
+        )
         PrepublishingDialog(
             settings = confirmSettings,
+            onScheduleDate = {
+                publishOverrideStatus = "future"
+                publishOverrideDate = PostSettingsDraft.formatUtc(it)
+            },
             onEditSettings = {
-                draft = draft.copy(confirmPublish = false, settings = confirmSettings)
+                draft = draft.copy(confirmPublish = false)
                 publishOverrideStatus = null
+                publishOverrideDate = null
                 showSettings = true
             },
             onConfirm = {
-                draft = draft.copy(confirmPublish = false, settings = confirmSettings)
+                draft = draft.copy(confirmPublish = false)
                 publishOverrideStatus = null
-                save(draft.title, currentBody, buildSaveOptions(statusToConfirm))
+                publishOverrideDate = null
+                save(draft.title, currentBody, buildSaveOptions(statusToConfirm, confirmSettings))
             },
             onDismiss = {
                 publishOverrideStatus = null
+                publishOverrideDate = null
                 draft = draft.copy(confirmPublish = false)
             },
         )

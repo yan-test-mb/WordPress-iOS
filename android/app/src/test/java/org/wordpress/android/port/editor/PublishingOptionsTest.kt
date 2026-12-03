@@ -2,6 +2,7 @@ package org.wordpress.android.port.editor
 
 import java.time.Clock
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +14,13 @@ import org.wordpress.android.port.Post
 
 class PublishingOptionsTest {
     private val fixedClock = Clock.fixed(Instant.parse("2026-12-03T10:00:00Z"), ZoneOffset.UTC)
+
+    @Test
+    fun schedulePickerConvertsLocalDateAndTimeToUtcAcrossDayBoundary() {
+        val day = Instant.parse("2027-06-08T00:00:00Z").toEpochMilli()
+        val instant = scheduleInstant(day, 23, 30, ZoneId.of("America/Los_Angeles"))
+        assertEquals("2027-06-09T06:30:00", PostSettingsDraft.formatUtc(instant))
+    }
 
     @Test
     fun validatesScheduledDatesAndPrivatePasswordConstraints() {
