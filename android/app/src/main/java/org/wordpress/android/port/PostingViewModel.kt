@@ -380,7 +380,7 @@ class PostingViewModel internal constructor(
             } catch (error: Exception) {
                 val credentialsRejected = (error as? WordPressRequestException)?.credentialsRejected == true ||
                     (error as? WordPressComAuthException)?.credentialsRejected == true
-                if (credentialsRejected) {
+                if (credentialsRejected && state.screen == Screen.Posts) {
                     state = state.copy(search = null)
                     showReconnect()
                     return@launch
