@@ -43,6 +43,25 @@ class NotificationsUiTest {
     }
 
     @Test
+    fun appHeaderBackReturnsFromDetailToInboxThenPosts() {
+        compose.onNodeWithText("Try demo").performScrollTo().performClick()
+        waitFor("Posts")
+        compose.onNodeWithText("Posts").performClick()
+        waitFor("Notifications")
+        compose.onNodeWithText("Notifications").performClick()
+        val subject = "Reyansh Pawar commented on My Top 10 Pastry Recipes"
+        waitFor(subject)
+        compose.onNodeWithText(subject).performClick()
+
+        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText("Back to posts").assertIsDisplayed()
+        compose.onNodeWithText(subject).assertIsDisplayed()
+        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText("Posts").assertIsDisplayed()
+        compose.onNodeWithText("Back to posts").assertDoesNotExist()
+    }
+
+    @Test
     fun typingAnotherReplyDismissesThePreviousConfirmation() {
         compose.onNodeWithText("Try demo").performScrollTo().performClick()
         waitFor("Posts")

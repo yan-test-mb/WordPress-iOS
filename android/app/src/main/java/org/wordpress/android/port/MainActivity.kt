@@ -183,7 +183,7 @@ private fun WordPressApp(
                 contentAlignment = Alignment.TopCenter,
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
-                    AppHeader(state, posting)
+                    AppHeader(state, posting, if (inNotifications) ::backFromNotifications else null)
                     if (inNotifications) {
                         NotificationsScreen(
                             notifications,
@@ -237,7 +237,7 @@ private fun WordPressApp(
 }
 
 @Composable
-private fun AppHeader(state: PostingState, posting: PostingViewModel) {
+private fun AppHeader(state: PostingState, posting: PostingViewModel, notificationBack: (() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -260,7 +260,9 @@ private fun AppHeader(state: PostingState, posting: PostingViewModel) {
                 Text("Demo", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
             }
         }
-        when (state.screen) {
+        if (notificationBack != null) {
+            TextButton(notificationBack) { Text("Back") }
+        } else when (state.screen) {
             Screen.Dashboard -> TextButton(posting::showMe, enabled = !state.busy) { Text("Me") }
             Screen.Sites -> {
                 TextButton(posting::showMe, enabled = !state.busy) { Text("Me") }
