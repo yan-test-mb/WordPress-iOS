@@ -150,8 +150,6 @@ internal fun BlockEditorScreen(
         val uri = pendingDeviceImageUri ?: return@LaunchedEffect
         val targetId = deviceUploadBlockId ?: return@LaunchedEffect
         val repo = mediaRepository ?: return@LaunchedEffect
-        pendingDeviceImageUri = null
-        deviceUploadBlockId = null
         uploadingBlockImage = true
         mediaUploadError = null
         try {
@@ -163,6 +161,8 @@ internal fun BlockEditorScreen(
             mediaUploadError = mediaErrorMessage(failure)
         } finally {
             uploadingBlockImage = false
+            pendingDeviceImageUri = null
+            deviceUploadBlockId = null
         }
     }
 

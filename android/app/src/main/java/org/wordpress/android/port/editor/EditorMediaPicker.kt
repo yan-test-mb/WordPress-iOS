@@ -207,7 +207,6 @@ internal fun FeaturedImageSection(
     LaunchedEffect(pendingUploadUri, mediaRepository) {
         val uri = pendingUploadUri ?: return@LaunchedEffect
         val repo = mediaRepository ?: return@LaunchedEffect
-        pendingUploadUri = null
         uploading = true
         uploadError = null
         try {
@@ -220,6 +219,7 @@ internal fun FeaturedImageSection(
             uploadError = mediaErrorMessage(failure)
         } finally {
             uploading = false
+            pendingUploadUri = null
         }
     }
 
