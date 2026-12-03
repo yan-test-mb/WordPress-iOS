@@ -6,7 +6,6 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.SystemClock
-import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ComposeTimeoutException
@@ -18,7 +17,6 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -36,11 +34,6 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import java.io.File
-import java.net.UnknownHostException
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -75,66 +68,6 @@ class PostingUiTest {
     }
 
     @Test
-    fun selfHostedSignInShowsDistinctFailuresAndClearsTheOldError() {
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val request = chain.request()
-            val (status, body) = when (request.url.host) {
-                "rest-disabled.test" -> 403 to """{"code":"rest_disabled"}"""
-                "not-wordpress.test" -> 404 to "<html>Not found</html>"
-                "unreachable.test" -> throw UnknownHostException()
-                else -> error("Unexpected request: ${request.url}")
-            }
-            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
-                .code(status).message(status.toString()).body(body.toResponseBody()).build()
-        }.build()
-        compose.activityRule.scenario.onActivity { activity ->
-            val posting = PostingViewModel(activity.application, WordPressComOAuth("", "", "")) { site, username, password ->
-                WordPressPosts.connect(site, username, password, client)
-            }
-            val notifications = ViewModelProvider(activity)[NotificationsViewModel::class.java]
-            activity.setContent { WordPressApp(posting, notifications) {} }
-        }
-        field("Username").performTextReplacement("test-user")
-        field("Application password").performTextReplacement("not-a-real-password")
-
-        val disabled = "This site's WordPress REST API is disabled. Enable it to connect; XML-RPC-only sites aren't supported."
-        field("Site address").performTextReplacement("https://rest-disabled.test")
-        click("Connect", scroll = true)
-        waitFor(disabled)
-        node(disabled).assertIsDisplayed()
-        screenshot("A7-rest-disabled")
-
-        val nonWordPress = "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."
-        field("Site address").performTextReplacement("https://not-wordpress.test")
-        node(disabled).assertDoesNotExist()
-        click("Connect", scroll = true)
-        waitFor(nonWordPress)
-        node(nonWordPress).assertIsDisplayed()
-        screenshot("A8-not-wordpress")
-
-        val unreachable = "The site's hostname could not be found. Check the site address."
-        field("Site address").performTextReplacement("https://unreachable.test")
-        click("Connect", scroll = true)
-        waitFor(unreachable)
-        node(unreachable).assertIsDisplayed()
-        screenshot("A8-unreachable")
-
-        val clear = compose.onNodeWithContentDescription("Clear site address")
-        clear.assertIsDisplayed().performClick()
-        node(unreachable).assertDoesNotExist()
-        clear.assertDoesNotExist()
-        node("Connect").assertIsNotEnabled()
-        screenshot("A9-address-cleared")
-
-        field("Site address").performTextReplacement("https://unreachable.test")
-        click("Connect", scroll = true)
-        waitFor(unreachable)
-        field("Site address").performTextReplacement("")
-        node(unreachable).assertDoesNotExist()
-        node("Connect").assertIsNotEnabled()
-    }
-
-    @Test
     fun phoneSignInStaysPortraitWhenDeviceRotationChanges() {
         assumeTrue(compose.activity.resources.configuration.smallestScreenWidthDp < 600)
         try {
@@ -144,7 +77,7 @@ class PostingUiTest {
                 assertEquals(Configuration.ORIENTATION_PORTRAIT, activity.resources.configuration.orientation)
             }
             node("Connect your site").assertIsDisplayed()
-            screenshot("A12-portrait-with-landscape-rotation")
+            captureSignInScreenshot("A12-portrait-with-landscape-rotation")
 
             openDemo()
             compose.waitUntil(5_000) {
@@ -455,12 +388,6 @@ class PostingUiTest {
         waitFor("Posts")
     }
 
-    private fun screenshot(name: String) {
-        if (InstrumentationRegistry.getArguments().getString("captureSignInScreenshots") != "true") return
-        val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
-        check(device.takeScreenshot(File(directory, "$name.png")))
-    }
-
     private fun hideKeyboard() {
         compose.waitForIdle()
         val ime = WindowInsetsCompat.Type.ime()
@@ -493,4 +420,11 @@ class PostingUiTest {
             throw AssertionError("Timed out waiting for \"$text\".\n${compose.onRoot().printToString(maxDepth = 4)}", failure)
         }
     }
+}
+
+internal fun captureSignInScreenshot(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("captureSignInScreenshots") != "true") return
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+    check(UiDevice.getInstance(instrumentation).takeScreenshot(File(directory, "$name.png")))
 }

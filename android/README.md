@@ -26,7 +26,9 @@ Use an HTTPS self-hosted WordPress site that supports application passwords (Wor
 
 The WordPress REST API must be enabled. XML-RPC-only sites aren't supported.
 
-Self-hosted credentials are kept only for the current app session. The editor accepts plain text or raw HTML so it can preserve the markup in existing posts; it is not a block editor. New posts default to drafts. Publishing is a separate confirmed action; updates to already-published posts go live when saved.
+Self-hosted credentials are encrypted at rest using Android Keystore and restored when the app relaunches. **Disconnect** removes the saved connection from this device; it does not revoke the application password on the site.
+
+The editor accepts plain text or raw HTML so it can preserve the markup in existing posts; it is not a block editor. New posts default to drafts. Publishing is a separate confirmed action; updates to already-published posts go live when saved.
 
 ## Sign in to WordPress.com
 
