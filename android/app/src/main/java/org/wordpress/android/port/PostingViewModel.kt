@@ -463,24 +463,27 @@ class PostingViewModel internal constructor(
                     if (session.summary.id == settingsSite && session.canManageSite) {
                         state = state.copy(screen = Screen.SiteSettings, siteSettingsDraft = settingsDraft)
                     }
-                    firstPage?.getOrThrow()
+                    val postsError = firstPage?.exceptionOrNull()
                     if (mediaSearch != null && session.summary.id == mediaSearch.first) {
                         val result = firstPage?.getOrNull()
                         val media = currentMediaRepository()
-                        if (result != null && media != null) {
-                            val site = result.page.canCreatePost?.let { session.summary.copy(canCreatePost = it) }
-                                ?: session.summary
+                        if (media != null && (result != null || postsError is IOException && postsError !is WordPressRequestException)) {
+                            val site = session.summary.copy(
+                                canCreatePost = result?.page?.canCreatePost ?: (result != null && session.summary.canCreatePost),
+                            )
                             sessions.put(session.copy(summary = site))
                             state = state.copy(
                                 site = site,
                                 sites = sessions.summaries,
-                                posts = result.page.posts,
-                                hasMore = result.page.hasMore,
-                                postConflicts = result.conflicts.associateBy { it.local.id },
+                                posts = result?.page?.posts.orEmpty(),
+                                hasMore = result?.page?.hasMore == true,
+                                postConflicts = result?.conflicts.orEmpty().associateBy { it.local.id },
                             )
                             showMedia(media, mediaSearch.second)
+                            return@work
                         }
                     }
+                    firstPage?.getOrThrow()
                 } else {
                     sessions.put(session)
                     state = state.copy(sites = sessions.summaries)

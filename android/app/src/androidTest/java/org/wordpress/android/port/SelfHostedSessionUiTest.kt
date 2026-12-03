@@ -143,6 +143,31 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun restoringMediaOfflineKeepsTheSearchForRetry() {
+        val online = AtomicBoolean(true)
+        withRestoredSession(customPostTransport(online = online::get)) { scenario ->
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("Media library")
+            compose.onNodeWithText("Media library").performClick()
+            waitFor("Search media")
+            compose.onNode(hasText("Search media") and hasSetTextAction()).performTextReplacement("portrait")
+            waitFor("No Results for “portrait”")
+
+            online.set(false)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor("Back to posts")
+            compose.onNode(hasText("portrait") and hasSetTextAction()).assertExists()
+            online.set(true)
+            compose.onNodeWithText("Refresh").performClick()
+            waitFor("No Results for “portrait”")
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun restoringWithoutAViewModelKeepsAnUnsavedCustomPost() {
         withRestoredSession(customPostTransport()) { scenario ->
             openNewBook()
@@ -329,8 +354,10 @@ class SelfHostedSessionUiTest {
         rejectPassword: () -> Boolean = { false },
         hasBooks: () -> Boolean = { true },
         restrictPosts: () -> Boolean = { false },
+        online: () -> Boolean = { true },
     ) =
         OkHttpClient.Builder().addInterceptor { chain ->
+            if (!online()) throw IOException("No network")
             val request = chain.request()
             val status = when {
                 request.url.encodedPath != "/wp-json/wp/v2/posts" -> 200
