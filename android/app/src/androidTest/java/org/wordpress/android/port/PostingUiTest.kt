@@ -21,6 +21,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.filterToOne
@@ -127,6 +128,44 @@ class PostingUiTest {
     }
 
     @Test
+    fun openingReaderKeepsTheConnectionDraft() {
+        click("Enter your existing site address")
+        field("Site address").performTextReplacement("https://example.invalid")
+        click("Continue", scroll = true)
+        field("Username").performTextReplacement("test-user")
+        field("Application password").performTextReplacement("not-a-real-password")
+        hideKeyboard()
+
+        click("Reader")
+        waitFor("Back")
+        click("Back")
+
+        node("https://example.invalid").assertExists()
+        compose.onNode(hasSetTextAction() and hasText("test-user")).assertExists()
+        node("Connect").assertIsEnabled()
+
+        compose.activityRule.scenario.recreate()
+        node("Connect").assertIsNotEnabled()
+    }
+
+    @Test
+    fun openingTagsClearsTheLikedGateAndClosingTagsSelectsDiscover() {
+        click("Reader")
+        click("Liked", scroll = true)
+        val signIn = "Sign in to WordPress.com to use this feature."
+        node(signIn).assertIsDisplayed()
+
+        click("Tags", scroll = true)
+        node("Tags").assertIsSelected()
+        node(signIn).assertDoesNotExist()
+        node("Enter a tag to browse articles.").assertIsDisplayed()
+
+        click("Tags", scroll = true)
+        node("Discover").assertIsSelected()
+        node("Enter a tag to browse articles.").assertDoesNotExist()
+    }
+
+    @Test
     fun scheduledPostLabelsFollowClockPreferenceWithoutMovingTheSchedule() {
         val instant = Instant.parse("2099-03-08T07:30:00Z")
         check(instrumentation.targetContext.getSharedPreferences("demo", 0).edit().putString(
@@ -226,6 +265,27 @@ class PostingUiTest {
             compose.activityRule.scenario.onActivity { activity ->
                 assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, activity.requestedOrientation)
             }
+        } finally {
+            device.setOrientationNatural()
+            device.unfreezeRotation()
+        }
+    }
+
+    @Test
+    fun openingReaderFromSignInAllowsRotationUntilReturning() {
+        assumeTrue(compose.activity.resources.configuration.smallestScreenWidthDp < 600)
+        try {
+            device.setOrientationLeft()
+            click("Reader")
+            compose.waitUntil(5_000) {
+                compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            }
+            node("Back").assertIsDisplayed()
+            click("Back")
+            compose.waitUntil(5_000) {
+                compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+            }
+            node("Connect your site").assertIsDisplayed()
         } finally {
             device.setOrientationNatural()
             device.unfreezeRotation()
