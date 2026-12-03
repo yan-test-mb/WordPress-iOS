@@ -265,7 +265,7 @@ class PostingViewModel internal constructor(
         val posts = repository ?: return
         val page = if (more) state.page + 1 else 1
         work(
-            reconnectOnRejection = !more,
+            reconnectOnRejection = true,
             load = { posts.list(page) },
             update = { result ->
                 state = state.copy(
@@ -361,10 +361,11 @@ class PostingViewModel internal constructor(
 
     fun leavePosts() {
         if (state.busy) return
-        if (!state.isWordPressCom) {
-            disconnect()
+        if (state.isDemo) {
+            leaveSession()
             return
         }
+        if (!state.isWordPressCom) return
         repository = null
         selectedWordPressComSiteId = null
         state = PostingState(

@@ -213,8 +213,12 @@ internal fun WordPressApp(
         }
     }
     BackHandler(
-        inNotifications || state.screen == Screen.Posts || state.screen == Screen.Preview ||
-            state.screen == Screen.Stats || state.busy && state.screen != Screen.Edit,
+        inNotifications || when (state.screen) {
+            Screen.Posts -> state.isDemo || state.isWordPressCom
+            Screen.Preview, Screen.Stats -> true
+            Screen.Edit -> false
+            else -> state.busy
+        },
     ) {
         if (inNotifications) backFromNotifications() else posting.back()
     }
@@ -475,7 +479,7 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
             )
         }
         HorizontalDivider()
-        Text(post.preview.asText().ifBlank { "This post has no content." }, style = MaterialTheme.typography.bodyLarge)
+        PostContent(post.preview)
     }
 }
 
