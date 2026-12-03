@@ -24,11 +24,15 @@ class WordPressPosts private constructor(
     private val client: OkHttpClient,
     private val wordpressComId: Long? = null,
     private val listStatus: String = "any",
+    private val selfHostedUsername: String? = null,
 ) : Posts, SitePreferences {
     private val readClient = client.newBuilder().retryOnConnectionFailure(true).build()
 
     val siteLabel: String get() = site.host
     val siteAddress: String get() = site.toString()
+
+    internal fun credentials(password: String): SelfHostedCredentials =
+        SelfHostedCredentials(root.toString(), checkNotNull(selfHostedUsername), password)
 
     internal fun siteMetadata(): SiteMetadata {
         var canManageSite = true
@@ -211,21 +215,18 @@ class WordPressPosts private constructor(
 
         fun connect(site: String, username: String, password: String, client: OkHttpClient = OkHttpClient()): WordPressPosts {
             val url = requireSiteUrl(site)
-            require(username.isNotBlank() && ':' !in username) { "Enter a WordPress username without a colon." }
-            val token = password.filterNot(Char::isWhitespace)
-            require(token.isNotEmpty()) { "Enter a WordPress application password." }
+            val authorization = authorization(username, password)
+            val noRedirects = noRedirects(client)
             val login = username.trim()
-            val authorization = Credentials.basic(login, token, Charsets.UTF_8)
-            val noRedirects = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
             val roots = candidateRoots(url)
             for ((index, root) in roots.withIndex()) {
-                val posts = WordPressPosts(siteAddress(url), root, authorization, noRedirects)
+                val posts = WordPressPosts(siteAddress(url), root, authorization, noRedirects, selfHostedUsername = login)
                 try {
                     val account = JSONObject(posts.request("users/me", "context" to "edit").body)
                     account.getLong("id")
                     val canonicalLogin = account.optString("username")
                     if ('@' in login && canonicalLogin.isNotBlank() && ':' !in canonicalLogin && canonicalLogin != login) {
-                        return WordPressPosts(posts.site, root, Credentials.basic(canonicalLogin, token, Charsets.UTF_8), noRedirects)
+                        return WordPressPosts(posts.site, root, authorization(canonicalLogin, password), noRedirects, selfHostedUsername = canonicalLogin)
                     }
                     return posts
                 } catch (error: WordPressRequestException) {
@@ -236,6 +237,24 @@ class WordPressPosts private constructor(
             }
             error("No WordPress REST root available.")
         }
+
+        internal fun restore(credentials: SelfHostedCredentials, client: OkHttpClient = OkHttpClient()): WordPressPosts =
+            requireSiteUrl(credentials.siteRoot).let { root ->
+                WordPressPosts(
+                    siteAddress(root), root, authorization(credentials.username, credentials.password),
+                    noRedirects(client), selfHostedUsername = credentials.username,
+                )
+            }
+
+        private fun authorization(username: String, password: String): String {
+            require(username.isNotBlank() && ':' !in username) { "Enter a WordPress username without a colon." }
+            val token = password.filterNot(Char::isWhitespace)
+            require(token.isNotEmpty()) { "Enter a WordPress application password." }
+            return Credentials.basic(username.trim(), token, Charsets.UTF_8)
+        }
+
+        private fun noRedirects(client: OkHttpClient): OkHttpClient =
+            client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
         private fun requireSiteUrl(site: String): HttpUrl {
             val input = site.trim()

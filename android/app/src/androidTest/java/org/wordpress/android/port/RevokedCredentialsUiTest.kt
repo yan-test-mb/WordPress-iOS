@@ -21,11 +21,13 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 
 class RevokedCredentialsUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private val selfHostedSession get() = SelfHostedSessionStore(compose.activity.application)
     private val revoked = AtomicBoolean()
     private val transport = OkHttpClient.Builder().addInterceptor { chain ->
         val request = chain.request()
@@ -46,6 +48,9 @@ class RevokedCredentialsUiTest {
             .code(status).message(status.toString()).body(body.toResponseBody()).build()
     }.build()
 
+    @After
+    fun clearSelfHostedSession() = selfHostedSession.clear()
+
     @Test
     fun refreshAfterRevocationShowsReconnectAndAcceptsAReplacementPassword() {
         val activity = compose.activity
@@ -62,10 +67,12 @@ class RevokedCredentialsUiTest {
         connect("oldpassword")
         openPosts()
         waitFor("Cached post")
+        check(selfHostedSession.hasCredentials())
         revoked.set(true)
         compose.onNodeWithText("Refresh").performClick()
 
         waitFor("Reconnect your site")
+        check(!selfHostedSession.hasCredentials())
         compose.onNodeWithText("WordPress no longer accepts your application password.", substring = true)
             .assertIsDisplayed()
         compose.onNodeWithText("Cached post").assertDoesNotExist()
@@ -76,6 +83,7 @@ class RevokedCredentialsUiTest {
         connect("newpassword")
         openPosts()
         waitFor("Fresh post")
+        check(selfHostedSession.hasCredentials())
         compose.onNodeWithText("Reconnect").assertDoesNotExist()
     }
 

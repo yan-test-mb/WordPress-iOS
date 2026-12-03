@@ -62,6 +62,8 @@ class PostingViewModel internal constructor(
     private var hasLoadedWordPressComSites = false
     private var meParent = Screen.Connect
     private var sitesParent = Screen.Dashboard
+    private val selfHostedSession = SelfHostedSessionStore(application)
+    private var savedSelfHostedId: String? = null
     internal var statsSource: StatsSource? = null
         private set
 
@@ -78,8 +80,12 @@ class PostingViewModel internal constructor(
     var appearance by mutableStateOf(AppAppearance.fromPreference(appPreferences.getString("appearance", null)))
         private set
 
+    init {
+        if (selfHostedSession.hasCredentials()) restoreSelfHosted()
+    }
+
     fun restoreWordPressCom() {
-        if (state.screen == Screen.Sites && !hasLoadedWordPressComSites) refreshWordPressComSites()
+        if (!state.busy && state.screen == Screen.Sites && !hasLoadedWordPressComSites) refreshWordPressComSites()
     }
 
     fun startWordPressCom(): HttpUrl? {
@@ -160,15 +166,43 @@ class PostingViewModel internal constructor(
     fun connect(site: String, username: String, password: String) = work(
         load = {
             val posts = connectToSite(site, username, password)
-            val metadata = posts.siteMetadata()
-            SiteSession(
-                SiteSummary(posts.siteAddress, metadata.title, posts.siteAddress),
-                posts,
-                preferences = posts,
-                canManageSite = metadata.canManageSite,
-            )
+            posts.list(1)
+            val session = selfHostedSite(posts)
+            selfHostedSession.save(posts.credentials(password))
+            session
         },
-        update = ::addSite,
+        update = {
+            savedSelfHostedId = it.summary.id
+            addSite(it)
+        },
+    )
+
+    private fun selfHostedSite(posts: WordPressPosts): SiteSession {
+        val metadata = posts.siteMetadata()
+        return SiteSession(
+            SiteSummary(posts.siteAddress, metadata.title, posts.siteAddress),
+            posts,
+            preferences = posts,
+            canManageSite = metadata.canManageSite,
+        )
+    }
+
+    private fun restoreSelfHosted() = work(
+        reconnectOnRejection = true,
+        load = {
+            selfHostedSession.read()?.let { credentials ->
+                val posts = WordPressPosts.restore(credentials)
+                selfHostedSite(posts) to runCatching { posts.list(1) }
+            }
+        },
+        update = { restored ->
+            if (restored != null) {
+                val (session, firstPage) = restored
+                savedSelfHostedId = session.summary.id
+                addSite(session)
+                firstPage.getOrThrow()
+            }
+        },
     )
 
     fun openDemo() {
@@ -256,7 +290,14 @@ class PostingViewModel internal constructor(
         if (state.busy) return
         if (state.site?.wordpressComId != null) return
         val id = state.site?.id ?: return
-        showDashboard(sessions.remove(id))
+        if (id == savedSelfHostedId) {
+            work(load = selfHostedSession::clear) {
+                savedSelfHostedId = null
+                showDashboard(sessions.remove(id))
+            }
+        } else {
+            showDashboard(sessions.remove(id))
+        }
     }
 
     fun showSiteSettings() {
@@ -465,16 +506,21 @@ class PostingViewModel internal constructor(
     }
 
     private suspend fun showReconnect(wordPressComRejected: Boolean) {
-        if (wordPressComRejected) {
-            try {
-                withContext(Dispatchers.IO) { wordPressComSession.clearToken() }
-            } catch (error: IOException) {
-                state = state.copy(error = error.message)
-                return
+        val clearSavedSite = !wordPressComRejected && savedSelfHostedId != null && state.site?.id == savedSelfHostedId
+        try {
+            withContext(Dispatchers.IO) {
+                if (wordPressComRejected) wordPressComSession.clearToken()
+                else if (clearSavedSite) selfHostedSession.clear()
             }
+        } catch (error: IOException) {
+            state = state.copy(error = error.message)
+            return
+        }
+        if (wordPressComRejected) {
             hasLoadedWordPressComSites = false
             sessions.replaceWordPressCom(emptyList())
         } else {
+            if (clearSavedSite) savedSelfHostedId = null
             state.site?.id?.let(sessions::remove)
         }
         statsSource = null

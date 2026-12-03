@@ -16,6 +16,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -243,21 +244,33 @@ internal fun WordPressApp(
 
 @Composable
 private fun AppHeader(state: PostingState, posting: PostingViewModel, notificationBack: (() -> Unit)?) {
-    Row(
+    FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(38.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
-            contentAlignment = Alignment.Center,
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("W", color = MaterialTheme.colorScheme.onPrimary, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleLarge)
-        }
-        Column(Modifier.weight(1f)) {
-            Text("WordPress", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            if (state.screen != Screen.Connect && state.screen != Screen.Sites) state.site?.let {
-                Text(it.label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(
+                Modifier.size(38.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("W", color = MaterialTheme.colorScheme.onPrimary, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleLarge)
+            }
+            Column {
+                Text(
+                    "WordPress",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (state.screen != Screen.Connect && state.screen != Screen.Sites) state.site?.let {
+                    Text(it.label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         if (state.isDemo && state.screen != Screen.Connect && state.screen != Screen.Sites) {
@@ -311,8 +324,11 @@ private fun ConnectScreen(
         if (state.waitingForWordPressCom) {
             Text("Finish signing in in your browser, then return to the app.")
             TextButton(cancelWordPressCom) { Text("Cancel sign-in") }
-        } else if (wordPressComConfigured && !state.signedInToWordPressCom) {
-            FilledTonalButton(openWordPressCom, Modifier.fillMaxWidth(), enabled = !busy) { Text("Sign in to WordPress.com") }
+        } else if (!state.signedInToWordPressCom) {
+            FilledTonalButton(openWordPressCom, Modifier.fillMaxWidth(), enabled = wordPressComConfigured && !busy) {
+                Text("Sign in to WordPress.com")
+            }
+            if (!wordPressComConfigured) Text("WordPress.com sign-in isn't configured in this build.")
             HorizontalDivider()
         }
         Text("Connect a self-hosted WordPress site that uses HTTPS.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -378,7 +394,7 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel, openNoti
                 Text("Posts", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 if (state.site?.canCreatePost == true) Button(posting::create, enabled = !state.busy) { Text("New post") }
             }
-            Row {
+            FlowRow(Modifier.fillMaxWidth()) {
                 TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
                 TextButton(posting::openStats, enabled = !state.busy) { Text(stringResource(R.string.stats_title)) }
                 if (state.site?.wordpressComId != null) {
@@ -413,10 +429,10 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(
+        FlowRow(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(back) { Text("Back to posts") }
             if (post.isEditable) {

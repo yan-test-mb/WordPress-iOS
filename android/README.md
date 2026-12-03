@@ -24,7 +24,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Use an HTTPS self-hosted WordPress site that supports application passwords (WordPress 5.6 or newer). In its dashboard, open **Users → Profile → Application Passwords** and generate one for this app. Enter the site's HTTPS address, your username, and the generated application password, not your regular login password. Use the final site address after any redirect. The app supports the usual `/wp-json/` root and the plain-permalink `?rest_route=/` fallback. Your WordPress role controls what you can edit or publish.
 
-Self-hosted credentials are kept only for the current app session. The editor accepts plain text or raw HTML so it can preserve the markup in existing posts; it is not a block editor. New posts default to drafts. Publishing is a separate confirmed action; updates to already-published posts go live when saved.
+The last self-hosted connection is encrypted at rest using Android Keystore and restored when the app relaunches. Other self-hosted connections are kept for the current session. **Disconnect site** in **Me** removes that connection from this device; it does not revoke the application password on the site.
+
+The editor accepts plain text or raw HTML so it can preserve the markup in existing posts; it is not a block editor. New posts default to drafts. Publishing is a separate confirmed action; updates to already-published posts go live when saved.
 
 Choose **Switch site** in My Site to find both self-hosted and WordPress.com sites or add another connection. **Site settings** lets eligible self-hosted users change the site title and tagline. **Me** gives access to self-hosted account settings and app appearance.
 

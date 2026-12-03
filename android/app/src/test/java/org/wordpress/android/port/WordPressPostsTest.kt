@@ -321,6 +321,25 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun restoresTheDiscoveredRestRootAndCredentialsWithoutProbingForItAgain() {
+        val requests = mutableListOf<Request>()
+        val transport = transport { request ->
+            requests += request
+            reply(request, 200, "[]")
+        }
+
+        val credentials = SelfHostedCredentials("https://example.org/blog/?rest_route=/", "writer", "abcd efgh")
+        val posts = WordPressPosts.restore(credentials, transport)
+        assertTrue(requests.isEmpty())
+
+        posts.list(1)
+        val request = requests.single()
+        assertEquals("/blog/", request.url.encodedPath)
+        assertEquals("/wp/v2/posts", request.url.queryParameter("rest_route"))
+        assertEquals(Credentials.basic("writer", "abcdefgh"), request.header("Authorization"))
+    }
+
+    @Test
     fun creatingPostSendsExplicitOpenDiscussionSettings() {
         val writes = mutableListOf<JSONObject>()
         val transport = transport { request ->
@@ -477,6 +496,9 @@ class WordPressPostsTest {
         val account = posts.account()
         assertEquals(newEmail, posts.saveAccount(account, account.copy(email = newEmail)).email)
         assertTrue(posts.list(1).posts.isEmpty())
+        val restored = WordPressPosts.restore(posts.credentials("token"), transport)
+        assertEquals(posts.siteAddress, restored.siteAddress)
+        assertTrue(restored.list(1).posts.isEmpty())
     }
 
     @Test

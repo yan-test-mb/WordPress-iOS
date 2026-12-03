@@ -166,7 +166,7 @@ internal fun MeScreen(state: PostingState, posting: PostingViewModel) {
             text = {
                 Text(
                     if (demo) "Your local demo posts will be here when you return."
-                    else "This removes the site from this app session. It doesn’t change your site or other connections.",
+                    else "This removes the connection from this device. It doesn’t change your site or other connections.",
                 )
             },
             confirmButton = {
