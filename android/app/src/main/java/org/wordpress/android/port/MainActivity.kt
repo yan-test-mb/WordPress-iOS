@@ -60,6 +60,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
@@ -91,6 +92,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -907,10 +909,7 @@ private fun PostsScreen(
                             }
                         }
                         TextButton(openNotifications, enabled = !state.busy) { Text(stringResource(R.string.notifications_title)) }
-                        SecondaryTabRow(selectedTabIndex = if (scheduledOnly) 1 else 0) {
-                            Tab(selected = !scheduledOnly, onClick = { onTabSelected(false) }, text = { Text("All posts") })
-                            Tab(selected = scheduledOnly, onClick = { onTabSelected(true) }, text = { Text("Scheduled") })
-                        }
+                        PostListTabs(scheduledOnly, onTabSelected)
                         if (posts.isEmpty() && !state.busy && state.error == null) {
                             val message = when {
                                 scheduledOnly && state.hasMore -> "No scheduled posts on the loaded pages."
@@ -975,6 +974,21 @@ private fun PostsScreen(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PostListTabs(scheduledOnly: Boolean, onTabSelected: (Boolean) -> Unit) {
+    val selectedIndex = if (scheduledOnly) 1 else 0
+    val tabs: @Composable () -> Unit = {
+        Tab(selected = !scheduledOnly, onClick = { onTabSelected(false) }, text = { Text("All posts") })
+        Tab(selected = scheduledOnly, onClick = { onTabSelected(true) }, text = { Text("Scheduled") })
+    }
+    if (LocalDensity.current.fontScale >= 1.5f) {
+        SecondaryScrollableTabRow(selectedTabIndex = selectedIndex, edgePadding = 0.dp, tabs = tabs)
+    } else {
+        SecondaryTabRow(selectedTabIndex = selectedIndex, tabs = tabs)
     }
 }
 
