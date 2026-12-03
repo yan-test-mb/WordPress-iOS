@@ -51,6 +51,29 @@ class SelfHostedSessionUiTest {
         }
     }
 
+    @Test
+    fun restoringWithoutAViewModelReturnsToSiteSettingsForTheSavedConnection() {
+        val store = SelfHostedSessionStore(InstrumentationRegistry.getInstrumentation().targetContext)
+        store.save(SelfHostedCredentials("https://127.0.0.1:1/wp-json/", "test-user", "test-app-password"))
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                assertConnected()
+                compose.onNodeWithText("Site settings").performClick()
+                waitFor("Try again")
+
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+
+                waitFor("Try again")
+                compose.onNodeWithText("Site settings").assertIsDisplayed()
+                compose.onNodeWithText("Back").performClick()
+                assertConnected()
+            }
+        } finally {
+            store.clear()
+        }
+    }
+
     private fun assertConnected() {
         waitFor("My Site")
         compose.onAllNodesWithText("127.0.0.1")[0].assertIsDisplayed()

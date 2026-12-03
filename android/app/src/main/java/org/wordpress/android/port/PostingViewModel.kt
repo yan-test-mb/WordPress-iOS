@@ -34,6 +34,7 @@ data class PostingState(
     val waitingForWordPressCom: Boolean = false,
     val reconnectWordPressCom: Boolean = false,
     val siteSettings: SiteSettings? = null,
+    val siteSettingsDraft: SiteSettings? = null,
     val account: SiteAccount? = null,
     val accountEmailError: String? = null,
     val posts: List<Post> = emptyList(),
@@ -116,7 +117,7 @@ class PostingViewModel internal constructor(
     var appearance by mutableStateOf(AppAppearance.fromPreference(appPreferences.getString("appearance", null)))
         private set
 
-    internal fun restoreSavedConnections() {
+    internal fun restoreSavedConnections(settingsSite: String? = null, settingsDraft: SiteSettings? = null) {
         if (restoredConnections) return
         restoredConnections = true
         val startupWork = activeWork
@@ -124,8 +125,9 @@ class PostingViewModel internal constructor(
         viewModelScope.launch {
             startupWork?.join()
             if (selfHostedSession.hasCredentials()) {
-                restoreSelfHosted(selectSelfHosted)
+                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft)
                 activeWork?.join()
+                if (state.screen == Screen.SiteSettings) loadSiteSettings()
             }
             restoreWordPressCom()
         }
@@ -272,7 +274,7 @@ class PostingViewModel internal constructor(
         )
     }
 
-    private fun restoreSelfHosted(select: Boolean) = work(
+    private fun restoreSelfHosted(select: Boolean, settingsSite: String?, settingsDraft: SiteSettings?) = work(
         reconnectOnRejection = select,
         load = {
             selfHostedSession.read()?.let { credentials ->
@@ -291,6 +293,9 @@ class PostingViewModel internal constructor(
                 savedSelfHostedId = session.summary.id
                 if (select) {
                     addSite(session)
+                    if (session.summary.id == settingsSite && session.canManageSite) {
+                        state = state.copy(screen = Screen.SiteSettings, siteSettingsDraft = settingsDraft)
+                    }
                     firstPage?.getOrThrow()
                 } else {
                     sessions.put(session)
@@ -417,13 +422,17 @@ class PostingViewModel internal constructor(
         work(preferences::settings) { updateSiteSettings(session, it) }
     }
 
+    fun editSiteSettings(draft: SiteSettings) {
+        state = state.copy(siteSettingsDraft = draft)
+    }
+
     fun saveSiteSettings(updated: SiteSettings) {
         val session = activeSession ?: return
         val preferences = session.preferences ?: return
         val previous = state.siteSettings ?: return
         work({ preferences.saveSettings(previous, updated) }) {
             updateSiteSettings(session, it)
-            state = state.copy(screen = Screen.Dashboard, siteSettings = null)
+            state = state.copy(screen = Screen.Dashboard, siteSettings = null, siteSettingsDraft = null)
         }
     }
 
@@ -702,6 +711,7 @@ class PostingViewModel internal constructor(
                 page = 1,
                 hasMore = false,
                 siteSettings = null,
+                siteSettingsDraft = null,
                 error = null,
             )
             Screen.Reconnect -> if (state.sites.isNotEmpty()) PostingState(

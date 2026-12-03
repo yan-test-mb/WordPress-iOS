@@ -104,18 +104,17 @@ internal fun SiteSettingsScreen(state: PostingState, posting: PostingViewModel) 
             if (!state.busy) TextButton(posting::loadSiteSettings) { Text("Try again") }
             return@SettingsPage
         }
-        var title by rememberSaveable(settings.title) { mutableStateOf(settings.title) }
-        var tagline by rememberSaveable(settings.tagline) { mutableStateOf(settings.tagline) }
-        val updated = SiteSettings(title.trim(), tagline.trim())
+        val draft = state.siteSettingsDraft ?: settings
+        val updated = SiteSettings(draft.title.trim(), draft.tagline.trim())
         Text("General", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
-            title, { title = it }, Modifier.fillMaxWidth(),
+            draft.title, { posting.editSiteSettings(draft.copy(title = it)) }, Modifier.fillMaxWidth(),
             label = { Text("Site title") },
             singleLine = true,
             enabled = !state.busy,
         )
         OutlinedTextField(
-            tagline, { tagline = it }, Modifier.fillMaxWidth(),
+            draft.tagline, { posting.editSiteSettings(draft.copy(tagline = it)) }, Modifier.fillMaxWidth(),
             label = { Text("Tagline") },
             singleLine = true,
             enabled = !state.busy,
