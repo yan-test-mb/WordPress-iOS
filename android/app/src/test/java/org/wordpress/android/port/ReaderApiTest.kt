@@ -253,6 +253,18 @@ class ReaderApiTest {
     }
 
     @Test
+    fun subscriptionWithUnavailableMetadataStillOpensTheFeed() {
+        respond("""{"subscriptions":[{"feed_ID":"8","name":"Subscribed feed",
+            "meta":{"data":{"feed":{"error":"not_found"}}}}]}""")
+        respond("""{"posts":[]}""")
+        val site = api.page(ReaderFeed.Subscriptions, "test").sites.single()
+        assertEquals(ReaderSite(0, 8, "Subscribed feed"), site)
+        api.page(ReaderFeed.Site(site), "test")
+        server.takeRequest()
+        assertEquals("/rest/v1.2/read/feed/8/posts", server.takeRequest().requestUrl!!.encodedPath)
+    }
+
+    @Test
     fun discoverChannelsUseMatchingStreamsAndSorting() {
         respond("""{"posts":[$article]}""")
         respond("""{"cards":[],"next_page_handle":"next"}""")

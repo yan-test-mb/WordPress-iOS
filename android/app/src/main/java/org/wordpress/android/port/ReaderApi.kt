@@ -199,12 +199,14 @@ internal data class ReaderSite(val blogId: Long, val feedId: Long, val title: St
         fun fromSearch(json: JSONObject): ReaderSite? {
             val data = json.optJSONObject("meta")?.optJSONObject("data")
             val site = data?.optJSONObject("site")
-            val feed = data?.optJSONObject("feed") ?: json
-            val blogId = site?.optLong("ID")?.takeIf { it > 0 } ?: feed.optLong("blog_ID")
-            val feedId = feed.optLong("feed_ID")
+            val feed = data?.optJSONObject("feed")
+            val blogId = site?.optLong("ID")?.takeIf { it > 0 }
+                ?: feed?.optLong("blog_ID")?.takeIf { it > 0 } ?: json.optLong("blog_ID")
+            val feedId = feed?.optLong("feed_ID")?.takeIf { it > 0 } ?: json.optLong("feed_ID")
             if (blogId <= 0 && feedId <= 0) return null
-            val title = site?.string("name").orEmpty().ifBlank { feed.string("name") }
-                .ifBlank { feed.string("title") }.ifBlank { feed.string("URL") }
+            val title = site?.string("name").orEmpty().ifBlank { feed?.string("name").orEmpty() }
+                .ifBlank { json.string("name") }.ifBlank { feed?.string("title").orEmpty() }
+                .ifBlank { json.string("title") }.ifBlank { feed?.string("URL").orEmpty() }.ifBlank { json.string("URL") }
             return ReaderSite(blogId, feedId, title)
         }
     }
