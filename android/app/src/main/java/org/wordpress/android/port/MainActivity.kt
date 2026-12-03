@@ -74,6 +74,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -232,6 +233,13 @@ internal fun WordPressApp(
     } else null
     val clockPreference = rememberClockPreference()
     var showNotifications by rememberSaveable { mutableStateOf(false) }
+    val notificationDetail = rememberSaveable(
+        notifications,
+        saver = Saver(
+            save = { notifications.state.selectedId ?: it.value },
+            restore = { mutableStateOf<String?>(it) },
+        ),
+    ) { mutableStateOf<String?>(null) }
     val fromSites = state.screen == Screen.Sites
     val inNotifications = showNotifications && (state.screen == Screen.Posts || fromSites && state.signedInToWordPressCom)
     val demoNotifications = !fromSites && state.isDemo
@@ -240,12 +248,15 @@ internal fun WordPressApp(
     LaunchedEffect(state.signedInToWordPressCom) {
         if (!state.signedInToWordPressCom && reader.state.signedIn) reader.start(null)
     }
-    LaunchedEffect(inNotifications, demoNotifications, wordPressComNotifications) {
+    val waitingForNotificationHost = showNotifications && !inNotifications && state.busy
+    LaunchedEffect(inNotifications, demoNotifications, wordPressComNotifications, waitingForNotificationHost) {
         if (inNotifications) {
             val accessToken = if (wordPressComNotifications) posting::readWordPressComToken else null
-            notifications.enter(demoNotifications, accessToken)
-        } else {
+            notifications.enter(demoNotifications, accessToken, notificationDetail.value)
+            notificationDetail.value = null
+        } else if (!waitingForNotificationHost) {
             showNotifications = false
+            notificationDetail.value = null
             notifications.close()
         }
     }

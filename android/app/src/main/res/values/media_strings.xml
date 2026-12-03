@@ -3,6 +3,28 @@
     <string name="media_back_posts">Back to posts</string>
     <string name="media_back_library">Back to library</string>
     <string name="media_add">Add media</string>
+    <string name="media_picker_photos">Photo Library</string>
+    <string name="media_picker_files">Choose File</string>
+    <string name="media_picker_camera">Take Photo</string>
+    <string name="media_picker_video">Take Video</string>
+    <string name="media_picker_unavailable">No app is available to open this source.</string>
+    <string name="media_capture_unavailable">The app couldn’t prepare a photo file.</string>
+    <string name="media_upload_attachment">Attachment</string>
+    <string name="media_upload_queued">Waiting to upload</string>
+    <string name="media_upload_retry">Retry</string>
+    <string name="media_upload_remove">Remove</string>
+    <string name="media_upload_queue">Uploads</string>
+    <string name="media_upload_complete">All uploaded</string>
+    <string name="media_upload_none">No Uploads</string>
+    <string name="media_upload_mixed_count">Uploading %1$d · %2$d failed</string>
+    <plurals name="media_upload_failed_count">
+        <item quantity="one">%d upload failed</item>
+        <item quantity="other">%d uploads failed</item>
+    </plurals>
+    <plurals name="media_upload_active_count">
+        <item quantity="one">Uploading %d item</item>
+        <item quantity="other">Uploading %d items</item>
+    </plurals>
     <string name="media_refresh">Refresh</string>
     <string name="media_filter_all">All</string>
     <string name="media_filter_images">Images</string>
@@ -29,6 +51,8 @@
     <string name="media_cancel">Cancel</string>
     <string name="media_save">Save</string>
     <string name="media_discard_title">Discard changes?</string>
+    <string name="media_discard_uploads_title">Discard pending uploads?</string>
+    <string name="media_discard_uploads_message">You can retry or remove these uploads if you stay in the media library.</string>
     <string name="media_discard_message">Your unsaved edits will be lost.</string>
     <string name="media_discard">Discard</string>
     <string name="media_keep_editing">Keep editing</string>
