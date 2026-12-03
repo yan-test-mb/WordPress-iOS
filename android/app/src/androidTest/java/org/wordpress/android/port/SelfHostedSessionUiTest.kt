@@ -576,6 +576,38 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun reconnectingRefreshesTheSiteNameWhenEditContextDiscoveryIsDenied() {
+        val online = AtomicBoolean(true)
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            if (!online.get()) throw IOException("Offline")
+            val request = chain.request()
+            val (status, body) = when (request.url.encodedPath) {
+                "/wp-json/wp/v2/posts" -> 200 to "[]"
+                "/wp-json/wp/v2/settings", "/wp-json/wp/v2/types" -> 403 to "{}"
+                "/wp-json/" -> 200 to """{"name":"Public site name","gmt_offset":0}"""
+                else -> error("Unexpected route: ${request.url.encodedPath}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(status).message("Test fixture").body(body.toResponseBody()).build()
+        }.build()
+        withRestoredSession(transport) { scenario ->
+            waitFor("Public site name")
+            compose.withNetworkDisabled { reconnect ->
+                online.set(false)
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+                waitFor("example.org")
+                online.set(true)
+                reconnect()
+
+                waitFor("Public site name")
+                compose.onAllNodesWithText("Public site name")[0].assertIsDisplayed()
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun refreshingPostsRecoversThePendingDraftAfterAnOfflineLaunch() {
         val online = AtomicBoolean(true)
         withRestoredSession(customPostTransport(postRequest = { _, _ ->

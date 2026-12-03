@@ -339,8 +339,8 @@ class PostingViewModel internal constructor(
             return
         }
         if (state.conflict != null) return
-        if (selfHostedDetailsToRefresh?.let { it == state.connectionId } == true && customTypeDiscovery?.isActive != true) {
-            discoverCustomPostTypes()
+        if (selfHostedDetailsToRefresh?.let { it == state.connectionId } == true) {
+            discoverCustomPostTypes(refreshSiteDetails = true)
         }
         if (pendingSelfHostedPostDraft?.let(::canResumeSelfHostedPostDraft) == true) {
             if (customTypeDiscovery?.isActive != true) discoverCustomPostTypes()
@@ -631,20 +631,20 @@ class PostingViewModel internal constructor(
         discoverCustomPostTypes()
     }
 
-    private fun discoverCustomPostTypes() {
+    private fun discoverCustomPostTypes(refreshSiteDetails: Boolean = false) {
         customTypeDiscovery?.cancel()
         val connectionId = state.connectionId ?: return
         val posts = activeSession?.posts as? WordPressPosts ?: return
         customTypeDiscovery = viewModelScope.launch {
-            val refreshDetails = selfHostedDetailsToRefresh == connectionId
             val (types, metadata) = withContext(Dispatchers.IO) {
-                try {
-                    posts.customPostTypes() to if (refreshDetails) posts.siteMetadata() else null
+                val types = try {
+                    posts.customPostTypes()
                 } catch (_: IOException) {
-                    null to null
+                    null
                 } catch (_: JSONException) {
-                    null to null
+                    null
                 }
+                types to if (refreshSiteDetails) posts.siteMetadata() else null
             }
             if (state.connectionId == connectionId) {
                 if (metadata != null) {
