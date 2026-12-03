@@ -46,8 +46,9 @@ internal fun MediaViewer(
     authorization: (HttpUrl) -> String?,
     onClose: () -> Unit,
 ) {
-    val pages = items.filter { it.kind == MediaKind.Image || it.kind == MediaKind.Video }.ifEmpty { listOf(selected) }
-    val pager = rememberPagerState(initialPage = pages.indexOfFirst { it.id == selected.id }.coerceAtLeast(0)) { pages.size }
+    val available = items.filter { it.kind == MediaKind.Image || it.kind == MediaKind.Video }
+    val pages = if (available.any { it.id == selected.id }) available else available + selected
+    val pager = rememberPagerState(initialPage = pages.indexOfFirst { it.id == selected.id }) { pages.size }
     Surface(Modifier.fillMaxSize()) {
         Column {
             Row(

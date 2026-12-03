@@ -177,6 +177,24 @@ class SelfHostedSessionUiTest {
         }
     }
 
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun restoredDetailsOpenTheSelectedImageFromALaterPage() {
+        withRestoredSession(mediaTransport(paged = true)) { scenario ->
+            editMediaTitle()
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Back to library")
+            compose.waitUntil(10_000) {
+                compose.onNodeWithText("Open viewer").fetchSemanticsNode().config
+                    .let { androidx.compose.ui.semantics.SemanticsProperties.Disabled !in it }
+            }
+            compose.onNodeWithText("Open viewer").performScrollTo().performClick()
+            waitFor("Close viewer")
+            compose.onNodeWithText("Diagram").assertIsDisplayed()
+        }
+    }
+
     private fun editMediaTitle() {
         waitFor("My Site")
         compose.onNodeWithText("Posts").performScrollTo().performClick()
