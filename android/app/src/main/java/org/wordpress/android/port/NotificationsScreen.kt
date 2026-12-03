@@ -90,7 +90,7 @@ private fun NotificationInbox(state: NotificationsState, viewModel: Notification
     val sections = NotificationDateSection.group(state.visibleNotes)
     val pull = rememberPullToRefreshState()
     PullToRefreshBox(state.refreshing, viewModel::pullToRefresh, Modifier.fillMaxSize(), state = pull) {
-        LazyColumn(Modifier.fillMaxSize().padding(top = 64.dp * pull.distanceFraction.coerceIn(0f, 1f))) {
+        LazyColumn(Modifier.fillMaxSize().padding(top = 96.dp * pull.distanceFraction.coerceIn(0f, 1f))) {
             item(key = "filters") { NotificationInboxControls(state, viewModel) }
             if (!state.busy && state.error == null && sections.isEmpty()) {
                 item { Text(stringResource(R.string.notifications_empty), Modifier.padding(24.dp)) }
