@@ -296,7 +296,11 @@ class WordPressPosts private constructor(
                     wordpressCom,
                     postStatusForbidden = response.code == 403 || forbiddenPostStatus(error) == 403,
                     restCode = error?.optString("code").orEmpty(),
-                    validationMessage = if (body != null && response.code == 400) error?.opt("message") as? String else null,
+                    validationMessage = if (body != null && response.code == 400 && route?.substringBefore('/') == "posts") {
+                        error?.opt("message") as? String
+                    } else {
+                        null
+                    },
                 )
             }
             return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
