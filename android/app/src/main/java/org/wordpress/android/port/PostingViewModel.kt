@@ -83,20 +83,19 @@ data class PostingState(
 }
 
 internal data class SelfHostedPostDraftLocation(
-    val siteId: String,
-    val username: String,
+    val restRoot: String,
     val userId: Long?,
     val token: String?,
     val typeSlug: String?,
     val filter: CustomPostFilter,
     val queuedEditorId: Long? = null,
+    val legacyLogin: String? = null,
 ) {
     fun belongsTo(session: SiteSession?): Boolean {
         val posts = session?.posts as? WordPressPosts ?: return false
-        val signedInUsername = posts.selfHostedUsername ?: return false
-        if (session.summary.id != siteId) return false
-        return if (userId != null && posts.userId != null) userId == posts.userId
-        else username.equals(signedInUsername, ignoreCase = true)
+        if (posts.selfHostedRestRoot != restRoot) return false
+        return if (userId != null) posts.userId == userId
+        else legacyLogin != null && legacyLogin.equals(posts.selfHostedUsername, ignoreCase = true)
     }
 }
 
@@ -269,13 +268,15 @@ class PostingViewModel internal constructor(
         val type = state.customPostType?.slug
         val token = state.selfHostedPostDraftToken
         val posts = activeSession?.posts as? WordPressPosts
-        val username = posts?.selfHostedUsername
+        val restRoot = posts?.selfHostedRestRoot
+        val userId = posts?.userId
+        val legacyLogin = posts?.selfHostedUsername?.takeIf { userId == null }
         val editorId = state.queuedDraftEditorId
         if (state.screen == Screen.Edit && (state.current == null && token != null || editorId != null) &&
-            siteId != null && username != null
+            restRoot != null && (userId != null || legacyLogin != null)
         ) {
             return SelfHostedPostDraftLocation(
-                siteId, username, posts.userId, token, type, state.customPostFilter, editorId,
+                restRoot, userId, token, type, state.customPostFilter, editorId, legacyLogin,
             )
         }
         return pendingSelfHostedPostDraft?.takeIf {
@@ -719,7 +720,8 @@ class PostingViewModel internal constructor(
         if (state.busy) return
         if (state.site?.wordpressComId != null) return
         val id = state.site?.id ?: return
-        if (pendingSelfHostedPostDraft?.siteId == id) pendingSelfHostedPostDraft = null
+        val restRoot = (activeSession?.posts as? WordPressPosts)?.selfHostedRestRoot
+        if (pendingSelfHostedPostDraft?.restRoot == restRoot) pendingSelfHostedPostDraft = null
         if (pendingMediaDetail?.siteId == id) pendingMediaDetail = null
         if (id == savedSelfHostedId) {
             work(load = selfHostedSession::clear) {

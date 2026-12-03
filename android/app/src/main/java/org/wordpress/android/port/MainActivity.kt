@@ -127,7 +127,7 @@ private const val DEMO_SEARCH_QUERY = "demoSearchQuery"
 private const val SITE_SETTINGS_ID = "siteSettingsId"
 private const val SITE_SETTINGS_TITLE = "siteSettingsTitle"
 private const val SITE_SETTINGS_TAGLINE = "siteSettingsTagline"
-private const val CUSTOM_POST_DRAFT = "customPostDraft"
+private const val CUSTOM_POST_DRAFT = "customPostDraftByRestRoot"
 private const val SELF_HOSTED_MEDIA_SITE = "selfHostedMediaSite"
 private const val SELF_HOSTED_MEDIA_QUERY = "selfHostedMediaQuery"
 private const val MEDIA_DETAIL_DRAFT = "mediaDetailDraft"
@@ -164,12 +164,15 @@ class MainActivity : ComponentActivity() {
         val selfHostedPostDraft = savedInstanceState?.getStringArrayList(CUSTOM_POST_DRAFT)
             ?.takeIf { it.size in 5..7 }
             ?.let { fields ->
-                val (site, username, token, type, filter) = fields
-                val editorId = fields.getOrNull(6)?.toLongOrNull()
+                val (restRoot, account, token, type, filterName) = fields
+                val userId = account.toLongOrNull()
+                val legacyLogin = fields.getOrNull(6)?.takeIf { account.isEmpty() && it.isNotBlank() }
+                if (userId == null && legacyLogin == null) return@let null
+                val filter = CustomPostFilter.entries.firstOrNull { it.name == filterName } ?: return@let null
+                val editorId = fields.getOrNull(5)?.toLongOrNull()
                 if (token.isEmpty() && (editorId == null || editorId <= 0)) return@let null
                 SelfHostedPostDraftLocation(
-                    site, username, fields.getOrNull(5)?.toLongOrNull(), token.ifEmpty { null }, type.ifEmpty { null },
-                    CustomPostFilter.valueOf(filter), editorId,
+                    restRoot, userId, token.ifEmpty { null }, type.ifEmpty { null }, filter, editorId, legacyLogin,
                 )
             }
         val mediaSearch = savedInstanceState?.getString(SELF_HOSTED_MEDIA_SITE)?.let {
@@ -250,9 +253,9 @@ class MainActivity : ComponentActivity() {
             outState.putStringArrayList(
                 CUSTOM_POST_DRAFT,
                 arrayListOf(
-                    draft.siteId, draft.username, draft.token.orEmpty(), draft.typeSlug.orEmpty(), draft.filter.name,
-                    draft.userId?.toString().orEmpty(), draft.queuedEditorId?.toString().orEmpty(),
-                ),
+                    draft.restRoot, draft.userId?.toString().orEmpty(), draft.token.orEmpty(), draft.typeSlug.orEmpty(),
+                    draft.filter.name, draft.queuedEditorId?.toString().orEmpty(),
+                ).apply { draft.legacyLogin?.let { add(it) } },
             )
         }
         posting.selfHostedMediaSearch()?.let { (site, query) ->

@@ -550,6 +550,47 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun legacyOfflineDraftRecoversAfterVerificationOnTheSameRestRoot() {
+        restoreLegacyOfflineDraft("https://example.org/wp-json/")
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun legacyOfflineDraftDoesNotRecoverAfterVerificationOnAnotherRestRoot() {
+        restoreLegacyOfflineDraft("https://other.example.org/wp-json/")
+    }
+
+    private fun restoreLegacyOfflineDraft(restoredRoot: String) {
+        val originalRoot = "https://example.org/wp-json/"
+        val online = AtomicBoolean(false)
+        withRestoredSession(customPostTransport(online = online::get), userId = null) { scenario ->
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("Couldn't connect to the site. Check the address and connection.")
+            compose.onNodeWithText("New post").performClick()
+            compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Legacy offline draft")
+
+            val store = SelfHostedSessionStore(InstrumentationRegistry.getInstrumentation().targetContext)
+            if (restoredRoot != originalRoot) {
+                store.save(SelfHostedCredentials(restoredRoot, "test-user", "test-app-password"))
+            }
+            online.set(true)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            if (restoredRoot == originalRoot) {
+                waitFor("Legacy offline draft")
+                compose.onNodeWithText("Legacy offline draft").assertIsDisplayed()
+            } else {
+                waitFor("Books")
+                compose.onNodeWithText("Legacy offline draft").assertDoesNotExist()
+            }
+            assertEquals(1L, checkNotNull(store.read()?.userId))
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun restoringAnUnsavedArticleDoesNotRequireConnectivity() {
         val online = AtomicBoolean(true)
         withRestoredSession(customPostTransport(online = online::get)) { scenario ->
@@ -1377,6 +1418,7 @@ class SelfHostedSessionUiTest {
                 "/wp-json/wp/v2/posts", "/wp-json/wp/v2/posts/42" -> postRequest(request.method, request.url.encodedPath)
                 "/wp-json/wp/v2/media" -> "[]"
                 "/wp-json/wp/v2/books", "/wp-json/wp/v2/books/42" -> bookRequest(request.method, request.url.encodedPath)
+                "/wp-json/wp/v2/users/me" -> """{"id":1}"""
                 "/wp-json/wp/v2/settings" -> """{"title":"Bookstore","timezone":"UTC"}"""
                 "/wp-json/wp/v2/users/me" -> """{"capabilities":{}}"""
                 "/wp-json/wp/v2/types" -> if (hasBooks()) """
@@ -1537,6 +1579,7 @@ class SelfHostedSessionUiTest {
         transport: OkHttpClient,
         snapshot: AtomicReference<Bundle>? = null,
         networkValidated: (ConnectivityManager) -> Boolean = ::defaultNetworkValidation,
+        userId: Long? = 1L,
         test: (ActivityScenario<MainActivity>) -> Unit,
     ) {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
@@ -1570,7 +1613,7 @@ class SelfHostedSessionUiTest {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         }
-        store.save(SelfHostedCredentials("https://example.org/wp-json/", "test-user", "test-app-password", userId = 1))
+        store.save(SelfHostedCredentials("https://example.org/wp-json/", "test-user", "test-app-password", userId))
         application.registerActivityLifecycleCallbacks(callbacks)
         try {
             ActivityScenario.launch(MainActivity::class.java).use(test)

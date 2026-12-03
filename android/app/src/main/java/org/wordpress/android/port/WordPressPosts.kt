@@ -51,6 +51,8 @@ class WordPressPosts private constructor(
 
     val siteLabel: String get() = site.host
     val siteAddress: String get() = site.toString()
+    internal val selfHostedRestRoot: String?
+        get() = canonicalDiscoveredRoot(root).takeIf { selfHostedUsername != null }
 
     internal fun credentials(password: String): SelfHostedCredentials =
         SelfHostedCredentials(root.toString(), checkNotNull(selfHostedUsername), password, userId)
