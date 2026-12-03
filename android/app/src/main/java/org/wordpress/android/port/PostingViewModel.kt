@@ -415,7 +415,7 @@ class PostingViewModel internal constructor(
         val posts = activeSession?.posts ?: return
         val page = if (more) state.page + 1 else 1
         work(
-            reconnectOnRejection = !more,
+            reconnectOnRejection = true,
             load = { posts.list(page) },
             update = { result ->
                 state = state.copy(
