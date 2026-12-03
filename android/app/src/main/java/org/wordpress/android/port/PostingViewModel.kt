@@ -298,8 +298,10 @@ class PostingViewModel internal constructor(
             )
             return
         }
-        pendingSelfHostedPostDraft = null
         create(draft.token)
+        if (state.screen == Screen.Edit && state.selfHostedPostDraftToken == draft.token) {
+            pendingSelfHostedPostDraft = null
+        }
     }
 
     private fun restoreWordPressCom() {

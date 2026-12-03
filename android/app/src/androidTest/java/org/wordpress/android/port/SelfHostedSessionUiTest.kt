@@ -510,6 +510,25 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun refreshingPostsRecoversThePendingDraftWhenCreationAccessReturns() {
+        val restricted = AtomicBoolean(false)
+        withRestoredSession(customPostTransport(restrictPosts = restricted::get)) { scenario ->
+            openNewArticle()
+            restricted.set(true)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("No published posts yet.")
+            compose.onNodeWithText("New post").assertDoesNotExist()
+
+            restricted.set(false)
+            compose.onNodeWithText("Refresh").performClick()
+            waitFor("Unsaved article")
+            compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun offlineFirstSaveAfterSnapshotDoesNotCreateAnotherPost() {
         val snapshot = AtomicReference<Bundle>()
         val firstSaveStarted = CountDownLatch(1)
