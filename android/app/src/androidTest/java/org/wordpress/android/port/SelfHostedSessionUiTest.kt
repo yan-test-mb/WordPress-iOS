@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -97,6 +98,47 @@ class SelfHostedSessionUiTest {
             }
         } finally {
             store.clear()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun restoringWithoutAViewModelKeepsUnsavedMediaDetails() {
+        val media = """{"id":42,"source_url":"https://example.org/diagram.png","mime_type":"image/png","title":{"raw":"Diagram"}}"""
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val response = when (request.url.encodedPath) {
+                "/wp-json/" -> """{"gmt_offset":"0","timezone_string":""}"""
+                "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/types" -> "{}"
+                "/wp-json/wp/v2/settings" -> """{"title":"Media site","timezone":"UTC"}"""
+                "/wp-json/wp/v2/media" -> "[$media]"
+                "/wp-json/wp/v2/media/42" -> media
+                else -> error("Unexpected route: ${request.url.encodedPath}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build()
+        withRestoredSession(transport) { scenario ->
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performScrollTo().performClick()
+            waitFor("Media library")
+            compose.onNodeWithText("Media library").performClick()
+            waitFor("Diagram")
+            compose.onNodeWithText("Diagram").performClick()
+            val title = compose.onNode(hasSetTextAction() and hasText("Title"))
+            val caption = compose.onNode(hasSetTextAction() and hasText("Caption"))
+            title.performScrollTo().performTextReplacement("Unsaved diagram")
+            caption.performScrollTo().performTextReplacement("A caption that has not been saved")
+
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor("Back to library")
+            title.performScrollTo().assertTextContains("Unsaved diagram")
+            caption.performScrollTo().assertTextContains("A caption that has not been saved")
+            compose.onNodeWithText("Back to library").performClick()
+            waitFor("Discard changes?")
         }
     }
 

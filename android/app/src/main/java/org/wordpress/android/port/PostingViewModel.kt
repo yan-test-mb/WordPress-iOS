@@ -154,6 +154,7 @@ class PostingViewModel internal constructor(
     private var customTypeDiscovery: Job? = null
     private var pendingCustomPostDraft: CustomPostDraftLocation? = null
     internal val mediaLibrary = MediaLibraryViewModel(viewModelScope)
+    private var loadPostsOnMediaExit = false
     internal var statsSource: StatsSource? = null
         private set
 
@@ -214,6 +215,7 @@ class PostingViewModel internal constructor(
         settingsSite: String? = null,
         settingsDraft: SiteSettingsDraft = SiteSettingsDraft(),
         customPostDraft: CustomPostDraftLocation? = null,
+        mediaDetail: MediaDetailLocation? = null,
     ) {
         if (restoredConnections) return
         restoredConnections = true
@@ -223,7 +225,7 @@ class PostingViewModel internal constructor(
         viewModelScope.launch {
             startupWork?.join()
             if (selfHostedSession.hasCredentials()) {
-                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft)
+                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft, mediaDetail)
                 activeWork?.join()
                 if (state.screen == Screen.SiteSettings) loadSiteSettings()
             }
@@ -435,7 +437,12 @@ class PostingViewModel internal constructor(
         )
     }
 
-    private fun restoreSelfHosted(select: Boolean, settingsSite: String?, settingsDraft: SiteSettingsDraft) = work(
+    private fun restoreSelfHosted(
+        select: Boolean,
+        settingsSite: String?,
+        settingsDraft: SiteSettingsDraft,
+        mediaDetail: MediaDetailLocation?,
+    ) = work(
         reconnectOnRejection = select,
         load = {
             selfHostedSession.read()?.let { credentials ->
@@ -445,15 +452,23 @@ class PostingViewModel internal constructor(
                     posts = credentials.verifyAccount(restored, selfHostedSession::save)
                     offline.list(posts, 1)
                 } else null
-                selfHostedSite(posts) to firstPage
+                val restoreError = firstPage?.exceptionOrNull()
+                val detail = mediaDetail?.takeIf {
+                    select && it.belongsTo(posts) && (restoreError == null || restoreError is IOException)
+                }
+                Triple(selfHostedSite(posts), firstPage, detail?.draft)
             }
         },
         update = { restored ->
             if (restored != null) {
-                val (session, firstPage) = restored
+                val (session, firstPage, detail) = restored
                 savedSelfHostedId = session.summary.id
                 if (select) {
                     addSite(session)
+                    if (detail != null) {
+                        currentMediaRepository()?.let { showMedia(it, detail, loadPostsOnExit = true) }
+                        return@work
+                    }
                     if (session.summary.id == settingsSite && session.canManageSite) {
                         state = state.copy(screen = Screen.SiteSettings, siteSettingsDraft = settingsDraft)
                     }
@@ -701,9 +716,28 @@ class PostingViewModel internal constructor(
         showMedia(media)
     }
 
-    private fun showMedia(media: MediaRepository) {
+    internal fun mediaDetailLocation(): MediaDetailLocation? {
+        if (state.screen != Screen.Media) return null
+        val site = state.site ?: return null
+        val posts = activeSession?.posts as? WordPressPosts ?: return null
+        val username = posts.selfHostedUsername ?: return null
+        val media = mediaLibrary.state
+        val item = media.selected ?: return null
+        val draft = media.detailDraft?.takeIf { it != item.metadata } ?: return null
+        return MediaDetailLocation(
+            site.id, username, posts.userId,
+            MediaDetailDraft(item, draft, media.query, media.filter),
+        )
+    }
+
+    private fun showMedia(
+        media: MediaRepository,
+        detail: MediaDetailDraft? = null,
+        loadPostsOnExit: Boolean = false,
+    ) {
+        loadPostsOnMediaExit = loadPostsOnExit
         state = state.copy(screen = Screen.Media, error = null)
-        mediaLibrary.open(media)
+        mediaLibrary.open(media, detail)
     }
 
     fun reconnect() {
@@ -1075,6 +1109,11 @@ class PostingViewModel internal constructor(
             Screen.Media -> {
                 if (mediaLibrary.back()) state else {
                     mediaLibrary.close()
+                    if (loadPostsOnMediaExit) {
+                        loadPostsOnMediaExit = false
+                        showPosts()
+                        return
+                    }
                     state.copy(screen = Screen.Posts)
                 }
             }
