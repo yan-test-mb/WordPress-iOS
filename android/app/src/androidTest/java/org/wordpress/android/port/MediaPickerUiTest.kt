@@ -10,15 +10,19 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.lifecycleScope
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
@@ -26,7 +30,7 @@ class MediaPickerUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun pickerResultIsNotLostWhileTheLibraryLoads() {
+    fun rapidTapsLaunchOnePickerAndItsResultSurvivesARefresh() {
         val library = MediaLibraryViewModel(compose.activity.lifecycleScope)
         val demo = DemoMedia()
         val blockRefresh = AtomicBoolean()
@@ -38,6 +42,7 @@ class MediaPickerUiTest {
             }
         }
         var pickerRequest: Int? = null
+        var pickerLaunches = 0
         val owner = object : ActivityResultRegistryOwner {
             override val activityResultRegistry = object : ActivityResultRegistry() {
                 override fun <I, O> onLaunch(
@@ -47,6 +52,7 @@ class MediaPickerUiTest {
                     options: ActivityOptionsCompat?,
                 ) {
                     pickerRequest = requestCode
+                    pickerLaunches++
                 }
             }
         }
@@ -60,8 +66,13 @@ class MediaPickerUiTest {
                 }
             }
             compose.waitUntil(5_000) { !library.state.busy }
-            compose.onNodeWithText("Add media").performClick()
+            compose.onNodeWithText("Add media").performTouchInput {
+                click()
+                advanceEventTime(30)
+                click()
+            }
             compose.runOnIdle {
+                assertEquals("Rapid taps launch one picker", 1, pickerLaunches)
                 blockRefresh.set(true)
                 library.refresh()
                 owner.activityResultRegistry.dispatchResult(
@@ -73,6 +84,12 @@ class MediaPickerUiTest {
 
             compose.waitUntil(5_000) { library.state.uploaded == "attachment" }
             compose.onNodeWithText("Uploaded attachment").assertIsDisplayed()
+            compose.onNodeWithText("Add media").performClick()
+            compose.runOnIdle {
+                assertEquals(2, pickerLaunches)
+                owner.activityResultRegistry.dispatchResult(checkNotNull(pickerRequest), Activity.RESULT_CANCELED, null)
+            }
+            compose.onNodeWithText("Add media").assertIsEnabled()
         } finally {
             release.countDown()
             file.delete()

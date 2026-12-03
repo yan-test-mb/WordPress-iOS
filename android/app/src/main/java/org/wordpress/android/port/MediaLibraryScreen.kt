@@ -82,8 +82,10 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     BackHandler(onBack = back)
 
     val resolver = LocalContext.current.contentResolver
+    var picking by rememberSaveable { mutableStateOf(false) }
     var pendingUpload by rememberSaveable { mutableStateOf<Uri?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        picking = false
         pendingUpload = uri
     }
     LaunchedEffect(pendingUpload, state.busy) {
@@ -104,7 +106,15 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                 Text(stringResource(if (selected == null) R.string.media_back_posts else R.string.media_back_library))
             }
             if (selected == null) {
-                Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !state.busy) {
+                Button(
+                    onClick = {
+                        if (!picking) {
+                            picking = true
+                            picker.launch(arrayOf("*/*"))
+                        }
+                    },
+                    enabled = !state.busy && !picking,
+                ) {
                     Text(stringResource(R.string.media_add))
                 }
             }
