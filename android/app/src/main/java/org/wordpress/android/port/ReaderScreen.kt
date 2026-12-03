@@ -99,7 +99,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
     }
     val state = reader.state
     var commentsPost by rememberSaveable(stateSaver = readerCommentPostSaver) { mutableStateOf<ReaderPost?>(null) }
-    val back = { if (state.article == null) close() else if (!state.updating) reader.back() }
+    val back = { if (!reader.back()) close() }
     BackHandler(onBack = back)
     val feedScroll = key(state.feed) { rememberLazyListState() }
     Column(Modifier.fillMaxSize()) {
@@ -165,12 +165,12 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                     }
                 }
                 items(state.sites) { site ->
-                    TextButton({ reader.select(ReaderFeed.Site(site)) }, Modifier.padding(horizontal = 8.dp)) {
+                    TextButton({ reader.openStream(ReaderFeed.Site(site)) }, Modifier.padding(horizontal = 8.dp)) {
                         Text(readerText(site.title).ifBlank { "Untitled site" })
                     }
                 }
                 items(state.lists) { list ->
-                    TextButton({ reader.select(ReaderFeed.ListStream(list)) }, Modifier.padding(horizontal = 8.dp)) {
+                    TextButton({ reader.openStream(ReaderFeed.ListStream(list)) }, Modifier.padding(horizontal = 8.dp)) {
                         Text(readerText(list.title).ifBlank { list.slug })
                     }
                 }
@@ -395,7 +395,7 @@ private fun ReaderFeedPicker(feed: ReaderFeed, followedTags: List<ReaderTag>, se
 private fun ReaderCard(post: ReaderPost, state: ReaderState, reader: ReaderViewModel, showComments: () -> Unit) {
     Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
         val site = post.readerSite
-        ReaderSiteHeading(post, onClick = site?.let { { reader.select(ReaderFeed.Site(it)) } })
+        ReaderSiteHeading(post, onClick = site?.let { { reader.openStream(ReaderFeed.Site(it)) } })
         Column(Modifier.clickable(enabled = !state.updating, role = Role.Button) { reader.open(post) }) {
             ReaderImage(post.image)
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -486,7 +486,7 @@ private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderVi
     var serif by remember { mutableStateOf(preferences.getBoolean("serif", true)) }
     var dark by remember { mutableStateOf(preferences.getBoolean("dark", false)) }
     Column(Modifier.fillMaxSize()) {
-        ReaderSiteHeading(post, post.readerSite?.let { site -> { reader.select(ReaderFeed.Site(site)) } })
+        ReaderSiteHeading(post, post.readerSite?.let { site -> { reader.openStream(ReaderFeed.Site(site)) } })
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text(readerText(post.titleHtml).ifBlank { "Untitled article" }, style = MaterialTheme.typography.headlineSmall,
                 maxLines = 4, overflow = TextOverflow.Ellipsis)

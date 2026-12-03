@@ -138,6 +138,36 @@ class ReaderScreenTest {
     }
 
     @Test
+    fun backFromSiteAndListStreamsReturnsToTheirParentFeeds() {
+        launchReader("test") { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
+                "/rest/v1.3/read/menu" ->
+                    """{"subscribed":{"one":{"type":"list","owner":"alice","slug":"design","title":"Design"}}}"""
+                "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
+                "/rest/v1.2/read/following/mine" ->
+                    """{"subscriptions":[{"blog_ID":42,"name":"Subscribed site"}],"total_subscriptions":1}"""
+                "/rest/v1.2/read/sites/42/posts", "/rest/v1.2/read/list/alice/design/posts" -> """{"posts":[]}"""
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        compose.onNodeWithText("Subscriptions").performScrollTo().performClick()
+        waitFor("Subscribed site")
+        compose.onNodeWithText("Subscribed site").performClick()
+        waitFor("No articles found.")
+        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText("Subscriptions").assertIsSelected()
+        waitFor("Subscribed site")
+        compose.onNodeWithText("Lists").performScrollTo().performClick()
+        waitFor("Design")
+        compose.onNodeWithText("Design").performClick()
+        waitFor("No articles found.")
+        compose.onNodeWithText("Back").performClick()
+        waitFor("Design")
+        compose.runOnIdle { assertEquals(ReaderFeed.Lists, reader.state.feed) }
+    }
+
+    @Test
     fun disconnectedFeedShowsOfflineStatus() {
         launchReader(networkAvailable = { false }) { throw IOException("No network") }
         waitFor("No internet connection. Some content may be unavailable while offline.")
