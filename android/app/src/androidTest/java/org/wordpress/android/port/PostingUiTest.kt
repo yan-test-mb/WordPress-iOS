@@ -28,10 +28,12 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -52,6 +54,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.swipeDown
 import org.json.JSONArray
@@ -651,8 +654,16 @@ class PostingUiTest {
                 config.orientation == Configuration.ORIENTATION_LANDSCAPE &&
                     config.screenHeightDp <= 320 && config.fontScale == 2f
             }
-            compose.onNodeWithContentDescription("12 o'clock", useUnmergedTree = true)
-                .performScrollTo().assertIsDisplayed().performTouchInput { click() }
+            val timeDialog = isDialog() and hasAnyDescendant(hasText("Select time"))
+            val scrollArea = compose.onNode(hasScrollAction() and hasAnyAncestor(timeDialog), useUnmergedTree = true)
+            val hour = compose.onNodeWithContentDescription("6 o'clock", useUnmergedTree = true)
+            repeat(3) {
+                scrollArea.performTouchInput {
+                    val x = right - 8f
+                    swipe(Offset(x, bottom - 5f), Offset(x, top + 5f))
+                }
+            }
+            hour.assertIsDisplayed().performTouchInput { click() }
             node("Set date and time").assertIsDisplayed()
         } finally {
             device.executeShellCommand("wm size $previousSize")

@@ -98,7 +98,7 @@ internal fun PostSchedulePicker(
             properties = DialogProperties(usePlatformDefaultWidth = !compact),
             title = { Text("Select time") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     TimePicker(picker, layoutType = TimePickerLayoutType.Vertical)
                     if (!canSelect) Text("Choose a future publish time.")
                 }
