@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import java.io.IOException
 import java.lang.reflect.Proxy
 import java.time.Instant
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -16,6 +17,25 @@ class LocalPostEditsTest {
     private val edits = LocalPostEdits(storage)
     private val sync = OfflinePostSync(edits)
     private val posts = RemotePosts()
+
+    @Test
+    fun coldRestoreFindsPendingEditsForTheVerifiedAccountWithoutNetwork() {
+        val client = OkHttpClient.Builder().addInterceptor {
+            check(it.request().url.encodedPath.endsWith("/posts"))
+            throw IOException("Offline")
+        }.build()
+        val credentials = SelfHostedCredentials("https://example.org/wp-json/", "writer", "password", 42)
+        val connected = WordPressPosts.restore(credentials, client)
+        val pending = sync.save(connected, null, "Offline draft", "Stored body", draft).post
+        val restored = WordPressPosts.restore(SelfHostedCredentials.decode(credentials.encode()), client)
+        val restarted = OfflinePostSync(LocalPostEdits(storage))
+
+        assertEquals(listOf(pending), restarted.list(restored, 1).page.posts)
+        assertTrue(edits.list("https://example.org/wp-json/:user:43").isEmpty())
+        assertEquals(null, SelfHostedCredentials.decode(
+            """{"siteRoot":"https://example.org/wp-json/","username":"writer","password":"password"}""",
+        ).userId)
+    }
 
     @Test
     fun offlineNewDraftsAreSiteScopedAndUploadOnceWithRealIds() {
