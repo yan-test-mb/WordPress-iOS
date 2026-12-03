@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import java.text.NumberFormat
@@ -59,20 +61,28 @@ internal fun StatsScreen(source: StatsSource?, back: () -> Unit) {
     var offset by rememberSaveable { mutableStateOf(0L) }
     var metric by rememberSaveable { mutableStateOf(StatsMetric.Views) }
     var refresh by remember { mutableStateOf(0) }
+    val stackedHeader = LocalDensity.current.fontScale >= 1.5f
     Column(Modifier.fillMaxSize()) {
+        if (stackedHeader) {
+            StatsTitle(Modifier.padding(horizontal = 24.dp))
+        }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = back) { Text(stringResource(R.string.stats_back)) }
-            Text(
-                stringResource(R.string.stats_title),
-                Modifier.weight(1f).padding(horizontal = 12.dp),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
+            TextButton(onClick = back, modifier = if (stackedHeader) Modifier.weight(1f) else Modifier) {
+                Text(stringResource(R.string.stats_back))
+            }
+            if (!stackedHeader) {
+                StatsTitle(Modifier.weight(1f).padding(horizontal = 12.dp))
+            }
             if (source != null) {
-                TextButton({ refresh++ }) { Text(stringResource(R.string.stats_refresh)) }
+                TextButton(
+                    onClick = { refresh++ },
+                    modifier = if (stackedHeader) Modifier.weight(1f) else Modifier,
+                ) {
+                    Text(stringResource(R.string.stats_refresh))
+                }
             }
         }
         if (source == null) {
@@ -110,6 +120,18 @@ internal fun StatsScreen(source: StatsSource?, back: () -> Unit) {
             )
         }
     }
+}
+
+@Composable
+private fun StatsTitle(modifier: Modifier) {
+    Text(
+        stringResource(R.string.stats_title),
+        modifier,
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
