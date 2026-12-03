@@ -672,6 +672,7 @@ private fun PostsScreen(
                         else -> "No published posts yet."
                     }
                     Text(message, Modifier.padding(vertical = 18.dp))
+                }
             }
         }
         items(posts, key = Post::id) { post ->
