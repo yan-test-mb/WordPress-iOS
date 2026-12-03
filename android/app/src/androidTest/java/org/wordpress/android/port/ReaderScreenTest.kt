@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.viewModelScope
+import java.io.IOException
 import kotlinx.coroutines.cancel
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -83,13 +84,24 @@ class ReaderScreenTest {
         compose.runOnIdle { assertEquals(null, reader.state.article) }
     }
 
-    private fun launchReader(token: String? = null, response: (String) -> String) {
+    @Test
+    fun disconnectedFeedShowsOfflineStatus() {
+        launchReader(networkAvailable = { false }) { throw IOException("No network") }
+        waitFor("No internet connection. Some content may be unavailable while offline.")
+        compose.onNodeWithText("Couldn’t load this feed. Try again.").assertDoesNotExist()
+    }
+
+    private fun launchReader(
+        token: String? = null,
+        networkAvailable: () -> Boolean = { true },
+        response: (String) -> String,
+    ) {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(response(request.url.encodedPath).toResponseBody()).build()
         }.build()
-        reader = ReaderViewModel(compose.activity.application, ReaderApi(client))
+        reader = ReaderViewModel(compose.activity.application, ReaderApi(client), networkAvailable)
         compose.setContent { ReaderScreen(reader, close = {}, accessToken = token?.let { { it } }) }
     }
 

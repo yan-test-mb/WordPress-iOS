@@ -115,7 +115,11 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                 state.feedActionError?.let { error ->
                     item { Text(error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
                 }
-                if (state.error != null) {
+                if (state.offline) {
+                    item {
+                        Text("No internet connection. Some content may be unavailable while offline.", Modifier.padding(16.dp))
+                    }
+                } else if (state.error != null) {
                     item { Text(state.error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
                 } else if (!state.loading && state.posts.isEmpty() && state.sites.isEmpty()) {
                     item {

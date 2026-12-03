@@ -1,11 +1,13 @@
 package org.wordpress.android.port
 
 import android.app.Application
+import android.net.ConnectivityManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,6 +29,7 @@ internal data class ReaderState(
     val updating: Boolean = false,
     val signedIn: Boolean = false,
     val error: String? = null,
+    val offline: Boolean = false,
     val articleError: String? = null,
     val feedActionError: String? = null,
     val savedKeys: Set<String> = emptySet(),
@@ -48,6 +51,9 @@ internal data class ReaderState(
 internal class ReaderViewModel(
     application: Application,
     private val api: ReaderApi,
+    private val networkAvailable: () -> Boolean = {
+        application.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
+    },
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, ReaderApi())
 
@@ -81,7 +87,7 @@ internal class ReaderViewModel(
         articleJob?.cancel()
         state = state.copy(
             feed = feed, posts = emptyList(), sites = emptyList(), next = null, article = null,
-            error = null, articleError = null, feedActionError = null, loadingArticle = false,
+            error = null, offline = false, articleError = null, feedActionError = null, loadingArticle = false,
         )
         load()
     }
@@ -107,7 +113,7 @@ internal class ReaderViewModel(
         }
         val accessToken = token
         val cursor = if (more) state.next else null
-        state = state.copy(loading = true, error = null)
+        state = state.copy(loading = true, error = null, offline = false)
         feedJob = viewModelScope.launch {
             try {
                 val page = withContext(Dispatchers.IO) { api.page(feed, accessToken, cursor) }
@@ -117,7 +123,12 @@ internal class ReaderViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                state = state.copy(loading = false, error = error.readerMessage("Couldn’t load this feed. Try again."))
+                val offline = error is IOException && !networkAvailable()
+                state = state.copy(
+                    loading = false,
+                    offline = offline,
+                    error = error.readerMessage("Couldn’t load this feed. Try again.").takeUnless { offline },
+                )
             }
         }
     }
