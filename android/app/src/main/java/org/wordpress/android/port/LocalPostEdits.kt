@@ -135,6 +135,7 @@ internal data class PostSyncResult(val post: Post, val conflict: PostConflict? =
 internal data class OfflinePostPage(
     val page: PostPage,
     val conflicts: List<PostConflict> = emptyList(),
+    val fromOfflineCache: Boolean = false,
 )
 
 internal class OfflinePostSync(
@@ -151,7 +152,10 @@ internal class OfflinePostSync(
         } catch (error: IOException) {
             if (!error.isConnectionFailure() || page != 1 || pending.isEmpty()) throw error
             val cached = fallback ?: PostPage(emptyList())
-            return OfflinePostPage(cached.copy(posts = merge(cached.posts, pending.map { it.asPost() })))
+            return OfflinePostPage(
+                cached.copy(posts = merge(cached.posts, pending.map { it.asPost() })),
+                fromOfflineCache = true,
+            )
         }
         if (page != 1 || pending.isEmpty()) return OfflinePostPage(listed)
         val synced = pending.map { edit ->

@@ -528,6 +528,39 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun reconnectingRefreshesSiteDetailsEvenWhenQueuedEditsAreListedOffline() {
+        val online = AtomicBoolean(true)
+        withRestoredSession(customPostTransport(online = online::get)) { scenario ->
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val edits = LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
+            val key = "https://example.org/wp-json/:user:1"
+            try {
+                openNewArticle()
+                compose.withNetworkDisabled { reconnect ->
+                    online.set(false)
+                    compose.onNodeWithText("Save draft").performScrollTo().performClick()
+                    waitFor("Back to posts")
+                    compose.onNodeWithText("Back to posts").performClick()
+                    compose.onNodeWithText("My Site").performClick()
+                    assertTrue(edits.list(key).isNotEmpty())
+                    scenario.onActivity { it.viewModelStore.clear() }
+                    scenario.recreate()
+                    waitFor("example.org")
+                    online.set(true)
+                    reconnect()
+
+                    waitFor("Books")
+                    compose.onAllNodesWithText("Bookstore")[0].assertIsDisplayed()
+                    compose.onNodeWithText("Books").assertIsDisplayed()
+                }
+            } finally {
+                edits.list(key).forEach { edits.remove(key, it.id) }
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun restoringAnUnsavedArticleWorksWithAnUnvalidatedDefaultNetwork() {
         val online = AtomicBoolean(true)
         withRestoredSession(customPostTransport(online = online::get), networkValidated = { false }) { scenario ->

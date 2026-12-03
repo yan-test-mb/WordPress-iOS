@@ -505,7 +505,9 @@ class PostingViewModel internal constructor(
                 savedSelfHostedId = session.summary.id
                 if (select) {
                     val restoreError = firstPage?.exceptionOrNull()
-                    if (restoreError is IOException && restoreError !is WordPressRequestException) {
+                    if (firstPage?.getOrNull()?.fromOfflineCache == true ||
+                        restoreError is IOException && restoreError !is WordPressRequestException
+                    ) {
                         selfHostedDetailsToRefresh = session.connectionId
                     }
                     addSite(session)
