@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 
-enum class Screen { Connect, Posts, Preview, Edit }
+enum class Screen { Connect, Posts, Preview, Edit, Media }
 
 data class PostingState(
     val screen: Screen = Screen.Connect,
@@ -29,7 +29,9 @@ data class PostingState(
 
 class PostingViewModel(application: Application) : AndroidViewModel(application) {
     private val demo = DemoPosts(application.getSharedPreferences("demo", 0))
+    private val demoMedia = DemoMedia()
     private var repository: Posts? = null
+    internal val mediaLibrary = MediaLibraryViewModel(viewModelScope)
 
     var state by mutableStateOf(PostingState())
         private set
@@ -61,7 +63,19 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     fun disconnect() {
         if (state.busy) return
         repository = null
+        mediaLibrary.close()
         state = PostingState()
+    }
+
+    fun openMedia() {
+        if (state.screen != Screen.Posts || state.busy) return
+        val media = when (val posts = repository) {
+            is WordPressPosts -> posts.mediaRepository()
+            is DemoPosts -> demoMedia
+            else -> return
+        }
+        state = state.copy(screen = Screen.Media, error = null)
+        mediaLibrary.open(media)
     }
 
     fun loadPosts(more: Boolean = false) {
@@ -123,6 +137,12 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         state = when (state.screen) {
             Screen.Edit -> state.copy(screen = if (state.current == null) Screen.Posts else Screen.Preview, error = null)
             Screen.Preview -> state.copy(screen = Screen.Posts, current = null, error = null)
+            Screen.Media -> {
+                if (mediaLibrary.back()) state else {
+                    mediaLibrary.close()
+                    state.copy(screen = Screen.Posts)
+                }
+            }
             Screen.Posts -> {
                 disconnect()
                 state

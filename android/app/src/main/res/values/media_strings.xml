@@ -1,0 +1,27 @@
+<resources>
+    <string name="media_library">Media library</string>
+    <string name="media_back_posts">Back to posts</string>
+    <string name="media_back_library">Back to library</string>
+    <string name="media_add">Add media</string>
+    <string name="media_refresh">Refresh</string>
+    <string name="media_filter_all">All</string>
+    <string name="media_filter_images">Images</string>
+    <string name="media_filter_videos">Videos</string>
+    <string name="media_filter_audio">Audio</string>
+    <string name="media_filter_documents">Documents</string>
+    <string name="media_empty">No media yet. Add a file to get started.</string>
+    <string name="media_filter_empty">No media matches this filter.</string>
+    <string name="media_load_more">Load more media</string>
+    <string name="media_uploading">Uploading media…</string>
+    <string name="media_uploaded_status">Uploaded %1$s</string>
+    <string name="media_untitled">Untitled media</string>
+    <string name="media_dimensions">%1$d × %2$d pixels</string>
+    <string name="media_title">Title</string>
+    <string name="media_caption">Caption</string>
+    <string name="media_alt_text">Alt text</string>
+    <string name="media_delete">Delete</string>
+    <string name="media_delete_title">Delete media?</string>
+    <string name="media_delete_confirmation">Are you sure you want to permanently delete this item?</string>
+    <string name="media_cancel">Cancel</string>
+    <string name="media_save">Save</string>
+</resources>

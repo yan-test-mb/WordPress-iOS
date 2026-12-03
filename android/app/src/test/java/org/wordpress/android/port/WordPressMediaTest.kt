@@ -1,0 +1,123 @@
+package org.wordpress.android.port
+
+import java.time.LocalDateTime
+import okhttp3.Credentials
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WordPressMediaTest {
+    @Test
+    fun loadsFilteredMediaFromTheAuthenticatedSiteWithPagingAndRawMetadata() = withSite { site, media ->
+        site.enqueue(ok("[$image]").addHeader("X-WP-TotalPages", "3"))
+
+        val page = media.list(2, MediaKind.Image)
+
+        val request = site.takeRequest()
+        assertEquals("/blog/", request.requestUrl?.encodedPath)
+        assertEquals("/wp/v2/media", request.requestUrl?.queryParameter("rest_route"))
+        assertEquals("edit", request.requestUrl?.queryParameter("context"))
+        assertEquals("2", request.requestUrl?.queryParameter("page"))
+        assertEquals("image", request.requestUrl?.queryParameter("media_type"))
+        assertEquals(Credentials.basic("writer", "testtoken"), request.getHeader("Authorization"))
+        assertTrue(page.hasMore)
+        val item = page.items.single()
+        assertEquals(MediaMetadata("Sun & sea", "A raw <em>caption</em>", "A beach"), item.metadata)
+        assertEquals("beach.jpg", item.fileName)
+        assertEquals("https://cdn.example.org/beach-300.jpg", item.thumbnail)
+        assertEquals(LocalDateTime.of(2026, 1, 2, 3, 4, 5), item.uploadedAt)
+        assertEquals(1200, item.width)
+        assertEquals(800, item.height)
+    }
+
+    @Test
+    fun filtersDocumentsAcrossMimeGroupsWithoutRequiringNewerCoreArrayFilters() = withSite { site, media ->
+        site.enqueue(ok("""[
+            $image,
+            {"id":8,"mime_type":"application/pdf","source_url":"https://example.org/guide.pdf"},
+            {"id":9,"mime_type":"text/plain","source_url":"https://example.org/readme.txt"}
+        ]"""))
+
+        assertEquals(listOf("guide.pdf", "readme.txt"), media.list(1, MediaKind.Document).items.map(MediaItem::fileName))
+        assertNull(site.takeRequest().requestUrl?.queryParameter("media_type"))
+    }
+
+    @Test
+    fun editsRawMetadataUploadsMultipartAndPermanentlyDeletesTheSelectedAttachment() = withSite { site, media ->
+        site.enqueue(ok("[$image]"))
+        val before = media.list(1, null).items.single()
+        site.takeRequest()
+        val changes = MediaMetadata("Updated", "", "New alt")
+        val updated = image.replace("Sun & sea", "Updated").replace("A raw <em>caption</em>", "").replace("A beach", "New alt")
+        site.enqueue(ok(updated))
+        site.enqueue(ok(updated).setResponseCode(201))
+        site.enqueue(ok("""{"deleted":true}"""))
+
+        assertEquals(changes, media.update(before, changes).metadata)
+        val edit = site.takeRequest()
+        assertEquals("POST", edit.method)
+        assertEquals("/wp/v2/media/7", edit.requestUrl?.queryParameter("rest_route"))
+        val payload = JSONObject(edit.body.readUtf8())
+        assertEquals("Updated", payload.getString("title"))
+        assertEquals("", payload.getString("caption"))
+        assertEquals("New alt", payload.getString("alt_text"))
+
+        assertEquals(7L, media.upload(MediaUpload("beach.jpg", "image/jpeg", { "test bytes".byteInputStream() }, 10)).id)
+        val upload = site.takeRequest()
+        assertEquals("POST", upload.method)
+        assertEquals("/wp/v2/media", upload.requestUrl?.queryParameter("rest_route"))
+        assertTrue(upload.getHeader("Content-Type")!!.startsWith("multipart/form-data;"))
+        val multipart = upload.body.readUtf8()
+        assertTrue(multipart.contains("""name="file"; filename="beach.jpg""""))
+        assertTrue(multipart.contains("Content-Type: image/jpeg"))
+        assertTrue(multipart.contains("test bytes"))
+
+        media.delete(7)
+        val delete = site.takeRequest()
+        assertEquals("DELETE", delete.method)
+        assertEquals("/wp/v2/media/7", delete.requestUrl?.queryParameter("rest_route"))
+        assertEquals("true", delete.requestUrl?.queryParameter("force"))
+    }
+
+    @Test
+    fun reportsServerFailuresWithoutFollowingAuthenticatedRedirects() = withSite { site, media ->
+        site.enqueue(MockResponse().setResponseCode(302).addHeader("Location", site.url("/elsewhere")))
+        assertEquals(302, assertThrows(WordPressRequestException::class.java) { media.delete(7) }.status)
+        assertEquals(2, site.requestCount)
+
+        site.enqueue(MockResponse().setResponseCode(403))
+        assertEquals(403, assertThrows(WordPressRequestException::class.java) { media.list(1, null) }.status)
+    }
+
+    private fun withSite(test: (MockWebServer, MediaRepository) -> Unit) {
+        val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val serverTls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
+        val clientTls = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
+        val client = OkHttpClient.Builder().sslSocketFactory(clientTls.sslSocketFactory(), clientTls.trustManager).build()
+        MockWebServer().use { site ->
+            site.useHttps(serverTls.sslSocketFactory(), false)
+            site.enqueue(ok("""{"id":1}"""))
+            val posts = WordPressPosts.connect(site.url("/blog/?rest_route=/").toString(), "writer", "test token", client)
+            assertEquals("/wp/v2/users/me", site.takeRequest().requestUrl?.queryParameter("rest_route"))
+            test(site, posts.mediaRepository())
+        }
+    }
+
+    private fun ok(body: String): MockResponse = MockResponse().setBody(body)
+
+    private val image = """{
+        "id":7,"mime_type":"image/jpeg","source_url":"https://cdn.example.org/beach.jpg",
+        "title":{"raw":"Sun & sea","rendered":"Sun &amp; sea"},
+        "caption":{"raw":"A raw <em>caption</em>"},"alt_text":"A beach","date":"2026-01-02T03:04:05",
+        "media_details":{"file":"2026/01/beach.jpg","width":1200,"height":800,
+            "sizes":{"medium":{"source_url":"https://cdn.example.org/beach-300.jpg"}}}
+    }""".trimIndent()
+}

@@ -21,6 +21,9 @@ class WordPressPosts private constructor(
 ) : Posts {
     val siteLabel: String get() = root.host
 
+    internal fun mediaRepository(): MediaRepository =
+        WordPressMedia(client, authorization) { route -> endpoint(root, route) }
+
     override fun list(page: Int): PostPage {
         val response = request("posts", "context" to "view", "status" to "any", "per_page" to "20", "page" to page.toString())
         val data = JSONArray(response.body)
