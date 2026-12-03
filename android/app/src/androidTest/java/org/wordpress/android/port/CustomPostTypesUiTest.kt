@@ -46,10 +46,11 @@ class CustomPostTypesUiTest {
     fun listsFiltersCreatesAndPublishesBooksWithoutChangingPosts() {
         session.clear()
         check(compose.activity.getSharedPreferences("offline-post-edits", 0).edit().clear().commit())
+        check(compose.activity.getSharedPreferences("custom-post-authors", 0).edit().clear().commit())
         val created = AtomicReference<JSONObject?>()
         val offline = AtomicBoolean()
-        val draft = post(2, "Unfinished manuscript", "draft")
-        val published = post(3, "Published novel", "publish")
+        val draft = post(2, "Unfinished manuscript", "draft").put("author", 1)
+        val published = post(3, "Published novel", "publish").put("author", 2)
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val status = request.url.queryParameter("status")
@@ -61,7 +62,7 @@ class CustomPostTypesUiTest {
                 "/wp-json/wp/v2/types" -> """
                     {"book":{"name":"Books","slug":"book","rest_base":"books","rest_namespace":"wp/v2",
                     "labels":{"singular_name":"Book"},
-                    "viewable":true,"visibility":{"show_ui":true},"supports":{"title":true,"editor":true}},
+                    "viewable":true,"visibility":{"show_ui":true},"supports":{"title":true,"editor":true,"author":true}},
                     "archive":{"name":"Archives","rest_base":"archives","viewable":true,
                     "visibility":{"show_ui":true},"supports":{"title":true,"editor":true}},
                     "note":{"name":"Notes","rest_base":"notes","viewable":true,
@@ -87,8 +88,15 @@ class CustomPostTypesUiTest {
                     }.also(created::set).toString()
                 } else {
                     val books = listOfNotNull(draft, published, created.get())
-                    JSONArray(books.filter { status == "any" || it.getString("status") in status.orEmpty().split(',') }).toString()
+                    val search = request.url.queryParameter("search")
+                    val author = request.url.queryParameter("author")?.toInt()
+                    JSONArray(books.filter {
+                        (status == "any" || it.getString("status") in status.orEmpty().split(',')) &&
+                            (author == null || it.optInt("author") == author) &&
+                            (search == null || it.getJSONObject("title").getString("raw").contains(search, ignoreCase = true))
+                    }).toString()
                 }
+                "/wp-json/wp/v2/books/3" -> published.toString()
                 "/wp-json/wp/v2/books/4" -> if (request.method == "POST") {
                     val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
                     assertEquals("publish", body.getString("status"))
@@ -147,6 +155,33 @@ class CustomPostTypesUiTest {
         waitFor("Unfinished manuscript")
         node("Drafts").assertIsSelected()
         node("Published novel").assertDoesNotExist()
+
+        node("Author filter: Everyone").performClick()
+        node("Mine").performClick()
+        waitFor("Unfinished manuscript")
+        node("Author filter: Mine").assertIsDisplayed()
+        node("Published").performClick()
+        waitFor("No items in this filter.")
+        node("Drafts").performClick()
+        waitFor("Unfinished manuscript")
+        node("Search").performClick()
+        val search = compose.onNode(hasSetTextAction())
+        search.performTextReplacement("n")
+        waitFor("Published novel")
+        search.performTextReplacement("no matching book")
+        waitFor("No posts match “no matching book”.")
+        search.performTextReplacement("novel")
+        waitFor("Published novel")
+        node("Published novel").performClick()
+        node("Back to Books").performClick()
+        waitFor("Published novel")
+        node("Cancel").performClick()
+        waitFor("Unfinished manuscript")
+        node("Drafts").assertIsSelected()
+        node("Author filter: Mine").performClick()
+        node("Everyone").performClick()
+        waitFor("Unfinished manuscript")
+
         node("Published").performClick()
         waitFor("Published novel")
         node("Unfinished manuscript").assertDoesNotExist()

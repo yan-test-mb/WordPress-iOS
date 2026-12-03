@@ -37,6 +37,7 @@ class WordPressPosts private constructor(
     internal val selfHostedUsername: String? = null,
     private val customType: CustomPostType? = null,
     private val customFilter: CustomPostFilter = CustomPostFilter.All,
+    private val customAuthorId: Long? = null,
 ) : Posts, SitePreferences {
     private var scheduledCursor: ScheduledCursor? = null
     private val postsRoute get() = customType?.restBase ?: "posts"
@@ -138,8 +139,8 @@ class WordPressPosts private constructor(
     internal fun customPostTypes(): List<CustomPostType> =
         JSONObject(request("types", "context" to "edit").body).customPostTypes()
 
-    internal fun forType(type: CustomPostType, filter: CustomPostFilter): WordPressPosts =
-        WordPressPosts(site, root, authorization, client, wordpressComId, listStatus, userId, selfHostedUsername, type, filter)
+    internal fun forType(type: CustomPostType, filter: CustomPostFilter, authorId: Long? = null): WordPressPosts =
+        WordPressPosts(site, root, authorization, client, wordpressComId, listStatus, userId, selfHostedUsername, type, filter, authorId)
 
     internal val organization: PostOrganization = object : PostOrganization {
         override fun canAssignAuthor(): Boolean =
@@ -173,9 +174,11 @@ class WordPressPosts private constructor(
     override fun list(page: Int, search: String): PostPage {
         val term = search.trim()
         if (customType != null) {
+            val filter = if (term.isEmpty()) customFilter else CustomPostFilter.All
             val listed = listPosts(
-                customFilter.statuses, page,
-                if (customFilter == CustomPostFilter.Scheduled) "asc" else "desc",
+                filter.statuses, page, if (filter == CustomPostFilter.Scheduled) "asc" else "desc", term,
+                orderBy = if (filter == CustomPostFilter.Drafts) "modified" else "date",
+                authorId = customAuthorId.takeIf { term.isEmpty() },
             )
             return PostPage(listed.posts, page < listed.totalPages, canCreatePost = listed.allowsCreate)
         }
@@ -225,13 +228,17 @@ class WordPressPosts private constructor(
 
     private data class ScheduledCursor(val nextPage: Int, val totalPages: Int)
 
-    private fun listPosts(status: String, page: Int, order: String, search: String = ""): ListedPosts {
+    private fun listPosts(
+        status: String, page: Int, order: String, search: String = "",
+        orderBy: String = "date", authorId: Long? = null,
+    ): ListedPosts {
         val query = listOfNotNull(
             "context" to if (customType == null) "view" else "edit",
             "status" to status, "per_page" to "20", "page" to page.toString(),
-            "orderby" to if (customFilter == CustomPostFilter.Drafts) "modified" else "date",
+            "orderby" to orderBy,
             "order" to order,
             search.takeIf { it.isNotEmpty() }?.let { "search" to it },
+            authorId?.let { "author" to it.toString() },
         )
         val response = try {
             request(postsRoute, *query.toTypedArray(), namespace = postsNamespace, allowMissingPage = status == "future" && page > 1)
