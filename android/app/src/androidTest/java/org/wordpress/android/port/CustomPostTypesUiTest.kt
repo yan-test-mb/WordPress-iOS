@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -78,7 +79,9 @@ class CustomPostTypesUiTest {
                 "/wp-json/wp/v2/books" -> if (request.method == "POST") {
                     val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
                     assertEquals("draft", body.getString("status"))
-                    post(4, body.getString("title"), "draft").also(created::set).toString()
+                    post(4, body.getString("title"), "draft").apply {
+                        getJSONObject("content").put("raw", body.getString("content"))
+                    }.also(created::set).toString()
                 } else {
                     val books = listOfNotNull(draft, published, created.get())
                     JSONArray(books.filter { status == "any" || it.getString("status") in status.orEmpty().split(',') }).toString()
@@ -156,10 +159,14 @@ class CustomPostTypesUiTest {
         node("Allow comments").assertDoesNotExist()
         node("Done").performClick()
         compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("A new book")
+        node("+ Add block").performScrollTo().performClick()
+        node("Heading").performClick()
         node("Save draft").performScrollTo().performClick()
         waitFor("Draft saved.")
         node("Edit item in Books").assertIsDisplayed()
         assertEquals("draft", created.get()?.getString("status"))
+        node("Undo").performScrollTo().assertIsEnabled().performClick()
+        node("Redo").assertIsEnabled().performClick()
         node("Cancel").performClick()
         waitFor("A new book")
         node("Drafts").assertIsSelected()
