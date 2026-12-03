@@ -24,6 +24,10 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeRight
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -140,6 +144,38 @@ class NotificationsUiTest {
         moderateComment("Spam") {
             compose.onNodeWithText("Spam").performScrollTo().assertIsSelected()
         }
+    }
+
+    @Test
+    fun refreshUsesServerStateWhenACommentIsRestoredElsewhere() {
+        val approvedNote = """
+            {"notes":[{"id":1,"type":"comment","unread":false,
+              "body":[{"type":"comment","meta":{"ids":{"site":1,"comment":2}},
+              "actions":{"approve-comment":true,"spam-comment":false}}]}]}
+        """.trimIndent()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = when (request.url.encodedPath) {
+                "/rest/v1.1/notifications/" -> approvedNote
+                "/rest/v1.1/sites/1/comments/2" -> """{"status":"spam"}"""
+                else -> error("Unexpected request path: ${request.url.encodedPath}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody()).build()
+        }.build()
+        val inbox = NotificationsViewModel { WordPressNotifications(it, client = client) }
+        compose.runOnIdle { inbox.enter(isDemo = false, accessToken = { "test-token" }) }
+        compose.waitUntil(5_000) { !inbox.state.busy && inbox.state.notes.size == 1 }
+        compose.runOnIdle {
+            inbox.open(inbox.state.notes.single())
+            inbox.moderate(CommentModeration.Spam)
+        }
+        compose.waitUntil(5_000) { !inbox.state.busy && inbox.state.selected?.comment?.moderation == CommentModeration.Spam }
+        compose.runOnIdle { inbox.back() }
+        compose.waitUntil(5_000) {
+            !inbox.state.busy && inbox.state.notes.single().comment?.let { it.approved == true && it.moderation == null } == true
+        }
+        compose.runOnIdle { inbox.close() }
     }
 
     private fun moderateComment(action: String, assertModerated: () -> Unit) {

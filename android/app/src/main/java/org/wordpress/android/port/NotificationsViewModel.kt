@@ -30,7 +30,9 @@ internal data class NotificationsState(
     val selected: InboxNotification? get() = notes.firstOrNull { it.id == selectedId }
 }
 
-internal class NotificationsViewModel : ViewModel() {
+internal class NotificationsViewModel(
+    private val liveNotifications: (() -> String) -> WordPressNotifications = { WordPressNotifications(it) },
+) : ViewModel() {
     private val demo = DemoNotifications()
     private var repository: Notifications? = null
     private var loadGeneration = 0
@@ -44,7 +46,7 @@ internal class NotificationsViewModel : ViewModel() {
             isDemo -> demo
             accessToken == null -> null
             repository is WordPressNotifications -> repository
-            else -> WordPressNotifications(accessToken)
+            else -> liveNotifications(accessToken)
         }
         if (source !== repository) {
             loadGeneration++
@@ -66,13 +68,7 @@ internal class NotificationsViewModel : ViewModel() {
         if (state.refreshing) R.string.notifications_pull_error else R.string.notifications_load_error,
         { list() },
     ) { notes ->
-        val moderationById = state.notes.associate { it.id to it.comment?.moderation }
-        state = state.copy(notes = notes.map { note ->
-            val moderation = moderationById[note.id]
-            if (moderation != null && note.comment != null) {
-                note.copy(comment = note.comment.copy(approved = false, moderation = moderation))
-            } else note
-        })
+        state = state.copy(notes = notes)
     }
 
     fun pullToRefresh() {
