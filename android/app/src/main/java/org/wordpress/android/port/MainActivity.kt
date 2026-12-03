@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -106,6 +107,9 @@ private val WordPressColors = lightColorScheme(
 private fun WordPressApp(posting: PostingViewModel, reader: ReaderViewModel) {
     val state = posting.state
     var showReader by rememberSaveable { mutableStateOf(false) }
+    val connectionForm = if (state.screen == Screen.Connect) {
+        rememberSaveable(saver = connectionFormSaver) { ConnectionForm() }
+    } else null
     MaterialTheme(colorScheme = WordPressColors) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(
@@ -129,7 +133,7 @@ private fun WordPressApp(posting: PostingViewModel, reader: ReaderViewModel) {
                         )
                     }
                     when (state.screen) {
-                        Screen.Connect -> ConnectScreen(state.busy, posting::connect, posting::openDemo)
+                        Screen.Connect -> ConnectScreen(checkNotNull(connectionForm), state.busy, posting::connect, posting::openDemo)
                         Screen.Posts -> PostsScreen(state, posting)
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                         Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
@@ -174,11 +178,19 @@ private fun AppHeader(state: PostingState, onReader: (() -> Unit)?) {
     HorizontalDivider()
 }
 
+private class ConnectionForm(site: String = "", username: String = "") {
+    var site by mutableStateOf(site)
+    var username by mutableStateOf(username)
+    var password by mutableStateOf("")
+}
+
+private val connectionFormSaver = listSaver<ConnectionForm, String>(
+    save = { listOf(it.site, it.username) },
+    restore = { ConnectionForm(it[0], it[1]) },
+)
+
 @Composable
-private fun ConnectScreen(busy: Boolean, connect: (String, String, String) -> Unit, openDemo: () -> Unit) {
-    var site by rememberSaveable { mutableStateOf("") }
-    var username by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+private fun ConnectScreen(form: ConnectionForm, busy: Boolean, connect: (String, String, String) -> Unit, openDemo: () -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -186,7 +198,7 @@ private fun ConnectScreen(busy: Boolean, connect: (String, String, String) -> Un
         Text("Connect your site", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text("Manage posts on a self-hosted WordPress site that uses HTTPS.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
-            site, { site = it }, Modifier.fillMaxWidth(),
+            form.site, { form.site = it }, Modifier.fillMaxWidth(),
             label = { Text("Site address") },
             placeholder = { Text("https://example.com") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -194,11 +206,11 @@ private fun ConnectScreen(busy: Boolean, connect: (String, String, String) -> Un
             enabled = !busy,
         )
         OutlinedTextField(
-            username, { username = it }, Modifier.fillMaxWidth(), label = { Text("Username") },
+            form.username, { form.username = it }, Modifier.fillMaxWidth(), label = { Text("Username") },
             singleLine = true, enabled = !busy,
         )
         OutlinedTextField(
-            password, { password = it }, Modifier.fillMaxWidth(),
+            form.password, { form.password = it }, Modifier.fillMaxWidth(),
             label = { Text("Application password") },
             supportingText = { Text("Create one in your WordPress dashboard under Users → Profile.") },
             visualTransformation = PasswordVisualTransformation(),
@@ -207,9 +219,9 @@ private fun ConnectScreen(busy: Boolean, connect: (String, String, String) -> Un
             enabled = !busy,
         )
         Button(
-            onClick = { connect(site, username, password) },
+            onClick = { connect(form.site, form.username, form.password) },
             modifier = Modifier.fillMaxWidth(),
-            enabled = !busy && site.isNotBlank() && username.isNotBlank() && password.isNotBlank(),
+            enabled = !busy && form.site.isNotBlank() && form.username.isNotBlank() && form.password.isNotBlank(),
         ) { Text("Connect") }
         HorizontalDivider(Modifier.padding(vertical = 5.dp))
         FilledTonalButton(openDemo, Modifier.fillMaxWidth(), enabled = !busy) { Text("Try demo") }

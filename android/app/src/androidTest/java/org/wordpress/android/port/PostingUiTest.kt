@@ -8,6 +8,7 @@ import android.os.SystemClock
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
@@ -57,6 +58,25 @@ class PostingUiTest {
         openDemo()
         click("Exit demo")
         node("Connect your site").assertIsDisplayed()
+    }
+
+    @Test
+    fun openingReaderKeepsTheConnectionDraft() {
+        field("Site address").performTextReplacement("https://example.invalid")
+        field("Username").performTextReplacement("test-user")
+        field("Application password").performTextReplacement("not-a-real-password")
+        hideKeyboard()
+
+        click("Reader")
+        waitFor("Back")
+        click("Back")
+
+        compose.onNode(hasSetTextAction() and hasText("https://example.invalid")).assertExists()
+        compose.onNode(hasSetTextAction() and hasText("test-user")).assertExists()
+        node("Connect").assertIsEnabled()
+
+        compose.activityRule.scenario.recreate()
+        node("Connect").assertIsNotEnabled()
     }
 
     @Test
