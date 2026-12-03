@@ -72,4 +72,16 @@ class ReaderArticleMarkupTest {
         )
         assertEquals("/page", Jsoup.parseBodyFragment(markup.html).select("a").last()?.attr("href"))
     }
+
+    @Test
+    fun photoLinkWrapsTheWholePictureAndKeepsItsResponsiveSources() {
+        val markup = ReaderArticleMarkup(
+            """<picture><source srcset="/wide.webp"><img src="/fallback.jpg"></picture>""",
+            "https://example.org/post",
+        )
+        val link = Jsoup.parseBodyFragment(markup.html).select("a").single()
+        assertEquals("/wide.webp", link.select("picture > source").single().attr("srcset"))
+        assertEquals("/fallback.jpg", link.select("picture > img").single().attr("src"))
+        assertEquals("/fallback.jpg", markup.photos.getValue(link.attr("href")).photos.single().source.encodedPath)
+    }
 }

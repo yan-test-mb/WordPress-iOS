@@ -87,8 +87,9 @@ internal class ReaderArticleMarkup(html: String, original: String) {
             assetsBySource.putIfAbsent(photo.source, photo)
             if (image.closest("a[href]") == null) {
                 val anchor = Element("a").attr("href", photo.source.toString())
-                image.replaceWith(anchor)
-                anchor.appendChild(image)
+                val element = image.parent()?.takeIf { it.normalName() == "picture" } ?: image
+                element.replaceWith(anchor)
+                anchor.appendChild(element)
             }
         }
         val linkRoot = "https://reader.invalid/${UUID.randomUUID()}/photos/"
