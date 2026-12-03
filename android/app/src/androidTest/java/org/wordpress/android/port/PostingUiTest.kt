@@ -56,6 +56,7 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.text.TextRange
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -323,10 +324,10 @@ class PostingUiTest {
         click("Your first draft")
         waitFor("Edit post")
         click("Edit post")
-        field("Title").performTextReplacement("Unsaved replacement")
-        field("Title").assertTextContains("Unsaved replacement")
+        val title = field("Title")
+        editWithKeyboard(title, "Unsaved replacement")
+        title.assertTextContains("Unsaved replacement")
 
-        hideKeyboard()
         device.pressBack()
         waitFor("Discard unsaved changes?")
         click("Keep editing")
@@ -357,8 +358,7 @@ class PostingUiTest {
         caption.performTextInputSelection(TextRange(4))
         caption.performTextInput(" media")
         hideKeyboard()
-        alt.performScrollTo().performTextReplacement("Site logo")
-        hideKeyboard()
+        editWithKeyboard(alt, "Site logo")
         caption.assertTextContains("Site media notes")
         node("Save").assertIsEnabled()
 
@@ -970,18 +970,58 @@ class PostingUiTest {
         waitFor("Posts")
     }
 
+    private fun editWithKeyboard(field: SemanticsNodeInteraction, text: String) {
+        val ime = WindowInsetsCompat.Type.ime()
+        val running = mutableSetOf<WindowInsetsAnimationCompat>()
+        val callback = object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                if (animation.typeMask and ime != 0) running.add(animation)
+            }
+
+            override fun onProgress(
+                insets: WindowInsetsCompat,
+                runningAnimations: MutableList<WindowInsetsAnimationCompat>,
+            ): WindowInsetsCompat = insets
+
+            override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                running.remove(animation)
+            }
+        }
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { ViewCompat.setWindowInsetsAnimationCallback(it.window.decorView, callback) }
+        try {
+            field.performScrollTo().assertIsDisplayed().performTouchInput { click() }
+            field.performTextReplacement(text)
+            waitForKeyboard(visible = true) { running.isEmpty() }
+            requestKeyboardHide()
+            waitForKeyboard(visible = false) { running.isEmpty() }
+        } finally {
+            scenario.onActivity { ViewCompat.setWindowInsetsAnimationCallback(it.window.decorView, null) }
+        }
+    }
+
     private fun hideKeyboard() {
         compose.waitForIdle()
-        val ime = WindowInsetsCompat.Type.ime()
-        compose.activityRule.scenario.onActivity { activity ->
-            WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(ime)
+        requestKeyboardHide()
+        waitForKeyboard(visible = false)
+    }
+
+    private fun requestKeyboardHide() {
+        compose.activityRule.scenario.onActivity {
+            WindowCompat.getInsetsController(it.window, it.window.decorView).hide(WindowInsetsCompat.Type.ime())
         }
-        compose.waitUntil("the activity window has focus and the keyboard is hidden", 5_000) {
-            val activity = compose.activity
-            compose.runOnUiThread {
+    }
+
+    private fun waitForKeyboard(visible: Boolean, animationFinished: () -> Boolean = { true }) {
+        val expected = if (visible) "shown" else "hidden"
+        compose.waitUntil("the activity window has focus and the keyboard is $expected", 5_000) {
+            var ready = false
+            compose.activityRule.scenario.onActivity { activity ->
                 val decor = activity.window.decorView
-                decor.hasWindowFocus() && ViewCompat.getRootWindowInsets(decor)?.isVisible(ime) == false
+                ready = decor.hasWindowFocus() && animationFinished() &&
+                    ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) == visible
             }
+            ready
         }
     }
 
@@ -997,12 +1037,8 @@ class PostingUiTest {
 
     private fun click(text: String, scroll: Boolean = false) {
         val target = node(text)
-        if (scroll) {
-            hideKeyboard()
-            target.performScrollTo().assertIsDisplayed().performTouchInput { click() }
-        } else {
-            target.performClick()
-        }
+        if (scroll) target.performScrollTo().assertIsDisplayed()
+        target.performClick()
     }
 
     private fun waitFor(text: String) {
