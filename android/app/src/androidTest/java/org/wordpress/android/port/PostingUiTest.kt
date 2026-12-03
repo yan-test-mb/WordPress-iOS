@@ -211,6 +211,11 @@ class PostingUiTest {
         node(body).assertIsDisplayed()
         click("Back to posts")
         compose.onAllNodesWithText(title).assertCountEquals(1)
+        click("New post")
+        field("Title").assertExists()
+        field("Content").assertExists()
+        compose.onNode(hasSetTextAction() and hasText(title)).assertDoesNotExist()
+        compose.onNode(hasSetTextAction() and hasText(body)).assertDoesNotExist()
     }
 
     @Test

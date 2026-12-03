@@ -59,7 +59,10 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
                 if (post != null) {
                     state = state.copy(screen = if (committedId != null) Screen.Preview else screen, current = post)
                 } else if (screen == Screen.Edit && postId == null) {
-                    state = state.copy(screen = Screen.Edit, demoCreationToken = creationToken)
+                    state = state.copy(
+                        screen = Screen.Edit,
+                        demoCreationToken = creationToken ?: UUID.randomUUID().toString(),
+                    )
                 }
             },
         )
@@ -106,7 +109,14 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun create() {
-        if (!state.busy) state = state.copy(screen = Screen.Edit, current = null, error = null)
+        if (!state.busy && state.screen == Screen.Posts) {
+            state = state.copy(
+                screen = Screen.Edit,
+                current = null,
+                demoCreationToken = if (state.isDemo) UUID.randomUUID().toString() else null,
+                error = null,
+            )
+        }
     }
 
     fun edit() {
@@ -119,13 +129,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         val posts = repository ?: return
         if (state.busy) return
         val previous = state.current
-        val creationToken = if (posts === demo && previous == null) {
-            (state.demoCreationToken ?: UUID.randomUUID().toString()).also {
-                state = state.copy(demoCreationToken = it)
-            }
-        } else {
-            null
-        }
+        val creationToken = state.demoCreationToken
         val status = when {
             publish -> "publish"
             previous == null -> "draft"

@@ -125,7 +125,7 @@ private fun WordPressApp(posting: PostingViewModel) {
                         Screen.Connect -> ConnectScreen(state.busy, posting::connect, posting::openDemo)
                         Screen.Posts -> PostsScreen(state, posting)
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
-                        Screen.Edit -> key(state.current?.id) {
+                        Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
                             EditScreen(state.current, state.busy, posting::back, posting::save)
                         }
                     }
