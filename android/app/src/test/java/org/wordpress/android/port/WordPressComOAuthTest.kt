@@ -93,6 +93,21 @@ class WordPressComOAuthTest {
     }
 
     @Test
+    fun offlineEditsAreScopedToTheAuthenticatedAccountAndSite() {
+        val oauth = oauth { request ->
+            assertEquals("/rest/v1.1/me", request.url.encodedPath)
+            when (request.header("Authorization")) {
+                "Bearer writer-one" -> reply(request, 200, """{"ID":11}""")
+                "Bearer writer-two" -> reply(request, 200, """{"ID":12}""")
+                else -> error("Unexpected account")
+            }
+        }
+        val site = SiteSummary("wordpress.com:42", "Shared site", "https://shared.example.org", wordpressComId = 42)
+        assertEquals("wordpress.com:42:user:11", oauth.posts(site, "writer-one", oauth.userId("writer-one")).offlineEditsKey)
+        assertEquals("wordpress.com:42:user:12", oauth.posts(site, "writer-two", oauth.userId("writer-two")).offlineEditsKey)
+    }
+
+    @Test
     fun requestsAllPostStatusesOnlyForSitesWithEditingRights() {
         val requests = mutableListOf<Request>()
         val oauth = oauth { request ->

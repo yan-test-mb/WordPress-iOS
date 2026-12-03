@@ -286,6 +286,7 @@ class RevokedCredentialsUiTest {
                     """[{"id":1,"status":"publish","title":{"rendered":"Self-hosted post"},"content":{"rendered":"Hello"}}]"""
                 "/rest/v1.1/me/sites" -> if (revoked.get() && oldToken) 401 to """{"error":"invalid_token"}""" else 200 to
                     """{"sites":[{"ID":7,"name":"OAuth site","URL":"https://example.org","capabilities":{"edit_posts":true}}]}"""
+                "/rest/v1.1/me" -> 200 to """{"ID":1}"""
                 "/wp/v2/sites/7/posts" -> if (revoked.get() && oldToken) {
                     400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
                 } else {

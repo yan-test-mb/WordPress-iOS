@@ -4,7 +4,38 @@ import android.content.Context
 import org.json.JSONException
 import org.json.JSONObject
 
-internal class SelfHostedCredentials(val siteRoot: String, val username: String, val password: String)
+internal class SelfHostedCredentials(
+    val siteRoot: String,
+    val username: String,
+    val password: String,
+    val userId: Long? = null,
+) {
+    fun verifyAccount(posts: WordPressPosts, persist: (SelfHostedCredentials) -> Unit): WordPressPosts {
+        if (!posts.needsSelfHostedUserId) return posts
+        return posts.withVerifiedUser(password).also { verified ->
+            persist(verified.credentials(password))
+        }
+    }
+
+    fun encode() = JSONObject()
+        .put("siteRoot", siteRoot)
+        .put("username", username)
+        .put("password", password)
+        .put("userId", userId)
+        .toString()
+
+    companion object {
+        fun decode(value: String): SelfHostedCredentials {
+            val json = JSONObject(value)
+            return SelfHostedCredentials(
+                json.getString("siteRoot"),
+                json.getString("username"),
+                json.getString("password"),
+                if (json.isNull("userId")) null else json.getLong("userId"),
+            )
+        }
+    }
+}
 
 internal class SelfHostedSessionStore(context: Context) {
     private val credentials = EncryptedSessionPreference(
@@ -18,19 +49,14 @@ internal class SelfHostedSessionStore(context: Context) {
     fun read(): SelfHostedCredentials? {
         val value = credentials.read() ?: return null
         return try {
-            val json = JSONObject(value)
-            SelfHostedCredentials(json.getString("siteRoot"), json.getString("username"), json.getString("password"))
+            SelfHostedCredentials.decode(value)
         } catch (_: JSONException) {
             clear()
             null
         }
     }
 
-    fun save(value: SelfHostedCredentials) = credentials.save(JSONObject()
-        .put("siteRoot", value.siteRoot)
-        .put("username", value.username)
-        .put("password", value.password)
-        .toString())
+    fun save(value: SelfHostedCredentials) = credentials.save(value.encode())
 
     fun clear() = credentials.clear()
 }

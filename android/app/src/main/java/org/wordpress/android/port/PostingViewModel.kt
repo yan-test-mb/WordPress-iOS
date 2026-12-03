@@ -1,6 +1,9 @@
 package org.wordpress.android.port
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -40,6 +43,8 @@ data class PostingState(
     val hasMore: Boolean = false,
     val busy: Boolean = false,
     val error: String? = null,
+    val conflict: PostConflict? = null,
+    val postConflicts: Map<Long, PostConflict> = emptyMap(),
 ) {
     val isDemo: Boolean get() = site?.id == DemoSite.id
 }
@@ -66,6 +71,27 @@ class PostingViewModel internal constructor(
     private var meParent = Screen.Connect
     private var sitesParent = Screen.Dashboard
     private val selfHostedSession = SelfHostedSessionStore(application)
+    private val offline = OfflinePostSync(LocalPostEdits(application.getSharedPreferences("offline-post-edits", 0)))
+    private val connectivity = checkNotNull(application.getSystemService(ConnectivityManager::class.java))
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        private var validatedNetwork: Network? = null
+
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                if (validatedNetwork != network) {
+                    validatedNetwork = network
+                    viewModelScope.launch { retryOfflineChanges() }
+                }
+            } else {
+                onLost(network)
+            }
+        }
+
+        override fun onLost(network: Network) {
+            if (validatedNetwork == network) validatedNetwork = null
+        }
+    }
+    private var retryWhenIdle = false
     private var savedSelfHostedId: String? = null
     private var restoredConnections = false
     private var activeWork: Job? = null
@@ -82,6 +108,10 @@ class PostingViewModel internal constructor(
         waitingForWordPressCom = wordPressComConfigured && wordPressComSession.pendingState() != null,
     ))
         private set
+
+    init {
+        connectivity.registerDefaultNetworkCallback(networkCallback)
+    }
 
     var appearance by mutableStateOf(AppAppearance.fromPreference(appPreferences.getString("appearance", null)))
         private set
@@ -105,6 +135,29 @@ class PostingViewModel internal constructor(
         if (!state.busy && state.screen == Screen.Sites && !hasLoadedWordPressComSites) refreshWordPressComSites()
     }
 
+    override fun onCleared() {
+        connectivity.unregisterNetworkCallback(networkCallback)
+        super.onCleared()
+    }
+
+    private fun retryOfflineChanges() {
+        if (state.busy) {
+            retryWhenIdle = true
+            return
+        }
+        if (state.conflict != null) return
+        if ((activeSession?.posts as? WordPressPosts)?.needsSelfHostedUserId == true &&
+            state.screen in setOf(Screen.Posts, Screen.Preview)
+        ) {
+            loadPosts()
+            return
+        }
+        when (state.screen) {
+            Screen.Posts -> if (state.posts.any(Post::hasOfflineChanges)) loadPosts()
+            Screen.Preview -> state.current?.takeIf(Post::hasOfflineChanges)?.let { open(it.id) }
+            else -> Unit
+        }
+    }
     fun startWordPressCom(): HttpUrl? {
         if (!wordPressComConfigured || state.busy || state.screen != Screen.Connect || state.signedInToWordPressCom) return null
         val requestState = WordPressComOAuth.newState()
@@ -193,6 +246,11 @@ class PostingViewModel internal constructor(
         },
     )
 
+    internal fun connect(loadRepository: () -> Pair<Posts, String>) = work(
+        load = loadRepository,
+        update = { (posts, label) -> addSite(SiteSession(SiteSummary(label, label), posts)) },
+    )
+
     private fun selfHostedSite(posts: WordPressPosts): SiteSession {
         val metadata = posts.siteMetadata()
         return SiteSession(
@@ -207,9 +265,13 @@ class PostingViewModel internal constructor(
         reconnectOnRejection = select,
         load = {
             selfHostedSession.read()?.let { credentials ->
-                val posts = WordPressPosts.restore(credentials)
-                val session = selfHostedSite(posts)
-                session to if (select) runCatching { posts.list(1) } else null
+                val restored = WordPressPosts.restore(credentials)
+                var posts = restored
+                val firstPage = if (select) runCatching {
+                    posts = credentials.verifyAccount(restored, selfHostedSession::save)
+                    offline.list(posts, 1)
+                } else null
+                selfHostedSite(posts) to firstPage
             }
         },
         update = { restored ->
@@ -449,23 +511,41 @@ class PostingViewModel internal constructor(
         val session = activeSession ?: return
         val posts = session.posts
         val page = if (more) state.page + 1 else 1
+        val cached = PostPage(state.posts, state.hasMore)
         work(
             reconnectOnRejection = true,
             load = {
-                val result = posts.list(page)
-                if (more && result.canCreatePost != null && result.canCreatePost != session.summary.canCreatePost) {
-                    1 to posts.list(1)
-                } else page to result
+                val verified = when {
+                    posts !is WordPressPosts -> posts
+                    session.summary.wordpressComId != null && posts.userId == null -> {
+                        val token = readWordPressComToken()
+                        wordPressCom.posts(session.summary, token, wordPressCom.userId(token))
+                    }
+                    posts.needsSelfHostedUserId && session.summary.id == savedSelfHostedId ->
+                        selfHostedSession.read()?.verifyAccount(posts, selfHostedSession::save) ?: posts
+                    else -> posts
+                }
+                val listed = offline.list(verified, page, cached)
+                val canCreatePost = listed.page.canCreatePost
+                if (more && canCreatePost != null && canCreatePost != session.summary.canCreatePost) {
+                    Triple(verified, 1, offline.list(verified, 1))
+                } else Triple(verified, page, listed)
             },
-            update = { (loadedPage, result) ->
+            update = { (verified, loadedPage, firstPage) ->
+                val (result, conflicts) = firstPage
                 val site = result.canCreatePost?.let { session.summary.copy(canCreatePost = it) } ?: session.summary
-                sessions.put(session.copy(summary = site))
+                sessions.put(session.copy(summary = site, posts = verified, preferences = verified as? SitePreferences ?: session.preferences))
+                val listed = if (loadedPage > 1) (state.posts + result.posts).distinctBy(Post::id) else result.posts
                 state = state.copy(
                     site = site,
                     sites = sessions.summaries,
                     page = loadedPage,
-                    posts = if (loadedPage > 1) (state.posts + result.posts).distinctBy(Post::id) else result.posts,
+                    posts = listed,
                     hasMore = result.hasMore,
+                    conflict = conflicts.firstOrNull(),
+                    postConflicts = state.postConflicts.filterKeys { id ->
+                        listed.any { it.id == id && it.hasOfflineChanges }
+                    } + conflicts.associateBy { it.local.id },
                 )
             },
         )
@@ -474,8 +554,11 @@ class PostingViewModel internal constructor(
     fun open(id: Long) {
         val posts = activeSession?.posts ?: return
         work(
-            load = { posts.open(id) },
-            update = { state = state.copy(screen = Screen.Preview, current = it) },
+            load = { offline.open(posts, id) },
+            update = { (post, conflict) ->
+                showPost(post, id)
+                updateConflict(id, post, conflict)
+            },
         )
     }
 
@@ -515,18 +598,62 @@ class PostingViewModel internal constructor(
         work(
             load = {
                 if (creationToken == null) {
-                    posts.save(previous, title, body, options)
+                    offline.save(posts, previous, title, body, options)
                 } else {
-                    demo.create(creationToken, title, body, options)
+                    PostSyncResult(demo.create(creationToken, title, body, options))
                 }
             },
-            update = { saved ->
-                val updated = if (state.posts.any { it.id == saved.id }) {
-                    state.posts.map { if (it.id == saved.id) saved else it }
-                } else {
-                    listOf(saved) + state.posts
-                }
-                state = state.copy(screen = Screen.Preview, current = saved, posts = updated, demoCreationToken = null)
+            update = { (saved, conflict) ->
+                showPost(saved, previous?.id ?: saved.id)
+                updateConflict(previous?.id ?: saved.id, saved, conflict)
+            },
+        )
+    }
+
+    private fun showPost(post: Post, previousId: Long) {
+        state = state.copy(screen = Screen.Preview, current = post, posts = updatedPosts(post, previousId), demoCreationToken = null)
+    }
+
+    private fun updatedPosts(post: Post, previousId: Long): List<Post> {
+        return if (state.posts.any { it.id == previousId }) {
+            state.posts.map { if (it.id == previousId) post else it }.distinctBy(Post::id)
+        } else {
+            listOf(post) + state.posts
+        }
+    }
+
+    private fun updateConflict(id: Long, post: Post, conflict: PostConflict?) {
+        val conflicts = when {
+            conflict != null -> state.postConflicts + (id to conflict)
+            !post.hasOfflineChanges -> state.postConflicts - id
+            else -> state.postConflicts
+        }
+        state = state.copy(conflict = conflict, postConflicts = conflicts)
+    }
+
+    fun retryPost(id: Long) {
+        val posts = activeSession?.posts ?: return
+        work(
+            load = { offline.open(posts, id) },
+            update = { (post, conflict) ->
+                state = state.copy(posts = updatedPosts(post, id))
+                updateConflict(id, post, conflict)
+            },
+        )
+    }
+
+    fun cancelConflict() {
+        if (!state.busy) state = state.copy(conflict = null, error = null)
+    }
+
+    fun resolveConflict(keepLocal: Boolean) {
+        val posts = activeSession?.posts ?: return
+        val conflict = state.conflict ?: return
+        work(
+            load = { offline.resolve(posts, conflict, keepLocal) },
+            update = { result ->
+                if (result.conflict == null) showPost(result.post, conflict.local.id)
+                updateConflict(conflict.local.id, result.post, result.conflict)
             },
         )
     }
@@ -637,6 +764,10 @@ class PostingViewModel internal constructor(
                 }
             } finally {
                 state = state.copy(busy = false)
+                if (retryWhenIdle) {
+                    retryWhenIdle = false
+                    retryOfflineChanges()
+                }
             }
         }
     }

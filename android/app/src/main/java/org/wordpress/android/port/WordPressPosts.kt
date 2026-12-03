@@ -32,6 +32,7 @@ class WordPressPosts private constructor(
     private val client: OkHttpClient,
     private val wordpressComId: Long? = null,
     private val listStatus: String = "any",
+    internal val userId: Long? = null,
     private val selfHostedUsername: String? = null,
 ) : Posts, SitePreferences {
     private var scheduledCursor: ScheduledCursor? = null
@@ -45,7 +46,7 @@ class WordPressPosts private constructor(
     val siteAddress: String get() = site.toString()
 
     internal fun credentials(password: String): SelfHostedCredentials =
-        SelfHostedCredentials(root.toString(), checkNotNull(selfHostedUsername), password)
+        SelfHostedCredentials(root.toString(), checkNotNull(selfHostedUsername), password, userId)
 
     internal fun siteMetadata(): SiteMetadata {
         var canManageSite = true
@@ -92,6 +93,26 @@ class WordPressPosts private constructor(
         }
         if (body.length() == 0) return previous
         return parseAccount(JSONObject(request("users/me", "context" to "edit", body = body).body))
+    }
+
+    internal val needsSelfHostedUserId: Boolean get() = wordpressComId == null && userId == null
+    override val offlineEditsKey: String?
+        get() = userId?.let { id -> "${wordpressComId?.let { "wordpress.com:$it" } ?: root}:user:$id" }
+
+    internal fun withVerifiedUser(password: String): WordPressPosts = withVerifiedUser(signingIn = false, password)
+
+    private fun withVerifiedUser(signingIn: Boolean, password: String): WordPressPosts {
+        if (userId != null) return this
+        val account = JSONObject(request("users/me", "context" to "edit", signingIn = signingIn).body)
+        val login = checkNotNull(selfHostedUsername)
+        val canonicalLogin = account.optString("username")
+        val authenticatedLogin = if ('@' in login && canonicalLogin.isNotBlank() && ':' !in canonicalLogin) {
+            canonicalLogin
+        } else login
+        return WordPressPosts(
+            site, root, authorization(authenticatedLogin, password), client,
+            userId = account.getLong("id"), selfHostedUsername = authenticatedLogin,
+        )
     }
 
     internal fun mediaRepository(): MediaRepository =
@@ -283,10 +304,16 @@ class WordPressPosts private constructor(
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
-        internal fun forWordPressCom(site: SiteSummary, token: String, client: OkHttpClient): WordPressPosts =
+        internal fun forWordPressCom(
+            site: SiteSummary,
+            token: String,
+            client: OkHttpClient,
+            userId: Long? = null,
+        ): WordPressPosts =
             WordPressPosts(
                 WordPressComOAuth.api, WordPressComOAuth.api, "Bearer $token", client, checkNotNull(site.wordpressComId),
                 listStatus = postListStatus(site.canCreatePost),
+                userId = userId,
             )
 
         fun connect(site: String, username: String, password: String, client: OkHttpClient = OkHttpClient()): WordPressPosts {
@@ -299,16 +326,7 @@ class WordPressPosts private constructor(
             for (root in roots) {
                 val posts = WordPressPosts(siteAddress(url), root, authorization, noRedirects, selfHostedUsername = login)
                 try {
-                    val account = JSONObject(posts.request("users/me", "context" to "edit", signingIn = true).body)
-                    account.getLong("id")
-                    val canonicalLogin = account.optString("username")
-                    val authenticatedLogin = if ('@' in login && canonicalLogin.isNotBlank() && ':' !in canonicalLogin) {
-                        canonicalLogin
-                    } else login
-                    return WordPressPosts(
-                        posts.site, root, authorization(authenticatedLogin, password), noRedirects,
-                        selfHostedUsername = authenticatedLogin,
-                    )
+                    return posts.withVerifiedUser(signingIn = true, password = password)
                 } catch (error: WordPressRequestException) {
                     when {
                         error.restCode == "rest_disabled" -> throw SiteSignInException(
@@ -343,7 +361,7 @@ class WordPressPosts private constructor(
             requireSiteUrl(credentials.siteRoot).let { root ->
                 WordPressPosts(
                     siteAddress(root), root, authorization(credentials.username, credentials.password),
-                    noRedirects(client), selfHostedUsername = credentials.username,
+                    noRedirects(client), userId = credentials.userId, selfHostedUsername = credentials.username,
                 )
             }
 
@@ -413,6 +431,7 @@ class WordPressPosts private constructor(
                 displayTitle = title.getString("rendered"),
                 isEditable = isEditable,
                 dateGmt = if (data.isNull("date_gmt")) null else parseDateGmt(data.getString("date_gmt")),
+                modifiedGmt = if (data.isNull("modified_gmt")) null else parseDateGmt(data.getString("modified_gmt")),
                 excerpt = excerpt,
                 slug = data.optString("slug", ""),
                 sticky = data.optBoolean("sticky", false),
