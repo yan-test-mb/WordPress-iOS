@@ -168,7 +168,7 @@ class CustomPostTypesUiTest {
         node("Heading").performClick()
         node("Save draft").performScrollTo().performClick()
         waitFor("Draft saved.")
-        node("Edit item in Books").assertIsDisplayed()
+        node("Edit item in Books").performScrollTo().assertIsDisplayed()
         assertEquals("draft", created.get()?.getString("status"))
         node("Undo").performScrollTo().assertIsEnabled().performClick()
         node("Redo").assertIsEnabled().performClick()
