@@ -68,6 +68,7 @@ internal data class MediaUpload(
 
 internal interface MediaRepository {
     fun list(offset: Int, kind: MediaKind?): MediaPage
+    fun get(id: Long): MediaItem? = null
     fun update(item: MediaItem, metadata: MediaMetadata): MediaItem
     fun delete(id: Long)
     fun upload(file: MediaUpload): MediaItem
@@ -94,6 +95,12 @@ internal class WordPressMedia(
         val end = offset + decoded.size
         val more = response.totalItems?.let { end < it } ?: (decoded.size == MEDIA_PAGE_SIZE)
         return MediaPage(decoded.filter { kind == null || kind == it.kind }, end.takeIf { more && decoded.isNotEmpty() })
+    }
+
+    override fun get(id: Long): MediaItem? = try {
+        parseItem(JSONObject(request(editRequest("media/$id")).body))
+    } catch (error: WordPressRequestException) {
+        if (error.status == 404) null else throw error
     }
 
     override fun update(item: MediaItem, metadata: MediaMetadata): MediaItem {
@@ -190,12 +197,20 @@ internal class WordPressMedia(
 
 internal class DemoMedia : MediaRepository {
     private val items = mutableListOf(
-        MediaItem(1, MediaMetadata("Site photos", "A sample image"), "site-photos.jpg", "image/jpeg"),
+        MediaItem(
+            id = 1,
+            metadata = MediaMetadata("Site photos", "A sample image", "Sample site photo"),
+            fileName = "site-photos.jpg",
+            mimeType = "image/jpeg",
+            sourceUrl = "https://demo.wordpress.org/wp-content/uploads/site-photos.jpg",
+        ),
         MediaItem(2, MediaMetadata("Welcome video"), "welcome.mp4", "video/mp4"),
         MediaItem(3, MediaMetadata("Audio introduction"), "intro.mp3", "audio/mpeg"),
         MediaItem(4, MediaMetadata("Site guide"), "site-guide.pdf", "application/pdf"),
     )
-    private var nextId = 5L
+    private var nextId = maxOf(5L, System.currentTimeMillis())
+
+    override fun get(id: Long): MediaItem? = items.firstOrNull { it.id == id }
 
     override fun list(offset: Int, kind: MediaKind?): MediaPage {
         val queryKind = kind.queryKind()
