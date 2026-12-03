@@ -85,6 +85,34 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun distinguishesCredentialRejectionFromOtherClientErrors() {
+        fun forbiddenStatus(status: Int) =
+            """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":$status}}}}}"""
+
+        for ((status, body, rejected) in listOf(
+            Triple(400, """{"code":"incorrect_password"}""", true),
+            Triple(401, """{"code":"incorrect_password"}""", true),
+            Triple(400, forbiddenStatus(401), true),
+            Triple(400, forbiddenStatus(403), false),
+            Triple(400, """{"code":"rest_invalid_param"}""", false),
+            Triple(400, "Bad Request", false),
+            Triple(403, """{"code":"rest_forbidden"}""", false),
+        )) {
+            val transport = transport { request ->
+                if (request.url.encodedPath.endsWith("/users/me")) {
+                    reply(request, 200, """{"id":1}""")
+                } else {
+                    reply(request, status, body)
+                }
+            }
+            val posts = WordPressPosts.connect("https://example.org", "writer", "token", transport)
+            val error = assertThrows(WordPressRequestException::class.java) { posts.list(1) }
+            assertEquals(status, error.status)
+            assertEquals(rejected, error.credentialsRejected)
+        }
+    }
+
+    @Test
     fun createsDraftPreservesStatusOnEditAndPublishesOnlyWhenRequested() {
         val writes = mutableListOf<Pair<String, JSONObject>>()
         val transport = transport { request ->

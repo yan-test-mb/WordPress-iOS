@@ -68,7 +68,20 @@ class WordPressPosts private constructor(
             .apply { body?.let { post(it.toString().toRequestBody(JSON)) } }
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw WordPressRequestException(response.code)
+            if (!response.isSuccessful) {
+                val error = if (response.code == 400 || response.code == 403) {
+                    try {
+                        JSONObject(response.peekBody(16_384).string())
+                    } catch (_: JSONException) {
+                        null
+                    } catch (_: IOException) {
+                        null
+                    }
+                } else {
+                    null
+                }
+                throw WordPressRequestException(response.code, credentialsRejected(response.code, error))
+            }
             return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
         }
     }
@@ -153,13 +166,25 @@ class WordPressPosts private constructor(
     }
 }
 
-class WordPressRequestException(val status: Int) : IOException(
-    when (status) {
-        in 300..399 -> "The site redirected the request. Enter its final HTTPS address."
-        401 -> "WordPress rejected the credentials. Check the username and application password."
-        403 -> "Your WordPress account does not have permission for this action."
-        404 -> "WordPress couldn't find the REST endpoint or post."
-        429 -> "The site is receiving too many requests. Try again shortly."
+class WordPressRequestException(val status: Int, val credentialsRejected: Boolean) : IOException(
+    when {
+        credentialsRejected -> "WordPress rejected the credentials. Check the username and application password."
+        status in 300..399 -> "The site redirected the request. Enter its final HTTPS address."
+        status == 403 -> "Your WordPress account does not have permission for this action."
+        status == 404 -> "WordPress couldn't find the REST endpoint or post."
+        status == 429 -> "The site is receiving too many requests. Try again shortly."
         else -> "WordPress couldn't complete the request (HTTP $status)."
     },
 )
+
+private fun credentialsRejected(status: Int, error: JSONObject?): Boolean {
+    if (status == 401) return true
+    return when (error?.optString("code")) {
+        "incorrect_password", "invalid_username", "invalid_email", "rest_not_logged_in" -> true
+        "rest_invalid_param" -> {
+            val detail = error.optJSONObject("data")?.optJSONObject("details")?.optJSONObject("status")
+            detail?.optString("code") == "rest_forbidden_status" && detail.optJSONObject("data")?.optInt("status") == 401
+        }
+        else -> false
+    }
+}

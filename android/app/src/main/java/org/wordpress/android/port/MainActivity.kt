@@ -80,7 +80,7 @@ private val WordPressColors = lightColorScheme(
 )
 
 @Composable
-private fun WordPressApp(posting: PostingViewModel) {
+internal fun WordPressApp(posting: PostingViewModel) {
     val state = posting.state
     MaterialTheme(colorScheme = WordPressColors) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -101,6 +101,7 @@ private fun WordPressApp(posting: PostingViewModel) {
                     }
                     when (state.screen) {
                         Screen.Connect -> ConnectScreen(state.busy, posting::connect, posting::openDemo)
+                        Screen.Reconnect -> ReconnectScreen(posting::disconnect)
                         Screen.Posts -> PostsScreen(state, posting)
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                         Screen.Edit -> key(state.current?.id) {
@@ -184,6 +185,21 @@ private fun ConnectScreen(busy: Boolean, connect: (String, String, String) -> Un
         HorizontalDivider(Modifier.padding(vertical = 5.dp))
         FilledTonalButton(openDemo, Modifier.fillMaxWidth(), enabled = !busy) { Text("Try demo") }
         Text("No account needed. Demo posts are stored on this device.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun ReconnectScreen(reconnect: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text("Reconnect your site", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "WordPress no longer accepts your application password. Create a new one in your WordPress dashboard under Users → Profile, then reconnect.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(reconnect, Modifier.fillMaxWidth()) { Text("Reconnect") }
     }
 }
 

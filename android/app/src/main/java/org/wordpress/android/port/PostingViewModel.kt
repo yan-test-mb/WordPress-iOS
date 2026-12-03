@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 
-enum class Screen { Connect, Posts, Preview, Edit }
+enum class Screen { Connect, Posts, Preview, Edit, Reconnect }
 
 data class PostingState(
     val screen: Screen = Screen.Connect,
@@ -27,7 +27,14 @@ data class PostingState(
     val error: String? = null,
 )
 
-class PostingViewModel(application: Application) : AndroidViewModel(application) {
+class PostingViewModel internal constructor(
+    application: Application,
+    private val connectToSite: (String, String, String) -> WordPressPosts,
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, { site, username, password ->
+        WordPressPosts.connect(site, username, password)
+    })
+
     private val demo = DemoPosts(application.getSharedPreferences("demo", 0))
     private var repository: Posts? = null
 
@@ -36,7 +43,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
 
     fun connect(site: String, username: String, password: String) = work(
         load = {
-            val posts = WordPressPosts.connect(site, username, password)
+            val posts = connectToSite(site, username, password)
             Triple(posts, posts.siteLabel, posts.list(1))
         },
         update = { (posts, label, firstPage) -> enter(posts, label, firstPage, false) },
@@ -68,6 +75,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         val posts = repository ?: return
         val page = if (more) state.page + 1 else 1
         work(
+            reconnectOnRejection = !more,
             load = { posts.list(page) },
             update = { result ->
                 state = state.copy(
@@ -127,11 +135,11 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
                 disconnect()
                 state
             }
-            Screen.Connect -> state
+            Screen.Connect, Screen.Reconnect -> state
         }
     }
 
-    private fun <T> work(load: () -> T, update: (T) -> Unit) {
+    private fun <T> work(reconnectOnRejection: Boolean = false, load: () -> T, update: (T) -> Unit) {
         if (state.busy) return
         state = state.copy(busy = true, error = null)
         viewModelScope.launch {
@@ -140,12 +148,17 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                state = state.copy(error = when (error) {
-                    is IllegalArgumentException, is WordPressRequestException -> error.message
-                    is JSONException -> "The site returned an unexpected WordPress response."
-                    is IOException -> "Couldn't connect to the site. Check the address and connection."
-                    else -> "Something went wrong. Try again."
-                })
+                if (reconnectOnRejection && error is WordPressRequestException && error.credentialsRejected) {
+                    repository = null
+                    state = PostingState(screen = Screen.Reconnect, siteLabel = state.siteLabel)
+                } else {
+                    state = state.copy(error = when (error) {
+                        is IllegalArgumentException, is WordPressRequestException -> error.message
+                        is JSONException -> "The site returned an unexpected WordPress response."
+                        is IOException -> "Couldn't connect to the site. Check the address and connection."
+                        else -> "Something went wrong. Try again."
+                    })
+                }
             } finally {
                 state = state.copy(busy = false)
             }
