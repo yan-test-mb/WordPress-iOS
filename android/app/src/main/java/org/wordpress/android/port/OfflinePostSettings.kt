@@ -14,8 +14,8 @@ internal fun Post.offlineSettings() = PostSaveOptions(
     commentStatus = commentStatus,
     pingStatus = pingStatus,
     password = password,
-    categoryIds = categoryIds.takeIf { it.isNotEmpty() },
-    tagIds = tagIds.takeIf { it.isNotEmpty() },
+    categoryIds = categoryIds,
+    tagIds = tagIds,
     authorId = authorId,
     featuredMediaId = featuredMediaId,
 )

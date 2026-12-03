@@ -301,7 +301,7 @@ class LocalPostEditsTest {
         val restarted = OfflinePostSync(LocalPostEdits(storage))
         val preview = restarted.open(posts, 7).post
         assertEquals(
-            options.copy(dateGmt = null, clearDateGmt = false),
+            options.copy(dateGmt = null, clearDateGmt = false, categoryIds = emptyList(), tagIds = emptyList()),
             preview.offlineSettings(),
         )
         restarted.save(posts, preview, preview.title, "Second edit", PostSaveOptions(excerpt = ""))
@@ -309,6 +309,20 @@ class LocalPostEditsTest {
         posts.failure = null
         restarted.open(posts, 7)
         assertEquals(options.copy(excerpt = null, sticky = null), posts.uploadedOptions)
+    }
+
+    @Test
+    fun unchangedEmptyTaxonomiesAreNotUploadedAfterOfflineEdit() {
+        val original = posts.open(7)
+        posts.failure = IOException()
+        sync.save(
+            posts, original, original.title, "Local edit",
+            PostSaveOptions(categoryIds = emptyList(), tagIds = emptyList()),
+        )
+        posts.failure = null
+        posts.server[7] = original.copy(categoryIds = listOf(2), tagIds = listOf(3), modifiedGmt = newer)
+        assertFalse(sync.open(posts, 7).post.hasOfflineChanges)
+        assertEquals(PostSaveOptions(), posts.uploadedOptions)
     }
 
     @Test

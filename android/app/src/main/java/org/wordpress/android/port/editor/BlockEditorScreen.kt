@@ -212,9 +212,9 @@ internal fun BlockEditorScreen(
             commentStatus = if (settings.allowComments) "open" else "closed",
             pingStatus = if (settings.allowPings) "open" else "closed",
             password = if (effectiveStatus == "private") "" else settings.password,
-            categoryIds = settings.categoryIds,
-            tagIds = settings.tagIds,
-            authorId = settings.authorId,
+            categoryIds = settings.categoryIds.takeUnless { it.toSet() == post?.categoryIds.orEmpty().toSet() },
+            tagIds = settings.tagIds.takeUnless { it.toSet() == post?.tagIds.orEmpty().toSet() },
+            authorId = settings.authorId.takeUnless { it == post?.authorId },
             featuredMediaId = settings.featuredMediaId,
         )
     }
