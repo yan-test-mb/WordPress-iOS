@@ -135,6 +135,7 @@ internal data class PostSyncResult(val post: Post, val conflict: PostConflict? =
 internal data class OfflinePostPage(
     val page: PostPage,
     val conflicts: List<PostConflict> = emptyList(),
+    val fromOfflineCache: Boolean = false,
 )
 
 internal class OfflinePostSync(
@@ -144,14 +145,17 @@ internal class OfflinePostSync(
 ) {
     fun hasPending(posts: Posts): Boolean = posts.offlineEditsKey?.let { edits.list(it).isNotEmpty() } == true
 
-    fun list(posts: Posts, page: Int, fallback: PostPage? = null): OfflinePostPage {
+    fun list(posts: Posts, page: Int, fallback: PostPage? = null, allowEmptyOfflineFallback: Boolean = false): OfflinePostPage {
         val pending = posts.offlineEditsKey?.let(edits::list).orEmpty()
         val listed = try {
             posts.list(page)
         } catch (error: IOException) {
-            if (!error.isConnectionFailure() || page != 1 || pending.isEmpty()) throw error
+            if (!error.isConnectionFailure() || page != 1 || (pending.isEmpty() && !allowEmptyOfflineFallback)) throw error
             val cached = fallback ?: PostPage(emptyList())
-            return OfflinePostPage(cached.copy(posts = merge(cached.posts, pending.map { it.asPost() })))
+            return OfflinePostPage(
+                cached.copy(posts = merge(cached.posts, pending.map { it.asPost() })),
+                fromOfflineCache = true,
+            )
         }
         if (page != 1 || pending.isEmpty()) return OfflinePostPage(listed)
         val synced = pending.map { edit ->
