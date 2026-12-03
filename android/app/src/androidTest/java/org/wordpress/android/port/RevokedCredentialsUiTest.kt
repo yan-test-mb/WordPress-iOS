@@ -517,6 +517,11 @@ class RevokedCredentialsUiTest {
             compose.waitUntil("the selected site's media is requested", 5_000) { requestedSiteMedia.get() }
             compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
             compose.onNodeWithText("Save draft").performScrollTo().performClick()
+            compose.onNodeWithText("Re-enter the post password or remove password protection.").assertExists()
+            check(saveCount.get() == 0)
+            field("Post password (optional)").performTextReplacement("test-post-password")
+            compose.onNodeWithText("Done").performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithText("Save draft").performScrollTo().performClick()
             compose.waitUntil("the draft save is in progress", 5_000) { saved.get() != null }
             restoration.emulateSavedInstanceStateRestore()
             compose.onNodeWithText("Save draft").assertIsNotEnabled()
