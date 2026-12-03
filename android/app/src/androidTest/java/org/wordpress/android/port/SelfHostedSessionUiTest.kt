@@ -911,6 +911,64 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun restoringAQueuedDraftKeepsTheBodyMergedDuringStartupSync() {
+        val online = AtomicBoolean(true)
+        val uploaded = AtomicInteger()
+        fun post(title: String, body: String, second: String) =
+            """{"id":42,"status":"draft","title":{"raw":"$title","rendered":"$title"},
+                "content":{"raw":"<p>$body</p>","rendered":"<p>$body</p>"},
+                "modified_gmt":"2026-01-01T00:00:$second"}"""
+        val remote = AtomicReference(post("Garden notes", "Original body", "00"))
+        val transport = customPostTransport(postRequest = { method, path ->
+            if (!online.get()) throw IOException("Offline")
+            when {
+                method == "POST" -> {
+                    uploaded.incrementAndGet()
+                    post("Queued garden revision", "Body edited on the server", "02").also(remote::set)
+                }
+                path.endsWith("/posts/42") -> remote.get()
+                else -> "[${remote.get()}]"
+            }
+        })
+        withRestoredSession(transport) { scenario ->
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val edits = LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
+            val title = compose.onNode(hasText("Title") and hasSetTextAction())
+            try {
+                waitFor("My Site")
+                compose.onNodeWithText("Posts").performClick()
+                waitFor("Garden notes")
+                compose.onNodeWithText("Garden notes").performClick()
+                waitFor("Edit post")
+                compose.onNodeWithText("Edit post").performClick()
+                title.performTextReplacement("Queued garden revision")
+                online.set(false)
+                compose.onNodeWithText("Save draft").performScrollTo().performClick()
+                waitFor("Offline changes")
+                compose.onNodeWithText("Edit post").performClick()
+                title.performTextReplacement("Newer unsaved garden revision")
+
+                remote.set(post("Garden notes", "Body edited on the server", "01"))
+                online.set(true)
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+
+                waitFor("Newer unsaved garden revision")
+                assertEquals(1, uploaded.get())
+                title.assert(SemanticsMatcher.expectValue(
+                    SemanticsProperties.EditableText, AnnotatedString("Newer unsaved garden revision"),
+                ))
+                compose.onNode(hasText("Content") and hasSetTextAction()).assert(SemanticsMatcher.expectValue(
+                    SemanticsProperties.EditableText, AnnotatedString("Body edited on the server"),
+                ))
+            } finally {
+                edits.remove("https://example.org/wp-json/:user:1", 42)
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun offlineFirstSaveAfterSnapshotDoesNotCreateAnotherPost() {
         val snapshot = AtomicReference<Bundle>()
         val firstSaveStarted = CountDownLatch(1)

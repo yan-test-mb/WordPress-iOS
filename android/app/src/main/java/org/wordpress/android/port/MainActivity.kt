@@ -525,6 +525,7 @@ internal fun WordPressApp(
                                 BlockEditorScreen(
                                     post = state.current,
                                     draftPostId = state.queuedDraftEditorId ?: state.current?.id,
+                                    rebaseRestoredDraft = state.queuedDraftEditorId != null,
                                     siteTimeZone = state.site?.timeZone,
                                     busy = state.busy,
                                     back = posting::back,

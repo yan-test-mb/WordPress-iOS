@@ -8,6 +8,24 @@ import org.wordpress.android.port.editor.PostSettingsDraft
 
 class PostEditDraftTest {
     @Test
+    fun restoresOnlyEditedFieldsOverTheLatestPost() {
+        val baseline = PostEditDraft("Queued title", "Queued body", settings = PostSettingsDraft(categoryIds = listOf(1)))
+        val draft = baseline.copy(body = "Unsaved body", settings = baseline.settings.copy(excerpt = "Unsaved excerpt"))
+        val latest = baseline.copy(
+            title = "Server title",
+            body = "Server body",
+            settings = baseline.settings.copy(categoryIds = listOf(2)),
+        )
+        val saver = postEditDraftSaver(7L, baseline)
+        val saved = checkNotNull(with(saver) { SaverScope { true }.save(draft) })
+
+        assertEquals(
+            draft.copy(title = latest.title, settings = draft.settings.copy(categoryIds = listOf(2))),
+            postEditDraftSaver(7L, latest).restore(saved),
+        )
+    }
+
+    @Test
     fun restoresOnlyForTheSamePost() {
         val draft = PostEditDraft(
             title = "Changed title",
