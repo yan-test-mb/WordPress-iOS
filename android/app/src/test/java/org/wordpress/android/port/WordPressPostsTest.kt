@@ -168,6 +168,8 @@ class WordPressPostsTest {
         }
         val posts = WordPressPosts.connect("example.org/blog", "writer", "abcd efgh", transport)
 
+        assertEquals("/blog/wp-json/wp/v2/users/me", requests.single().url.encodedPath)
+        assertEquals("https://example.org/blog/wp-json/:user:1", posts.offlineEditsKey)
         val page = posts.list(2)
         assertTrue(page.hasMore)
         assertEquals(listOf(7L), page.posts.map(Post::id))
@@ -176,6 +178,7 @@ class WordPressPostsTest {
         assertEquals("view", requests[1].url.queryParameter("context"))
         val opened = posts.open(7)
         assertEquals("Draft & preview", opened.title)
+        assertEquals(Instant.parse("2025-06-02T09:00:00Z"), opened.modifiedGmt)
         assertTrue(opened.isEditable)
         assertEquals("Draft &amp; preview", page.posts.single().displayTitle)
         assertEquals("<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->", opened.body)
@@ -598,6 +601,7 @@ class WordPressPostsTest {
         {
           "id":7,
           "status":"draft",
+          "modified_gmt":"2025-06-02T09:00:00",
           "title":{"raw":"Draft & preview","rendered":"Draft &amp; preview"},
           "content":{"raw":"<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->","rendered":"<p>Hello</p>"}
         }

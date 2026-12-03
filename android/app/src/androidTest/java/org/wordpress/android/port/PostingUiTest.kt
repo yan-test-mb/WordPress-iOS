@@ -169,6 +169,7 @@ class PostingUiTest {
         val title = "東京 👩🏽‍💻 مرحبا"
         val body = "Línea 日本語 🦉\n".repeat(512)
         field("Title").performScrollTo().performTextReplacement(title)
+        enterCodeEditor()
         field("Content").performScrollTo().performTextReplacement(body)
         compose.activityRule.scenario.recreate()
         compose.onNode(hasSetTextAction() and hasText(body)).assertExists()
@@ -186,6 +187,7 @@ class PostingUiTest {
         click(title)
         waitFor("Edit post")
         click("Edit post")
+        enterCodeEditor()
         compose.onNode(hasSetTextAction() and hasText(body)).assertExists()
         field("Content").performScrollTo().performTextReplacement("Updated 🧪 content")
         click("Save draft", scroll = true)
@@ -481,6 +483,7 @@ class PostingUiTest {
         val title = field("Title")
         val content = field("Content")
         title.performTextReplacement("Unsaved demo title")
+        enterCodeEditor()
         content.performScrollTo().performTextReplacement("Unsaved demo text")
         title.assertTextContains("Unsaved demo title")
         content.assertTextContains("Unsaved demo text")
@@ -507,6 +510,7 @@ class PostingUiTest {
         val title = "First save interrupted by process death"
         val body = "Saved content"
         field("Title").performTextReplacement(title)
+        enterCodeEditor()
         field("Content").performTextReplacement(body)
 
         val scenario = compose.activityRule.scenario
@@ -555,6 +559,7 @@ class PostingUiTest {
         compose.onAllNodesWithText(title).assertCountEquals(1)
         click("New post")
         field("Title").assertExists()
+        enterCodeEditor()
         field("Content").assertExists()
         compose.onNode(hasSetTextAction() and hasText(title)).assertDoesNotExist()
         compose.onNode(hasSetTextAction() and hasText(body)).assertDoesNotExist()
@@ -595,6 +600,12 @@ class PostingUiTest {
                 decor.hasWindowFocus() && ViewCompat.getRootWindowInsets(decor)?.isVisible(ime) == false
             }
         }
+    }
+
+    private fun enterCodeEditor() {
+        click("More", scroll = true)
+        waitFor("Code Editor")
+        click("Code Editor")
     }
 
     private fun node(text: String) = compose.onNodeWithText(text)

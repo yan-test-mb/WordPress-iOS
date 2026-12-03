@@ -23,6 +23,8 @@ data class Post(
     val commentStatus: String = "open",
     val pingStatus: String = "open",
     val password: String = "",
+    val modifiedGmt: Instant? = null,
+    val hasOfflineChanges: Boolean = false,
     val siteDate: LocalDateTime? = null,
 ) {
     val isScheduled: Boolean get() = status == "future"
@@ -51,6 +53,8 @@ data class PostSaveOptions(
 data class PostPage(val posts: List<Post>, val hasMore: Boolean = false)
 
 interface Posts {
+    val offlineEditsKey: String? get() = null
+
     fun list(page: Int): PostPage
     fun open(id: Long): Post
     fun save(previous: Post?, title: String, body: String, status: String?): Post
