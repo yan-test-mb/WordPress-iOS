@@ -1,0 +1,294 @@
+package org.wordpress.android.port
+
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.viewModelScope
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.cancel
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class ReaderScreenTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private lateinit var reader: ReaderViewModel
+
+    @After
+    fun closeReader() {
+        if (::reader.isInitialized) reader.viewModelScope.cancel()
+    }
+
+    @Test
+    fun articleCanCopyItsLink() {
+        val url = "https://example.org/article"
+        launchReader {
+            """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Example article","URL":"$url","content":"Article"}}]}"""
+        }
+        waitFor("Example article")
+        compose.onNodeWithText("Example article").performClick()
+        compose.onNodeWithText("Share").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("More").performScrollTo().performClick()
+        compose.onNodeWithText("Copy link").performClick()
+        compose.runOnIdle {
+            val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
+            assertEquals(url, clipboard?.primaryClip?.getItemAt(0)?.text)
+        }
+    }
+
+    @Test
+    fun emptyFollowingLinksToDiscover() {
+        launchReader("test") { path ->
+            if (path.endsWith("/following")) """{"posts":[]}""" else """{"cards":[]}"""
+        }
+        waitFor("No articles found.")
+        compose.onNodeWithText("Following").performClick()
+        waitFor("Explore Discover")
+        compose.onNodeWithText("Explore Discover").performClick()
+        compose.onNodeWithText("Discover").assertIsSelected()
+    }
+
+    @Test
+    fun signedInCardCanLikeSaveAndFollowWithoutOpeningTheArticle() {
+        launchReader("test") { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" ->
+                    """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Example article",
+                        "URL":"https://example.org","likes_enabled":true,"like_count":3}}]}"""
+                "/rest/v1.3/read/menu" -> "{}"
+                "/rest/v1.1/sites/2/posts/1/likes/new", "/rest/v1.1/sites/2/follows/new" -> "{}"
+                "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
+                "/wpcom/v2/read/saved/new" -> """{"saved":true,"key":{"blog_id":2,"post_id":1}}"""
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Like (3)")
+        compose.onNodeWithText("Like (3)").performClick()
+        waitFor("Unlike (4)")
+        waitFor("Save")
+        compose.onNodeWithText("Save").performClick()
+        waitFor("Remove save")
+        compose.onNodeWithText("More").performScrollTo().performClick()
+        compose.onNodeWithText("Follow site").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { !reader.state.updating && reader.state.posts.single().following } }
+        compose.onNodeWithText("More").performScrollTo().performClick()
+        compose.onNodeWithText("Unfollow site").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(null, reader.state.article) }
+    }
+
+    @Test
+    fun cardWaitsForBookmarkStatusBeforeAllowingRemoval() {
+        val releaseKeys = CountDownLatch(1)
+        launchReader("test") { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Saved article"}}]}"""
+                "/rest/v1.3/read/menu" -> "{}"
+                "/wpcom/v2/read/saved/keys" -> {
+                    check(releaseKeys.await(10, TimeUnit.SECONDS))
+                    """{"keys":[{"blog_id":2,"post_id":1}]}"""
+                }
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        try {
+            waitFor("Bookmark")
+            compose.onNodeWithText("Bookmark").assertIsNotEnabled()
+        } finally {
+            releaseKeys.countDown()
+        }
+        waitFor("Remove save")
+    }
+
+    @Test
+    fun commentDialogAndDraftSurviveSavedStateRestoration() {
+        val restoration = StateRestorationTester(compose)
+        launchReader("test", restoration = restoration) { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" ->
+                    """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"An article",
+                        "discussion":{"comments_open":true}}}]}"""
+                "/rest/v1.1/sites/2/posts/1/replies" -> """{"found":0,"comments":[]}"""
+                "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
+                "/rest/v1.3/read/menu" -> "{}"
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Comments (0)")
+        compose.onNodeWithText("Comments (0)").performClick()
+        compose.onNodeWithText("Write a comment").performTextInput("Unsent reply")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Comments").assertIsDisplayed()
+        compose.onNodeWithText("Unsent reply").assertIsDisplayed()
+    }
+
+    @Test
+    fun backFromSiteAndListStreamsReturnsToTheirParentFeeds() {
+        launchReader("test") { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
+                "/rest/v1.3/read/menu" ->
+                    """{"subscribed":{"one":{"type":"list","owner":"alice","slug":"design","title":"Design"}}}"""
+                "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
+                "/rest/v1.2/read/following/mine" ->
+                    """{"subscriptions":[{"blog_ID":42,"name":"Subscribed site"}],"total_subscriptions":1}"""
+                "/rest/v1.2/read/sites/42/posts", "/rest/v1.2/read/list/alice/design/posts" -> """{"posts":[]}"""
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        compose.onNodeWithText("Subscriptions").performScrollTo().performClick()
+        waitFor("Subscribed site")
+        compose.onNodeWithText("Subscribed site").performClick()
+        waitFor("No articles found.")
+        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText("Subscriptions").assertIsSelected()
+        waitFor("Subscribed site")
+        compose.onNodeWithText("Lists").performScrollTo().performClick()
+        waitFor("Design")
+        compose.onNodeWithText("Design").performClick()
+        waitFor("No articles found.")
+        compose.onNodeWithText("Back").performClick()
+        waitFor("Design")
+        compose.runOnIdle { assertEquals(ReaderFeed.Lists, reader.state.feed) }
+    }
+
+    @Test
+    fun backFromSiteKeepsLoadedPagesAndTheNextCursor() {
+        var requests = 0
+        launchReader { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> when (++requests) {
+                    1 -> """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"First","site_name":"Example Site"}}],"next_page_handle":"second"}"""
+                    2 -> """{"cards":[{"type":"post","data":{"ID":2,"site_ID":2,"title":"Second"}}],"next_page_handle":"third"}"""
+                    else -> error("Back should restore the loaded Discover feed without requesting it again")
+                }
+                "/rest/v1.2/read/sites/2/posts" -> """{"posts":[]}"""
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Load more")
+        compose.onNodeWithText("Load more").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { reader.state.next == "third" } }
+        compose.onNodeWithText("Example Site").performClick()
+        waitFor("No articles found.")
+        compose.onNodeWithText("Back").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("First", "Second"), reader.state.posts.map { it.titleHtml })
+            assertEquals("third", reader.state.next)
+        }
+    }
+
+    @Test
+    fun articleSiteHeadingReturnsToTheCurrentlyOpenSiteStream() {
+        launchReader { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" ->
+                    """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Discover article","site_name":"Find Site"}}]}"""
+                "/rest/v1.2/read/sites/2/posts" ->
+                    """{"posts":[{"ID":2,"site_ID":2,"title":"Site article","site_name":"Example Site","content":"Body"}]}"""
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Find Site")
+        compose.onNodeWithText("Find Site").performClick()
+        waitFor("Site article")
+        compose.onNodeWithText("Site article").performClick()
+        compose.runOnIdle { assertEquals(2L, reader.state.article?.id) }
+        compose.onNodeWithText("Example Site").performClick()
+        compose.runOnIdle {
+            assertEquals(null, reader.state.article)
+            assertEquals("rest/v1.2/read/sites/2/posts", (reader.state.feed as ReaderFeed.Site).site.path)
+            assertEquals(listOf(2L), reader.state.posts.map { it.id })
+        }
+    }
+
+    @Test
+    fun removingALocalBookmarkInASiteStreamAlsoRemovesItFromTheParentSavedFeed() {
+        val post = """{"ID":987,"site_ID":654,"site_name":"Bookmark Site","title":"Bookmark article"}"""
+        launchReader { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$post}]}"""
+                "/rest/v1.2/read/sites/654/posts" -> """{"posts":[$post]}"""
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Bookmark article")
+        compose.runOnIdle {
+            val article = reader.state.posts.single()
+            if (!reader.state.isSaved(article)) reader.toggleSave(article)
+        }
+        compose.onNodeWithText("Saved").performScrollTo().performClick()
+        waitFor("Bookmark Site")
+        compose.onNodeWithText("Bookmark Site").performClick()
+        waitFor("Remove save")
+        compose.onNodeWithText("Remove save").performClick()
+        compose.onNodeWithText("Back").performClick()
+        compose.runOnIdle {
+            assertEquals(ReaderFeed.Saved, reader.state.feed)
+            assertEquals(false, reader.state.posts.any { it.id == 987L })
+        }
+    }
+
+    @Test
+    fun disconnectedFeedShowsOfflineStatus() {
+        launchReader(networkAvailable = { false }) { throw IOException("No network") }
+        waitFor("No internet connection. Some content may be unavailable while offline.")
+        compose.onNodeWithText("Couldn’t load this feed. Try again.").assertDoesNotExist()
+    }
+
+    @Test
+    fun articleReadingPreferencesPersistTheSelectedTextSize() {
+        val preferences = compose.activity.getSharedPreferences("reader_display", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        try {
+            launchReader {
+                """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"An article","content":"Body"}}]}"""
+            }
+            waitFor("An article")
+            compose.onNodeWithText("An article").performClick()
+            compose.onNodeWithText("More").performScrollTo().performClick()
+            compose.onNodeWithText("Larger text").performClick()
+            compose.runOnIdle { assertEquals(120, preferences.getInt("zoom", 100)) }
+        } finally {
+            preferences.edit().clear().commit()
+        }
+    }
+
+    private fun launchReader(
+        token: String? = null,
+        networkAvailable: () -> Boolean = { true },
+        restoration: StateRestorationTester? = null,
+        response: (String) -> String,
+    ) {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(response(request.url.encodedPath).toResponseBody()).build()
+        }.build()
+        reader = ReaderViewModel(compose.activity.application, ReaderApi(client), networkAvailable)
+        if (restoration == null) {
+            compose.setContent { ReaderScreen(reader, close = {}, accessToken = token?.let { { it } }) }
+        } else {
+            restoration.setContent { ReaderScreen(reader, close = {}, accessToken = token?.let { { it } }) }
+        }
+    }
+
+    private fun waitFor(text: String) = compose.waitUntil(5_000) {
+        runCatching { compose.onNodeWithText(text).fetchSemanticsNode() }.isSuccess
+    }
+}
