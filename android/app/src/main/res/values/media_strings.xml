@@ -24,4 +24,8 @@
     <string name="media_delete_confirmation">Are you sure you want to permanently delete this item?</string>
     <string name="media_cancel">Cancel</string>
     <string name="media_save">Save</string>
+    <string name="media_discard_title">Discard changes?</string>
+    <string name="media_discard_message">Your unsaved edits will be lost.</string>
+    <string name="media_discard">Discard</string>
+    <string name="media_keep_editing">Keep editing</string>
 </resources>

@@ -113,10 +113,7 @@ private fun WordPressApp(posting: PostingViewModel) {
             }
         }
     }
-    BackHandler(
-        state.screen == Screen.Posts || state.screen == Screen.Preview || state.screen == Screen.Media ||
-            state.busy && state.screen != Screen.Edit,
-    ) {
+    BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.busy && state.screen != Screen.Edit) {
         posting.back()
     }
 }

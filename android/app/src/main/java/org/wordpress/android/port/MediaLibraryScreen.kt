@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -62,18 +63,31 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Unit) {
     val state = library.state
+    val selected = state.selected
+    val saved = selected?.metadata
+    var title by rememberSaveable(selected?.id, saved?.title) { mutableStateOf(saved?.title.orEmpty()) }
+    var caption by rememberSaveable(selected?.id, saved?.caption) { mutableStateOf(saved?.caption.orEmpty()) }
+    var altText by rememberSaveable(selected?.id, saved?.altText) { mutableStateOf(saved?.altText.orEmpty()) }
+    var confirmDiscard by rememberSaveable(selected?.id) { mutableStateOf(false) }
+    val draft = MediaMetadata(title, caption, altText)
+    val back = {
+        if (!state.busy) {
+            if (saved != null && draft != saved) confirmDiscard = true else onBack()
+        }
+    }
+    BackHandler(onBack = back)
+
     val resolver = LocalContext.current.contentResolver
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { library.upload { resolver.mediaUpload(it) } }
     }
     Column(Modifier.fillMaxSize()) {
-        val selected = state.selected
         Row(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onBack, enabled = !state.busy) {
+            TextButton(back, enabled = !state.busy) {
                 Text(stringResource(if (selected == null) R.string.media_back_posts else R.string.media_back_library))
             }
             if (selected == null) {
@@ -100,8 +114,35 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
         if (selected == null) {
             MediaGrid(state, library)
         } else {
-            key(selected.id) { MediaDetails(selected, state.busy, library::save, library::delete) }
+            key(selected.id) {
+                MediaDetails(
+                    selected, state.busy, draft,
+                    onTitleChange = { title = it },
+                    onCaptionChange = { caption = it },
+                    onAltTextChange = { altText = it },
+                    onSave = library::save,
+                    onDelete = library::delete,
+                )
+            }
         }
+    }
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text(stringResource(R.string.media_discard_title)) },
+            text = { Text(stringResource(R.string.media_discard_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscard = false
+                    onBack()
+                }) {
+                    Text(stringResource(R.string.media_discard), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) { Text(stringResource(R.string.media_keep_editing)) }
+            },
+        )
     }
 }
 
@@ -174,14 +215,14 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel) 
 private fun MediaDetails(
     item: MediaItem,
     busy: Boolean,
+    draft: MediaMetadata,
+    onTitleChange: (String) -> Unit,
+    onCaptionChange: (String) -> Unit,
+    onAltTextChange: (String) -> Unit,
     onSave: (MediaMetadata) -> Unit,
     onDelete: () -> Unit,
 ) {
-    var title by rememberSaveable(item.metadata.title) { mutableStateOf(item.metadata.title) }
-    var caption by rememberSaveable(item.metadata.caption) { mutableStateOf(item.metadata.caption) }
-    var altText by rememberSaveable(item.metadata.altText) { mutableStateOf(item.metadata.altText) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
-    val draft = MediaMetadata(title, caption, altText)
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -201,16 +242,16 @@ private fun MediaDetails(
             Text(metadata.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         OutlinedTextField(
-            title, { title = it }, Modifier.fillMaxWidth(),
+            draft.title, onTitleChange, Modifier.fillMaxWidth(),
             enabled = !busy, singleLine = true, label = { Text(stringResource(R.string.media_title)) },
         )
         OutlinedTextField(
-            caption, { caption = it }, Modifier.fillMaxWidth(),
+            draft.caption, onCaptionChange, Modifier.fillMaxWidth(),
             enabled = !busy, label = { Text(stringResource(R.string.media_caption)) },
         )
         if (item.kind == MediaKind.Image) {
             OutlinedTextField(
-                altText, { altText = it }, Modifier.fillMaxWidth(),
+                draft.altText, onAltTextChange, Modifier.fillMaxWidth(),
                 enabled = !busy, label = { Text(stringResource(R.string.media_alt_text)) },
             )
         }
