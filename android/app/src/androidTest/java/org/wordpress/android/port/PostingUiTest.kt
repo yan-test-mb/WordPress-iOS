@@ -83,16 +83,16 @@ class PostingUiTest {
     @Test
     fun openingTagsClearsTheLikedGateAndClosingTagsSelectsDiscover() {
         click("Reader")
-        click("Liked")
+        click("Liked", scroll = true)
         val signIn = "Sign in to WordPress.com to use this feature."
         node(signIn).assertIsDisplayed()
 
-        click("Tags")
+        click("Tags", scroll = true)
         node("Tags").assertIsSelected()
         node(signIn).assertDoesNotExist()
         node("Enter a tag to browse articles.").assertIsDisplayed()
 
-        click("Tags")
+        click("Tags", scroll = true)
         node("Discover").assertIsSelected()
         node("Enter a tag to browse articles.").assertDoesNotExist()
     }
