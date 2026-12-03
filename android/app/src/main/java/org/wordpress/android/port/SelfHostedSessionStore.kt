@@ -10,6 +10,13 @@ internal class SelfHostedCredentials(
     val password: String,
     val userId: Long? = null,
 ) {
+    fun verifyAccount(posts: WordPressPosts, persist: (SelfHostedCredentials) -> Unit): WordPressPosts {
+        if (!posts.needsSelfHostedUserId) return posts
+        return posts.withVerifiedUser().also { verified ->
+            persist(SelfHostedCredentials(siteRoot, username, password, verified.userId))
+        }
+    }
+
     fun encode() = JSONObject()
         .put("siteRoot", siteRoot)
         .put("username", username)

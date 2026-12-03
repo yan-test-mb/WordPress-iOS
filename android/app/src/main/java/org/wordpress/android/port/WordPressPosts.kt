@@ -27,6 +27,7 @@ class WordPressPosts private constructor(
 ) : Posts {
     val siteLabel: String get() = root.host
     internal val siteRoot: String get() = root.toString()
+    internal val needsSelfHostedUserId: Boolean get() = wordpressComId == null && userId == null
     override val offlineEditsKey: String?
         get() = userId?.let { id -> "${wordpressComId?.let { "wordpress.com:$it" } ?: root}:user:$id" }
 

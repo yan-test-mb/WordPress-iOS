@@ -108,6 +108,12 @@ class PostingViewModel internal constructor(
             return
         }
         if (state.conflict != null) return
+        if ((repository as? WordPressPosts)?.needsSelfHostedUserId == true &&
+            state.screen in setOf(Screen.Posts, Screen.Preview)
+        ) {
+            loadPosts()
+            return
+        }
         when (state.screen) {
             Screen.Posts -> if (state.posts.any(Post::hasOfflineChanges)) loadPosts()
             Screen.Preview -> state.current?.takeIf(Post::hasOfflineChanges)?.let { open(it.id) }
@@ -198,12 +204,7 @@ class PostingViewModel internal constructor(
             selfHostedSession.read()?.let { credentials ->
                 var posts = WordPressPosts.restore(credentials)
                 val firstPage = runCatching {
-                    if (credentials.userId == null) {
-                        posts = posts.withVerifiedUser()
-                        selfHostedSession.save(SelfHostedCredentials(
-                            posts.siteRoot, credentials.username, credentials.password, posts.userId,
-                        ))
-                    }
+                    posts = credentials.verifyAccount(posts, selfHostedSession::save)
                     offline.list(posts, 1)
                 }
                 posts to firstPage
@@ -326,8 +327,17 @@ class PostingViewModel internal constructor(
         val cached = PostPage(state.posts, state.hasMore)
         work(
             reconnectOnRejection = !more,
-            load = { offline.list(posts, page, cached) },
-            update = { (result, conflicts) ->
+            load = {
+                val verified = if (posts is WordPressPosts && posts.needsSelfHostedUserId) {
+                    selfHostedSession.read()?.verifyAccount(posts, selfHostedSession::save) ?: posts
+                } else {
+                    posts
+                }
+                verified to offline.list(verified, page, cached)
+            },
+            update = { (verified, firstPage) ->
+                repository = verified
+                val (result, conflicts) = firstPage
                 val listed = if (more) (state.posts + result.posts).distinctBy(Post::id) else result.posts
                 state = state.copy(
                     page = page,

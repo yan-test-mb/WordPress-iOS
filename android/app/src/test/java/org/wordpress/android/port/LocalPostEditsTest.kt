@@ -5,6 +5,9 @@ import java.io.IOException
 import java.lang.reflect.Proxy
 import java.time.Instant
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -35,6 +38,34 @@ class LocalPostEditsTest {
         assertEquals(null, SelfHostedCredentials.decode(
             """{"siteRoot":"https://example.org/wp-json/","username":"writer","password":"password"}""",
         ).userId)
+    }
+
+    @Test
+    fun legacySessionCanVerifyAfterAnOfflineRestoreAndRecoverPendingEdits() {
+        var online = false
+        var stored = SelfHostedCredentials.decode(
+            """{"siteRoot":"https://example.org/wp-json/","username":"writer","password":"password"}""",
+        )
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            if (!online) throw IOException("Offline")
+            val request = chain.request()
+            check(request.url.encodedPath.endsWith("/users/me"))
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body("""{"id":42}""".toResponseBody()).build()
+        }.build()
+        val knownAccount = SelfHostedCredentials(stored.siteRoot, stored.username, stored.password, 42)
+        val pending = sync.save(WordPressPosts.restore(knownAccount, client), null, "Pending", "Body", draft).post
+        val restored = WordPressPosts.restore(stored, client)
+        assertTrue(restored.needsSelfHostedUserId)
+        assertThrows(IOException::class.java) { stored.verifyAccount(restored) { stored = it } }
+        assertEquals(null, stored.userId)
+
+        online = true
+        val verified = stored.verifyAccount(restored) { stored = it }
+        assertEquals(42L, stored.userId)
+        assertFalse(verified.needsSelfHostedUserId)
+        online = false
+        assertEquals(listOf(pending), OfflinePostSync(LocalPostEdits(storage)).list(verified, 1).page.posts)
     }
 
     @Test
