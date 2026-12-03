@@ -12,6 +12,8 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import javax.net.ssl.SSLException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.ConnectionPool
 import okhttp3.Credentials
 import okhttp3.HttpUrl
@@ -55,9 +57,10 @@ class WordPressPosts private constructor(
     internal fun credentials(password: String): SelfHostedCredentials =
         SelfHostedCredentials(root.toString(), checkNotNull(selfHostedUsername), password, userId)
 
-    internal fun siteMetadata(): SiteMetadata {
+    internal fun siteMetadata(beforeRequest: () -> Unit = {}): SiteMetadata {
         var canManageSite = true
         val settings = try {
+            beforeRequest()
             JSONObject(request("settings", "_fields" to "title,timezone").body)
         } catch (error: WordPressRequestException) {
             canManageSite = error.status !in setOf(401, 403, 404)
@@ -71,6 +74,7 @@ class WordPressPosts private constructor(
         val settingsZone = siteTimeZone(settings?.optString("timezone").orEmpty())
         val index = if (settingsTitle.isBlank() || settingsZone == null) {
             try {
+                beforeRequest()
                 JSONObject(request(null, "_fields" to "name,timezone_string,gmt_offset").body)
             } catch (_: IOException) {
                 null
@@ -138,6 +142,18 @@ class WordPressPosts private constructor(
 
     internal fun customPostTypes(): List<CustomPostType> =
         JSONObject(request("types", "context" to "edit").body).customPostTypes()
+
+    internal suspend fun discoverSiteDetails(refreshSiteDetails: Boolean): Pair<List<CustomPostType>?, SiteMetadata?> {
+        val types = try {
+            customPostTypes()
+        } catch (_: IOException) {
+            null
+        } catch (_: JSONException) {
+            null
+        }
+        val context = currentCoroutineContext()
+        return types to if (refreshSiteDetails) siteMetadata(context::ensureActive) else null
+    }
 
     internal fun forType(type: CustomPostType, filter: CustomPostFilter, authorId: Long? = null): WordPressPosts =
         WordPressPosts(site, root, authorization, client, wordpressComId, listStatus, userId, selfHostedUsername, type, filter, authorId)

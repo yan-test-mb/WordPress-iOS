@@ -655,14 +655,7 @@ class PostingViewModel internal constructor(
         val posts = activeSession?.posts as? WordPressPosts ?: return
         customTypeDiscovery = viewModelScope.launch {
             val (types, metadata) = withContext(Dispatchers.IO) {
-                val types = try {
-                    posts.customPostTypes()
-                } catch (_: IOException) {
-                    null
-                } catch (_: JSONException) {
-                    null
-                }
-                types to if (refreshSiteDetails) posts.siteMetadata() else null
+                posts.discoverSiteDetails(refreshSiteDetails)
             }
             if (state.connectionId == connectionId) {
                 if (metadata != null) {
@@ -712,6 +705,7 @@ class PostingViewModel internal constructor(
         if (state.busy) return
         if (state.site?.wordpressComId != null) return
         val id = state.site?.id ?: return
+        customTypeDiscovery?.cancel()
         if (pendingSelfHostedPostDraft?.siteId == id) pendingSelfHostedPostDraft = null
         if (pendingMediaDetail?.siteId == id) pendingMediaDetail = null
         if (id == savedSelfHostedId) {
@@ -1362,6 +1356,7 @@ class PostingViewModel internal constructor(
     }
 
     private suspend fun showReconnect(wordPressComRejected: Boolean) {
+        customTypeDiscovery?.cancel()
         val clearSavedSite = !wordPressComRejected && savedSelfHostedId != null && state.site?.id == savedSelfHostedId
         try {
             withContext(Dispatchers.IO) {

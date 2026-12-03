@@ -6,7 +6,13 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.time.Instant
 import java.time.LocalDateTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLHandshakeException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -28,6 +34,46 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WordPressPostsTest {
+    @Test
+    fun disconnectDuringDiscoveryDoesNotStartMetadataRequest() {
+        assertNoFollowUpRequestAfterDisconnect("/wp-json/wp/v2/types")
+    }
+
+    @Test
+    fun disconnectDuringSettingsLookupDoesNotStartMetadataFallback() {
+        assertNoFollowUpRequestAfterDisconnect("/wp-json/wp/v2/settings")
+    }
+
+    private fun assertNoFollowUpRequestAfterDisconnect(blockedPath: String) = runBlocking {
+        val requestStarted = CountDownLatch(1)
+        val releaseRequest = CountDownLatch(1)
+        val followUpRequests = AtomicInteger()
+        val client = transport { request ->
+            when (request.url.encodedPath) {
+                blockedPath -> {
+                    requestStarted.countDown()
+                    check(releaseRequest.await(5, SECONDS)) { "Timed out waiting for disconnect" }
+                    reply(request, 403, "{}")
+                }
+                "/wp-json/wp/v2/types" -> reply(request, 200, "{}")
+                else -> {
+                    followUpRequests.incrementAndGet()
+                    reply(request, 200, """{"title":"Site","timezone":"UTC"}""")
+                }
+            }
+        }
+        val posts = WordPressPosts.restore(SelfHostedCredentials("https://example.org/wp-json/", "writer", "token", 1), client)
+        val discovery = launch(Dispatchers.IO) { posts.discoverSiteDetails(refreshSiteDetails = true) }
+        try {
+            assertTrue("The request did not start", requestStarted.await(5, SECONDS))
+            discovery.cancel()
+        } finally {
+            releaseRequest.countDown()
+        }
+        discovery.join()
+        assertEquals("No new request may start after disconnect", 0, followUpRequests.get())
+    }
+
     @Test
     fun assigningAuthorsRequiresEditOthersPosts() {
         for (allowed in listOf(true, false)) {
