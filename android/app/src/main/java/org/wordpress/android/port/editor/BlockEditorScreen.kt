@@ -54,10 +54,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.alpha
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.wordpress.android.port.CustomPostType
 import org.wordpress.android.port.MediaItem
@@ -119,6 +124,8 @@ internal fun BlockEditorScreen(
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
     var deviceUploadBlockId by rememberSaveable { mutableStateOf<String?>(null) }
     var uploadingBlockId by remember { mutableStateOf<String?>(null) }
+    var uploadingUri by remember { mutableStateOf<Uri?>(null) }
+    var uploadJob by remember { mutableStateOf<Job?>(null) }
     var savedFailedUploads by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var failedUploads by remember {
         val images = blocks.filterIsInstance<EditorBlock.Image>()
@@ -187,19 +194,27 @@ internal fun BlockEditorScreen(
         val repo = mediaRepository ?: return@start
         if (uploadingBlockId != null) return@start
         uploadingBlockId = targetId
+        uploadingUri = uri
         failedUploads = failedUploads - targetId
-        scope.launch {
+        uploadJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val uploaded = withContext(Dispatchers.IO) { repo.upload(resolver.mediaUpload(uri)) }
+                val uploaded = runInterruptible(Dispatchers.IO) { repo.upload(resolver.mediaUpload(uri)) }
+                ensureActive()
                 applyPickedImageToBlock(targetId, uploaded)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                ensureActive()
                 failedUploads = failedUploads + (targetId to FailedImageUpload(uri, mediaErrorMessage(failure)))
             } finally {
-                uploadingBlockId = null
+                if (uploadJob === coroutineContext[Job]) {
+                    uploadJob = null
+                    uploadingBlockId = null
+                    uploadingUri = null
+                }
             }
         }
+        uploadJob?.start()
     }
 
     val deviceImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -443,7 +458,17 @@ internal fun BlockEditorScreen(
                     canPickMedia = mediaRepository != null,
                     uploading = uploadingBlockId == block.id,
                     uploadError = failedUploads[block.id]?.message,
+                    pendingImageUri = (if (uploadingBlockId == block.id) uploadingUri else failedUploads[block.id]?.uri)?.toString(),
                     onRetryUpload = { failedUploads[block.id]?.let { startBlockUpload(block.id, it.uri) } },
+                    onStopUpload = {
+                        if (uploadingBlockId == block.id) {
+                            uploadJob?.cancel()
+                            uploadJob = null
+                            uploadingBlockId = null
+                            uploadingUri = null
+                        }
+                        failedUploads = failedUploads - block.id
+                    },
                     onSelect = { selectedBlockId = block.id },
                     onUpdate = { updated ->
                         val next = blocks.toMutableList().apply { set(index, updated) }
@@ -766,7 +791,9 @@ private fun BlockCard(
     canPickMedia: Boolean,
     uploading: Boolean,
     uploadError: String?,
+    pendingImageUri: String?,
     onRetryUpload: () -> Unit,
+    onStopUpload: () -> Unit,
     onSelect: () -> Unit,
     onUpdate: (EditorBlock) -> Unit,
     onPickSiteImage: () -> Unit,
@@ -961,9 +988,19 @@ private fun BlockCard(
                             }
                         }
                     }
+                    if (pendingImageUri != null) {
+                        EditorImagePreview(
+                            url = pendingImageUri,
+                            alt = if (uploading) "Image being uploaded" else "Image that failed to upload",
+                            modifier = Modifier.alpha(0.4f),
+                        )
+                    }
                     if (uploading) {
                         Text("Uploading image…", style = MaterialTheme.typography.bodySmall)
                         LinearProgressIndicator(Modifier.fillMaxWidth())
+                        OutlinedButton(onClick = onStopUpload) {
+                            Text("Stop upload")
+                        }
                     }
                     if (uploadError != null) {
                         Surface(
@@ -983,8 +1020,13 @@ private fun BlockCard(
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
-                                OutlinedButton(onClick = onRetryUpload, enabled = !busy) {
-                                    Text("Retry upload")
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = onRetryUpload, enabled = !busy) {
+                                        Text("Retry upload")
+                                    }
+                                    OutlinedButton(onClick = onStopUpload, enabled = !busy) {
+                                        Text("Stop upload")
+                                    }
                                 }
                             }
                         }

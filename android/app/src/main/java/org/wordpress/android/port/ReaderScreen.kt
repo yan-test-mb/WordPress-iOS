@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -356,11 +357,11 @@ private fun ReaderCommentsDialog(post: ReaderPost, reader: ReaderViewModel, dism
                     TextButton({ refresh++ }) { Text("Retry comments") }
                 }
                 if (!loading && error == null && comments.isEmpty()) Text("No comments yet.")
-                val depths = remember(comments) { comments.threadDepths() }
+                val loadedComments = comments
+                val depths = remember(loadedComments) { loadedComments.threadDepths() }
                 val canPost = post.commentsOpen && reader.state.signedIn
                 LazyColumn(Modifier.heightIn(max = 200.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(comments.size) { index ->
-                        val comment = comments[index]
+                    itemsIndexed(loadedComments) { index, comment ->
                         val author = readerText(comment.author).ifBlank { "Anonymous" }
                         Column(Modifier.padding(start = (depths[index].coerceAtMost(4) * 12).dp)) {
                             Text(author, fontWeight = FontWeight.Bold)
