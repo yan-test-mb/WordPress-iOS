@@ -597,11 +597,16 @@ private fun ReaderArticle(
             Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         }
         val content = post.articleHtml
-        if (content.isNotBlank() || !state.loadingArticle) ReaderArticleBody(
-            post, content, related, zoom, serif, dark, Modifier.fillMaxWidth().weight(1f),
-            openTag = { reader.openStream(ReaderFeed.Tag(it)) },
-            openRelated = reader::openRelated,
-        )
+        if (content.isNotBlank() || !state.loadingArticle) {
+            val (initialScrollY, onScroll) = reader.articleScroll(post)
+            ReaderArticleBody(
+                post, content, related, zoom, serif, dark, Modifier.fillMaxWidth().weight(1f),
+                initialScrollY = initialScrollY,
+                onScroll = onScroll,
+                openTag = { reader.openStream(ReaderFeed.Tag(it)) },
+                openRelated = reader::openRelated,
+            )
+        }
     }
 }
 
@@ -649,10 +654,12 @@ private fun ReaderArticleBody(
     serif: Boolean,
     dark: Boolean,
     modifier: Modifier,
+    initialScrollY: Int,
+    onScroll: (Int) -> Unit,
     openTag: (String) -> Unit,
     openRelated: (ReaderPost) -> Unit,
 ) {
-    var savedScrollY by rememberSaveable(post.key) { mutableIntStateOf(0) }
+    var savedScrollY by rememberSaveable(post.key) { mutableIntStateOf(initialScrollY) }
     val extras = remember(post.key, post.tags, related) { ReaderArticleExtras(post, related) }
     val font = if (serif) "serif" else "sans-serif"
     val background = if (dark) "#162332" else "#ffffff"
@@ -665,7 +672,10 @@ private fun ReaderArticleBody(
                 WebView(context).apply {
                     var trackingScroll = false
                     setOnScrollChangeListener { _, _, y, _, _ ->
-                        if (trackingScroll) savedScrollY = y
+                        if (trackingScroll) {
+                            savedScrollY = y
+                            onScroll(y)
+                        }
                     }
                     settings.javaScriptEnabled = false
                     settings.allowFileAccess = false
