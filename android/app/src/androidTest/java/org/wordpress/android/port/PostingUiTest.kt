@@ -627,6 +627,50 @@ class PostingUiTest {
     }
 
     @Test
+    fun scheduleTimeCanBeEditedInLandscapeOnANarrowScreenWithLargeText() {
+        val previousConfig = Configuration(compose.activity.resources.configuration)
+        val previousSize = device.executeShellCommand("wm size").lineSequence()
+            .firstOrNull { it.startsWith("Override size: ") }
+            ?.substringAfter(": ") ?: "reset"
+        val previousFontScale = device.executeShellCommand("settings get system font_scale").trim()
+        val previousOrientation = device.executeShellCommand("wm user-rotation").trim()
+        try {
+            openDemo()
+            click("New post")
+            click("Draft · Public")
+            node("Tomorrow 09:00").performScrollTo().performClick()
+            node("Choose date and time").performScrollTo().performClick()
+            click("Next")
+            waitFor("Select time")
+
+            device.executeShellCommand("wm user-rotation lock 1")
+            device.executeShellCommand("wm size 320dpx569dp")
+            device.executeShellCommand("settings put system font_scale 2.0")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                    config.screenHeightDp <= 320 && config.fontScale == 2f
+            }
+            compose.onNodeWithContentDescription("12 o'clock", useUnmergedTree = true)
+                .performScrollTo().assertIsDisplayed().performTouchInput { click() }
+            node("Set date and time").assertIsDisplayed()
+        } finally {
+            device.executeShellCommand("wm size $previousSize")
+            device.executeShellCommand(
+                if (previousFontScale == "null") "settings delete system font_scale"
+                else "settings put system font_scale $previousFontScale",
+            )
+            device.executeShellCommand("wm user-rotation $previousOrientation")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp == previousConfig.screenWidthDp &&
+                    config.screenHeightDp == previousConfig.screenHeightDp &&
+                    config.fontScale == previousConfig.fontScale
+            }
+        }
+    }
+
+    @Test
     fun recreationKeepsUnappliedSchedulingSettings() {
         openDemo()
         click("New post")

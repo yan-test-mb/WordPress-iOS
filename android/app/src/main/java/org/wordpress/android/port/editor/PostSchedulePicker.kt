@@ -1,6 +1,11 @@
 package org.wordpress.android.port.editor
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -9,6 +14,7 @@ import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerLayoutType
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
@@ -16,8 +22,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -81,12 +90,16 @@ internal fun PostSchedulePicker(
         )
         val selected = scheduleInstant(day, picker.hour, picker.minute, zone)
         val canSelect = !futureOnly || isValidFutureSchedule(selected, now)
+        val configuration = LocalConfiguration.current
+        val compact = configuration.screenHeightDp < 480 || configuration.screenWidthDp < 360
         AlertDialog(
             onDismissRequest = onDismiss,
+            modifier = if (compact) Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = 16.dp) else Modifier,
+            properties = DialogProperties(usePlatformDefaultWidth = !compact),
             title = { Text("Select time") },
             text = {
-                Column {
-                    TimePicker(picker)
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    TimePicker(picker, layoutType = TimePickerLayoutType.Vertical)
                     if (!canSelect) Text("Choose a future publish time.")
                 }
             },
