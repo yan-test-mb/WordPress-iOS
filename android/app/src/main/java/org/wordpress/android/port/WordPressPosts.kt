@@ -20,6 +20,8 @@ class WordPressPosts private constructor(
     private val authorization: String,
     private val client: OkHttpClient,
 ) : Posts, SitePreferences {
+    private val readClient = client.newBuilder().retryOnConnectionFailure(true).build()
+
     val siteLabel: String get() = site.host
     val siteAddress: String get() = site.toString()
 
@@ -116,7 +118,8 @@ class WordPressPosts private constructor(
             .header("Authorization", authorization)
             .apply { body?.let { post(it.toString().toRequestBody(JSON)) } }
             .build()
-        client.newCall(request).execute().use { response ->
+        val requestClient = if (body == null) readClient else client
+        requestClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw WordPressRequestException(response.code)
             return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
         }

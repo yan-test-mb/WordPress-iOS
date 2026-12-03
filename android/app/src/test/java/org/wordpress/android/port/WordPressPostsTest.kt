@@ -1,5 +1,6 @@
 package org.wordpress.android.port
 
+import java.io.IOException
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -8,6 +9,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import okio.Buffer
@@ -348,6 +350,34 @@ class WordPressPostsTest {
             val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
             assertEquals(SiteMetadata(if (status == 200) "My site" else "Alpha", canManage), posts.siteMetadata())
             assertEquals("writer", posts.account().username)
+        }
+    }
+
+    @Test
+    fun retriesAnInterruptedSettingsReadOnAReusedTlsConnectionButNotAWrite() {
+        val localhost = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val serverCertificates = HandshakeCertificates.Builder().heldCertificate(localhost).build()
+        val clientCertificates = HandshakeCertificates.Builder().addTrustedCertificate(localhost.certificate).build()
+        val transport = OkHttpClient.Builder()
+            .sslSocketFactory(clientCertificates.sslSocketFactory(), clientCertificates.trustManager)
+            .build()
+        MockWebServer().use { site ->
+            site.useHttps(serverCertificates.sslSocketFactory(), false)
+            site.enqueue(MockResponse().setBody("""{"id":1}"""))
+            site.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            site.enqueue(MockResponse().setBody("""{"title":"Alpha","description":"A site"}"""))
+            site.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            val posts = WordPressPosts.connect(site.url("/").toString(), "writer", "token", transport)
+
+            val settings = posts.settings()
+            assertEquals(SiteSettings("Alpha", "A site"), settings)
+            assertThrows(IOException::class.java) {
+                posts.saveSettings(settings, settings.copy(title = "Beta"))
+            }
+            assertEquals(4, site.requestCount)
+            val requests = List(4) { site.takeRequest() }
+            assertEquals(listOf(0, 1, 0, 1), requests.map { it.sequenceNumber })
+            assertEquals(listOf("GET", "GET", "GET", "POST"), requests.map { it.method })
         }
     }
 
