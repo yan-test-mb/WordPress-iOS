@@ -83,9 +83,11 @@ internal class WordPressMedia(
     private val endpoint: (String) -> HttpUrl,
 ) : MediaRepository {
     override fun mediaAuthorization(url: HttpUrl): String? {
-        val origin = endpoint("media")
+        val host = url.host
+        val wordpressHost = host == "wordpress.com" || host.endsWith(".wordpress.com") ||
+            host == "wp.com" || host.endsWith(".wp.com")
         return authorization.takeIf {
-            wordpressCom && url.isHttps && url.host == origin.host && url.port == origin.port &&
+            wordpressCom && wordpressHost && url.isHttps && url.port == 443 &&
                 url.username.isEmpty() && url.password.isEmpty()
         }
     }
