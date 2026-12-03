@@ -20,8 +20,8 @@ class LocalPostEditsTest {
     @Test
     fun offlineNewDraftsAreSiteScopedAndUploadOnceWithRealIds() {
         posts.failure = IOException()
-        val first = sync.save(posts, null, "First draft", "First content", "draft").post
-        val second = sync.save(posts, null, "Second draft", "Second content", "draft").post
+        val first = sync.save(posts, null, "First draft", "First content", draft).post
+        val second = sync.save(posts, null, "Second draft", "Second content", draft).post
         assertTrue(first.id < 0)
         assertNotEquals(first.id, second.id)
         assertTrue(edits.list("another site").isEmpty())
@@ -42,8 +42,8 @@ class LocalPostEditsTest {
     fun editsMergeUnlessBothChangedTheSameFieldDifferently() {
         val original = posts.open(7)
         posts.failure = IOException()
-        val first = sync.save(posts, original, original.title, "First local body", null).post
-        val latest = sync.save(posts, first, original.title, "Latest local body", null).post
+        val first = sync.save(posts, original, original.title, "First local body", PostSaveOptions()).post
+        val latest = sync.save(posts, first, original.title, "Latest local body", PostSaveOptions()).post
         val stored = edits.list(posts.offlineEditsKey).single()
         assertEquals(original.modifiedGmt, stored.baseModifiedGmt)
         assertEquals(latest.body, stored.body)
@@ -63,7 +63,7 @@ class LocalPostEditsTest {
     fun httpSaveFailureIsNotReportedAsAnOfflineSave() {
         posts.failure = WordPressRequestException(403)
         assertThrows(WordPressRequestException::class.java) {
-            sync.save(posts, null, "Denied", "Denied content", "draft")
+            sync.save(posts, null, "Denied", "Denied content", draft)
         }
         assertTrue(edits.list(posts.offlineEditsKey).isEmpty())
     }
@@ -72,7 +72,7 @@ class LocalPostEditsTest {
     fun failedConflictUploadDoesNotDiscardTheLocalVersion() {
         val original = posts.open(7)
         posts.failure = IOException()
-        val local = sync.save(posts, original, "Local title", "Local body", null).post
+        val local = sync.save(posts, original, "Local title", "Local body", PostSaveOptions()).post
         posts.failure = null
         posts.server[7] = original.copy(title = "Remote title", body = "Remote body", modifiedGmt = newer)
         val conflict = checkNotNull(sync.open(posts, 7).conflict)
@@ -81,14 +81,57 @@ class LocalPostEditsTest {
         assertEquals(local, sync.open(posts, 7).post)
     }
 
+    @Test
+    fun publishingOptionsSurviveReloadAndSubsequentOfflineEdits() {
+        val original = posts.open(7).copy(sticky = true, dateGmt = newer)
+        posts.server[7] = original
+        posts.failure = IOException()
+        val options = PostSaveOptions(
+            status = "publish", clearDateGmt = true, excerpt = "Excerpt", slug = "new-slug",
+            sticky = true, format = "quote", commentStatus = "closed", pingStatus = "closed", password = "example",
+        )
+        sync.save(posts, original, original.title, "First edit", options)
+        val restarted = OfflinePostSync(LocalPostEdits(storage))
+        val preview = restarted.open(posts, 7).post
+        assertEquals(
+            options.copy(dateGmt = null, clearDateGmt = false),
+            preview.offlineSettings(),
+        )
+        restarted.save(posts, preview, preview.title, "Second edit", PostSaveOptions(excerpt = ""))
+        posts.server[7] = original.copy(sticky = false)
+        posts.failure = null
+        restarted.open(posts, 7)
+        assertEquals(options.copy(excerpt = "", sticky = null), posts.uploadedOptions)
+    }
+
+    @Test
+    fun readsOfflineEditsWrittenBeforeTheBlockEditor() {
+        val editor = storage.edit()
+        editor.putString(posts.offlineEditsKey, """
+            [{"id":-1,"title":"Pending","body":"Body","status":"draft","requestedStatus":"draft",
+              "modifiedGmt":"2025-06-02T09:00:00Z"}]
+        """.trimIndent())
+        check(editor.commit())
+        assertEquals("Pending", edits.list(posts.offlineEditsKey).single().title)
+        sync.open(posts, -1)
+        assertEquals(draft, posts.uploadedOptions)
+        assertTrue(edits.list(posts.offlineEditsKey).isEmpty())
+    }
+
     private class RemotePosts : Posts {
         override val offlineEditsKey = "test site"
         val server = mutableMapOf(7L to Post(7, "Original", "Original body", modifiedGmt = Instant.EPOCH))
         var failure: IOException? = null
         var uploads = 0
+        var uploadedOptions: PostSaveOptions? = null
 
         override fun list(page: Int) = online { PostPage(server.values.toList()) }
         override fun open(id: Long) = online { server.getValue(id) }
+        override fun save(previous: Post?, title: String, body: String, options: PostSaveOptions): Post = online {
+            uploadedOptions = options
+            save(previous, title, body, options.status)
+        }
+
         override fun save(previous: Post?, title: String, body: String, status: String?) = online {
             val id = previous?.id ?: server.keys.max() + 1
             uploads++
@@ -103,6 +146,7 @@ class LocalPostEditsTest {
 
     private companion object {
         val newer: Instant = Instant.parse("2025-06-02T09:00:00Z")
+        val draft = PostSaveOptions(status = "draft")
 
         fun preferences(): SharedPreferences {
             val disk = mutableMapOf<String, String>()

@@ -1,0 +1,68 @@
+package org.wordpress.android.port
+
+import java.time.Instant
+import org.json.JSONObject
+
+internal fun Post.offlineSettings() = PostSaveOptions(
+    status = status,
+    dateGmt = dateGmt,
+    excerpt = excerpt,
+    slug = slug,
+    sticky = sticky,
+    format = format,
+    commentStatus = commentStatus,
+    pingStatus = pingStatus,
+    password = password,
+)
+
+internal fun PostSaveOptions.changesFrom(previous: PostSaveOptions) = copy(
+    status = status.takeUnless { it == previous.status },
+    dateGmt = dateGmt.takeUnless { it == previous.dateGmt },
+    excerpt = excerpt.takeUnless { it == previous.excerpt },
+    slug = slug.takeUnless { it == previous.slug },
+    sticky = sticky.takeUnless { it == previous.sticky },
+    format = format.takeUnless { it == previous.format },
+    commentStatus = commentStatus.takeUnless { it == previous.commentStatus },
+    pingStatus = pingStatus.takeUnless { it == previous.pingStatus },
+    password = password.takeUnless { it == previous.password },
+)
+
+internal fun PostSaveOptions.overlay(newer: PostSaveOptions) = PostSaveOptions(
+    status = newer.status ?: status,
+    dateGmt = newer.dateGmt ?: dateGmt.takeUnless { newer.clearDateGmt },
+    clearDateGmt = newer.dateGmt == null && (clearDateGmt || newer.clearDateGmt),
+    excerpt = newer.excerpt ?: excerpt,
+    slug = newer.slug ?: slug,
+    sticky = newer.sticky ?: sticky,
+    format = newer.format ?: format,
+    commentStatus = newer.commentStatus ?: commentStatus,
+    pingStatus = newer.pingStatus ?: pingStatus,
+    password = newer.password ?: password,
+)
+
+internal fun PostSaveOptions.encode(): JSONObject = JSONObject()
+    .put("status", status)
+    .put("dateGmt", dateGmt?.toString())
+    .put("clearDateGmt", clearDateGmt)
+    .put("excerpt", excerpt)
+    .put("slug", slug)
+    .put("sticky", sticky)
+    .put("format", format)
+    .put("commentStatus", commentStatus)
+    .put("pingStatus", pingStatus)
+    .put("password", password)
+
+internal fun JSONObject.decodePostOptions() = PostSaveOptions(
+    status = optionalString("status"),
+    dateGmt = optionalString("dateGmt")?.let(Instant::parse),
+    clearDateGmt = optBoolean("clearDateGmt"),
+    excerpt = optionalString("excerpt"),
+    slug = optionalString("slug"),
+    sticky = if (isNull("sticky")) null else getBoolean("sticky"),
+    format = optionalString("format"),
+    commentStatus = optionalString("commentStatus"),
+    pingStatus = optionalString("pingStatus"),
+    password = optionalString("password"),
+)
+
+internal fun JSONObject.optionalString(key: String): String? = if (isNull(key)) null else getString(key)

@@ -71,6 +71,7 @@ class PostingUiTest {
         val title = "東京 👩🏽‍💻 مرحبا"
         val body = "Línea 日本語 🦉\n".repeat(512)
         field("Title").performScrollTo().performTextReplacement(title)
+        enterCodeEditor()
         field("Content").performScrollTo().performTextReplacement(body)
         compose.activityRule.scenario.recreate()
         compose.onNode(hasSetTextAction() and hasText(body)).assertExists()
@@ -87,6 +88,7 @@ class PostingUiTest {
         click(title)
         waitFor("Edit post")
         click("Edit post")
+        enterCodeEditor()
         compose.onNode(hasSetTextAction() and hasText(body)).assertExists()
         field("Content").performScrollTo().performTextReplacement("Updated 🧪 content")
         click("Save draft", scroll = true)
@@ -143,6 +145,7 @@ class PostingUiTest {
         openDemo()
         click("New post")
         field("Title").performTextReplacement("Unsaved demo title")
+        enterCodeEditor()
         field("Content").performTextReplacement("Unsaved demo text")
 
         val scenario = compose.activityRule.scenario
@@ -165,6 +168,7 @@ class PostingUiTest {
         val title = "First save interrupted by process death"
         val body = "Saved content"
         field("Title").performTextReplacement(title)
+        enterCodeEditor()
         field("Content").performTextReplacement(body)
 
         val scenario = compose.activityRule.scenario
@@ -213,6 +217,7 @@ class PostingUiTest {
         compose.onAllNodesWithText(title).assertCountEquals(1)
         click("New post")
         field("Title").assertExists()
+        enterCodeEditor()
         field("Content").assertExists()
         compose.onNode(hasSetTextAction() and hasText(title)).assertDoesNotExist()
         compose.onNode(hasSetTextAction() and hasText(body)).assertDoesNotExist()
@@ -249,6 +254,12 @@ class PostingUiTest {
         compose.waitUntil(5_000) {
             ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.isVisible(ime) == false
         }
+    }
+
+    private fun enterCodeEditor() {
+        hideKeyboard()
+        click("More")
+        click("Code Editor")
     }
 
     private fun node(text: String) = compose.onNodeWithText(text)

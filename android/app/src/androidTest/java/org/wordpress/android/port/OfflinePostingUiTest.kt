@@ -136,7 +136,9 @@ class OfflinePostingUiTest {
         waitFor("Edit post")
         click("Edit post")
         compose.onNode(hasSetTextAction() and hasText("Title")).performTextReplacement(localTitle)
-        compose.onNode(hasSetTextAction() and hasText("Content")).performTextReplacement(localBody)
+        click("More")
+        click("Code Editor")
+        compose.onNode(hasSetTextAction() and hasText("Content")).performScrollTo().performTextReplacement(localBody)
         posts.offline = true
         node("Save draft").performScrollTo().performClick()
         waitFor("Offline changes")

@@ -30,7 +30,8 @@ internal data class LocalPostEdit(
     val title: String,
     val body: String,
     val status: String,
-    val requestedStatus: String?,
+    val options: PostSaveOptions,
+    val settings: PostSaveOptions,
     val baseTitle: String?,
     val baseBody: String?,
     val baseModifiedGmt: Instant?,
@@ -38,6 +39,14 @@ internal data class LocalPostEdit(
 ) {
     fun asPost() = Post(
         id, title, body, status,
+        dateGmt = settings.dateGmt,
+        excerpt = settings.excerpt.orEmpty(),
+        slug = settings.slug.orEmpty(),
+        sticky = settings.sticky ?: false,
+        format = settings.format ?: "standard",
+        commentStatus = settings.commentStatus ?: "open",
+        pingStatus = settings.pingStatus ?: "open",
+        password = settings.password.orEmpty(),
         modifiedGmt = modifiedGmt,
         hasOfflineChanges = true,
     )
@@ -52,7 +61,7 @@ internal data class LocalPostEdit(
         remote,
         if (remote != null && title == baseTitle) remote.title else title,
         if (remote != null && body == baseBody) remote.body else body,
-        requestedStatus,
+        options,
     )
 
     fun encode() = JSONObject()
@@ -60,7 +69,8 @@ internal data class LocalPostEdit(
         .put("title", title)
         .put("body", body)
         .put("status", status)
-        .put("requestedStatus", requestedStatus)
+        .put("options", options.encode())
+        .put("settings", settings.encode())
         .put("baseTitle", baseTitle)
         .put("baseBody", baseBody)
         .put("baseModifiedGmt", baseModifiedGmt?.toString())
@@ -75,15 +85,14 @@ internal data class LocalPostEdit(
             data.getString("title"),
             data.getString("body"),
             data.getString("status"),
-            data.optionalString("requestedStatus"),
+            data.optJSONObject("options")?.decodePostOptions()
+                ?: PostSaveOptions(status = data.optionalString("requestedStatus")),
+            data.optJSONObject("settings")?.decodePostOptions() ?: PostSaveOptions(),
             data.optionalString("baseTitle"),
             data.optionalString("baseBody"),
             data.optionalString("baseModifiedGmt")?.let(Instant::parse),
             Instant.parse(data.getString("modifiedGmt")),
         )
-
-        private fun JSONObject.optionalString(key: String): String? =
-            if (isNull(key)) null else getString(key)
     }
 }
 
@@ -125,15 +134,17 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
         return if (edit == null) PostSyncResult(posts.open(id)) else sync(posts, edit)
     }
 
-    fun save(posts: Posts, previous: Post?, title: String, body: String, status: String?): PostSyncResult {
-        val key = posts.offlineEditsKey ?: return PostSyncResult(posts.save(previous, title, body, status))
+    fun save(posts: Posts, previous: Post?, title: String, body: String, options: PostSaveOptions): PostSyncResult {
+        val key = posts.offlineEditsKey ?: return PostSyncResult(posts.save(previous, title, body, options))
         val stored = previous?.let { pending(posts, it.id) }
+        val previousSettings = previous?.offlineSettings() ?: PostSaveOptions()
         val edit = LocalPostEdit(
             id = previous?.id ?: ((edits.list(key).minOfOrNull { it.id } ?: 0L).coerceAtMost(0L) - 1L),
             title = title,
             body = body,
-            status = status ?: previous?.status ?: "draft",
-            requestedStatus = status ?: stored?.requestedStatus,
+            status = options.status ?: previous?.status ?: "draft",
+            options = (stored?.options ?: PostSaveOptions()).overlay(options.changesFrom(previousSettings)),
+            settings = previousSettings.overlay(options),
             baseTitle = if (stored != null) stored.baseTitle else previous?.title,
             baseBody = if (stored != null) stored.baseBody else previous?.body,
             baseModifiedGmt = if (stored != null) stored.baseModifiedGmt else previous?.modifiedGmt,
@@ -144,7 +155,7 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
             return sync(posts, edit)
         }
         return try {
-            PostSyncResult(posts.save(previous, title, body, status))
+            PostSyncResult(posts.save(previous, title, body, options))
         } catch (error: IOException) {
             if (!error.isConnectionFailure()) throw error
             edits.put(key, edit)

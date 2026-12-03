@@ -311,22 +311,28 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun save(title: String, body: String, publish: Boolean = false) {
-        val posts = repository ?: return
-        if (state.busy) return
         val previous = state.current
         if (previous == null && !state.canCreatePost) return
-        val creationToken = state.demoCreationToken
         val status = when {
             publish -> "publish"
             previous == null -> "draft"
             else -> null
         }
+        save(title, body, PostSaveOptions(status = status))
+    }
+
+    fun save(title: String, body: String, options: PostSaveOptions) {
+        val posts = repository ?: return
+        if (state.busy) return
+        val previous = state.current
+        if (previous == null && !state.canCreatePost) return
+        val creationToken = state.demoCreationToken
         work(
             load = {
                 if (creationToken == null) {
-                    offline.save(posts, previous, title, body, status)
+                    offline.save(posts, previous, title, body, options)
                 } else {
-                    PostSyncResult(demo.create(creationToken, title, body, checkNotNull(status)))
+                    PostSyncResult(demo.create(creationToken, title, body, options))
                 }
             },
             update = { (saved, conflict) ->

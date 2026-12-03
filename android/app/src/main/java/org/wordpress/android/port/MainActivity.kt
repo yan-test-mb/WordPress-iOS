@@ -34,7 +34,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -64,6 +63,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
+import org.wordpress.android.port.editor.BlockEditorScreen
+import org.wordpress.android.port.editor.PostSettingsDraft
 
 private const val DEMO_SCREEN = "demoScreen"
 private const val DEMO_POST_ID = "demoPostId"
@@ -183,7 +184,7 @@ private fun WordPressApp(
                         Screen.Stats -> StatsScreen(posting.statsSource, posting::back)
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                         Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
-                            EditScreen(state.current, state.busy, posting::back, posting::save)
+                            BlockEditorScreen(state.current, state.busy, posting::back, posting::save)
                         }
                     }
                 }
@@ -395,87 +396,30 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
             Text("Offline changes", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
         Text(post.titleForDisplay(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        val metaParts = buildList {
+            if (post.sticky) add("Sticky")
+            if (post.password.isNotBlank()) add("Password protected")
+            if (post.status == "future" && post.dateGmt != null) {
+                add("Scheduled: ${PostSettingsDraft.formatUtc(post.dateGmt)} UTC")
+            }
+            if (post.slug.isNotBlank()) add("/${post.slug}")
+        }
+        if (metaParts.isNotEmpty()) {
+            Text(
+                metaParts.joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (post.excerpt.isNotBlank()) {
+            Text(
+                post.excerpt.asText(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         HorizontalDivider()
         Text(post.preview.asText().ifBlank { "This post has no content." }, style = MaterialTheme.typography.bodyLarge)
-    }
-}
-
-@Composable
-private fun EditScreen(post: Post?, busy: Boolean, back: () -> Unit, save: (String, String, Boolean) -> Unit) {
-    val initialTitle = post?.title.orEmpty()
-    val initialBody = post?.body.orEmpty()
-    var draft by rememberSaveable(post?.id, stateSaver = postEditDraftSaver(post?.id)) {
-        mutableStateOf(PostEditDraft(initialTitle, initialBody))
-    }
-    val leave = {
-        if (!busy) {
-            if (draft.title != initialTitle || draft.body != initialBody) {
-                draft = draft.copy(confirmDiscard = true)
-            } else {
-                back()
-            }
-        }
-    }
-    val allowPublish = post == null || post.status == "draft"
-    val canSave = !busy && (draft.title.isNotBlank() || draft.body.isNotBlank())
-    BackHandler(onBack = leave)
-
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        TextButton(leave, enabled = !busy) { Text("Cancel") }
-        Text(
-            if (post == null) "New post" else "Edit post",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-        )
-        OutlinedTextField(
-            draft.title, { draft = draft.copy(title = it) }, Modifier.fillMaxWidth(),
-            label = { Text("Title") }, singleLine = true, enabled = !busy,
-        )
-        OutlinedTextField(
-            draft.body, { draft = draft.copy(body = it) }, Modifier.fillMaxWidth(),
-            label = { Text("Content") },
-            supportingText = { Text("Plain text or HTML. Existing blocks appear as HTML markup.") },
-            minLines = 6, enabled = !busy,
-        )
-        Button({ save(draft.title, draft.body, false) }, Modifier.fillMaxWidth(), enabled = canSave) {
-            Text(when {
-                post?.status == "publish" -> "Update published post"
-                allowPublish -> "Save draft"
-                else -> "Save changes"
-            })
-        }
-        if (allowPublish) {
-            FilledTonalButton({ draft = draft.copy(confirmPublish = true) }, Modifier.fillMaxWidth(), enabled = canSave) {
-                Text("Publish…")
-            }
-        }
-    }
-    if (draft.confirmDiscard) {
-        AlertDialog(
-            onDismissRequest = { draft = draft.copy(confirmDiscard = false) },
-            title = { Text("Discard unsaved changes?") },
-            confirmButton = {
-                TextButton({ draft = draft.copy(confirmDiscard = false); back() }) { Text("Discard") }
-            },
-            dismissButton = { TextButton({ draft = draft.copy(confirmDiscard = false) }) { Text("Keep editing") } },
-        )
-    }
-    if (draft.confirmPublish) {
-        AlertDialog(
-            onDismissRequest = { draft = draft.copy(confirmPublish = false) },
-            title = { Text("Publish this post?") },
-            text = { Text("The post will be published immediately on this site.") },
-            confirmButton = {
-                TextButton({
-                    draft = draft.copy(confirmPublish = false)
-                    save(draft.title, draft.body, true)
-                }) { Text("Publish") }
-            },
-            dismissButton = { TextButton({ draft = draft.copy(confirmPublish = false) }) { Text("Cancel") } },
-        )
     }
 }
 
