@@ -215,6 +215,7 @@ internal fun WordPressApp(
                             Screen.AccountSettings -> AccountSettingsScreen(state, posting)
                             Screen.AppSettings -> AppSettingsScreen(posting.appearance, posting::changeAppearance)
                             Screen.Posts -> PostsScreen(state, posting, openNotifications)
+                            Screen.Media -> MediaLibraryScreen(posting.mediaLibrary, posting::back)
                             Screen.Reconnect -> ReconnectScreen(state.reconnectWordPressCom) {
                                 posting.reconnect()
                                 if (state.reconnectWordPressCom) openWordPressComSignIn()
@@ -397,6 +398,7 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel, openNoti
             }
             FlowRow(Modifier.fillMaxWidth()) {
                 TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
+                TextButton(posting::openMedia, enabled = !state.busy) { Text(stringResource(R.string.media_library)) }
                 TextButton(posting::openStats, enabled = !state.busy) { Text(stringResource(R.string.stats_title)) }
                 if (state.site?.wordpressComId != null) {
                     TextButton(posting::showSites, enabled = !state.busy) { Text("Switch site") }
@@ -467,7 +469,7 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
             )
         }
         HorizontalDivider()
-        Text(post.preview.asText().ifBlank { "This post has no content." }, style = MaterialTheme.typography.bodyLarge)
+        PostContent(post.preview)
     }
 }
 

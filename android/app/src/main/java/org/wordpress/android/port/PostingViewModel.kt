@@ -16,7 +16,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import org.json.JSONException
 
-enum class Screen { Connect, Sites, Dashboard, SiteSettings, Me, AccountSettings, AppSettings, Posts, Preview, Edit, Stats, Reconnect }
+enum class Screen { Connect, Sites, Dashboard, SiteSettings, Me, AccountSettings, AppSettings, Posts, Preview, Edit, Stats, Reconnect, Media }
 
 private val DemoSite = SiteSummary("demo", "Demo site")
 
@@ -56,6 +56,7 @@ class PostingViewModel internal constructor(
     )
 
     private val demo = DemoPosts(application.getSharedPreferences("demo", 0))
+    private val demoMedia = DemoMedia()
     private val appPreferences = application.getSharedPreferences("app_settings", 0)
     private val wordPressComSession = WordPressComSessionStore(application)
     private val sessions = SiteSessions()
@@ -67,6 +68,7 @@ class PostingViewModel internal constructor(
     private var savedSelfHostedId: String? = null
     private var restoredConnections = false
     private var activeWork: Job? = null
+    internal val mediaLibrary = MediaLibraryViewModel(viewModelScope)
     internal var statsSource: StatsSource? = null
         private set
 
@@ -372,6 +374,17 @@ class PostingViewModel internal constructor(
         loadPosts()
     }
 
+    fun openMedia() {
+        if (state.screen != Screen.Posts || state.busy) return
+        val media = when (val posts = activeSession?.posts) {
+            is WordPressPosts -> posts.mediaRepository()
+            is DemoPosts -> demoMedia
+            else -> return
+        }
+        state = state.copy(screen = Screen.Media, error = null)
+        mediaLibrary.open(media)
+    }
+
     fun reconnect() {
         if (state.screen == Screen.Reconnect && !state.busy) showConnect()
     }
@@ -506,6 +519,12 @@ class PostingViewModel internal constructor(
                 error = null,
             )
             Screen.Preview -> state.copy(screen = Screen.Posts, current = null, error = null)
+            Screen.Media -> {
+                if (mediaLibrary.back()) state else {
+                    mediaLibrary.close()
+                    state.copy(screen = Screen.Posts)
+                }
+            }
             Screen.Connect -> if (state.waitingForWordPressCom) {
                 cancelWordPressCom()
                 state

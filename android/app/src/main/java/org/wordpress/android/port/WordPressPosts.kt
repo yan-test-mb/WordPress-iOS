@@ -81,6 +81,9 @@ class WordPressPosts private constructor(
         return parseAccount(JSONObject(request("users/me", "context" to "edit", body = body).body))
     }
 
+    internal fun mediaRepository(): MediaRepository =
+        WordPressMedia(client, authorization, wordpressComId != null, ::siteEndpoint)
+
     override fun list(page: Int): PostPage {
         var status = listStatus
         val response = try {
@@ -180,13 +183,11 @@ class WordPressPosts private constructor(
         ).body))
     }
 
+    private fun siteEndpoint(route: String): HttpUrl =
+        wordpressComId?.let { root.resolve("wp/v2/sites/$it/$route")!! } ?: endpoint(root, route)
+
     private fun request(route: String?, vararg query: Pair<String, String>, body: JSONObject? = null): Reply {
-        val endpoint = when {
-            route == null -> root
-            wordpressComId != null -> root.resolve("wp/v2/sites/$wordpressComId/$route")!!
-            else -> endpoint(root, route)
-        }
-        val url = endpoint.newBuilder().apply {
+        val url = (if (route == null) root else siteEndpoint(route)).newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
         val request = Request.Builder()
