@@ -1,6 +1,7 @@
 package org.wordpress.android.port
 
 import android.content.SharedPreferences
+import java.time.Instant
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -12,6 +13,7 @@ data class Post(
     val preview: String = body,
     val displayTitle: String = title,
     val isEditable: Boolean = true,
+    val dateGmt: Instant? = null,
 )
 
 data class PostPage(val posts: List<Post>, val hasMore: Boolean = false)

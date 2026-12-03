@@ -1,6 +1,8 @@
 package org.wordpress.android.port
 
 import java.io.IOException
+import java.time.Instant
+import java.time.format.DateTimeParseException
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -43,7 +45,10 @@ class WordPressPosts private constructor(
         if (title != previous?.title) params.put("title", title)
         if (body != previous?.body) params.put("content", body)
         if (status != null || previous == null) params.put("status", status ?: "draft")
-        if (status == "publish") params.put("date_gmt", JSONObject.NULL)
+        val dateGmt = previous?.dateGmt
+        if (status == "publish" && (dateGmt == null || dateGmt.isAfter(Instant.now()))) {
+            params.put("date_gmt", JSONObject.NULL)
+        }
         if (previous != null && params.length() == 0) return open(previous.id)
         return parsePost(JSONObject(request(
             if (previous == null) "posts" else "posts/${previous.id}",
@@ -136,7 +141,14 @@ class WordPressPosts private constructor(
                 preview = content.getString("rendered"),
                 displayTitle = title.getString("rendered"),
                 isEditable = isEditable,
+                dateGmt = if (data.isNull("date_gmt")) null else parseDateGmt(data.getString("date_gmt")),
             )
+        }
+
+        private fun parseDateGmt(value: String): Instant? = try {
+            Instant.parse(value.removeSuffix("Z") + "Z")
+        } catch (_: DateTimeParseException) {
+            null
         }
     }
 }

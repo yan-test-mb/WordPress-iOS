@@ -117,6 +117,39 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun publishingPreservesPastDateButResetsFutureAndFloatingDates() {
+        val writes = mutableListOf<JSONObject>()
+        val fixtures = listOf("2000-01-01T12:00:00", "2999-01-01T12:00:00", JSONObject.NULL)
+        var currentDate: Any = fixtures.first()
+        val transport = transport { request ->
+            if (request.method == "POST") {
+                val buffer = Buffer()
+                checkNotNull(request.body).writeTo(buffer)
+                writes += JSONObject(buffer.readUtf8())
+            }
+            val response = if (request.url.encodedPath.endsWith("/users/me")) {
+                """{"id":1}"""
+            } else {
+                JSONObject(draft).put("date_gmt", currentDate).toString()
+            }
+            reply(request, 200, response)
+        }
+        val posts = WordPressPosts.connect("https://example.org", "writer", "token", transport)
+        for (date in fixtures) {
+            currentDate = date
+            val previous = posts.open(7)
+            posts.save(previous, previous.title, previous.body, "publish")
+        }
+
+        assertEquals(listOf("publish", "publish", "publish"), writes.map { it.getString("status") })
+        assertFalse(writes[0].has("date_gmt"))
+        for (params in writes.drop(1)) {
+            assertTrue(params.has("date_gmt"))
+            assertTrue(params.isNull("date_gmt"))
+        }
+    }
+
+    @Test
     fun editingOnlyTitleDoesNotResendTheOldBodyAndEmptyEditsAreIncluded() {
         val writes = mutableListOf<JSONObject>()
         val transport = transport { request ->
