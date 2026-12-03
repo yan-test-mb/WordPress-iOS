@@ -1,11 +1,14 @@
 package org.wordpress.android.port
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -14,6 +17,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -212,6 +217,31 @@ class RevokedCredentialsUiTest {
     }
 
     @Test
+    fun openingReaderKeepsTheConnectionDraft() {
+        val restoration = StateRestorationTester(compose)
+        setUpSelfHostedApp(restoration)
+        compose.onNodeWithText("Enter your existing site address").performScrollTo().performClick()
+        enterSiteAddress("https://example.org")
+        waitFor("Application password")
+        field("Username").performTextReplacement("test-user")
+        field("Application password").performTextReplacement("not-a-real-password")
+        compose.activityRule.scenario.onActivity { activity ->
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(WindowInsetsCompat.Type.ime())
+        }
+
+        compose.onNodeWithText("Reader").performClick()
+        waitFor("Back")
+        compose.onNodeWithText("Back").performClick()
+
+        compose.onNodeWithText("https://example.org").assertExists()
+        compose.onNode(hasSetTextAction() and hasText("test-user")).assertExists()
+        compose.onNodeWithText("Connect").assertIsEnabled()
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Connect").assertIsNotEnabled()
+    }
+
+    @Test
     fun refreshAfterRevocationShowsReconnectAndAcceptsAReplacementPassword() {
         setUpSelfHostedApp()
         connect("oldpassword")
@@ -264,7 +294,7 @@ class RevokedCredentialsUiTest {
         compose.onNodeWithText("Reconnect").performScrollTo().assertIsDisplayed()
     }
 
-    private fun setUpSelfHostedApp() {
+    private fun setUpSelfHostedApp(restoration: StateRestorationTester? = null) {
         val activity = compose.activity
         val factory = viewModelFactory {
             initializer {
@@ -277,9 +307,10 @@ class RevokedCredentialsUiTest {
         }
         val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
         val reader = ViewModelProvider(activity)[ReaderViewModel::class]
-        compose.setContent {
+        val content: @Composable () -> Unit = {
             WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class], reader, notifications) {}
         }
+        if (restoration == null) compose.setContent(content) else restoration.setContent(content)
     }
 
     @Test

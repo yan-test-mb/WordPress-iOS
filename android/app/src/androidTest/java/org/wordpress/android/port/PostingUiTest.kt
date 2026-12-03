@@ -119,27 +119,6 @@ class PostingUiTest {
     }
 
     @Test
-    fun openingReaderKeepsTheConnectionDraft() {
-        click("Enter your existing site address")
-        field("Site address").performTextReplacement("https://example.invalid")
-        click("Continue", scroll = true)
-        field("Username").performTextReplacement("test-user")
-        field("Application password").performTextReplacement("not-a-real-password")
-        hideKeyboard()
-
-        click("Reader")
-        waitFor("Back")
-        click("Back")
-
-        node("https://example.invalid").assertExists()
-        compose.onNode(hasSetTextAction() and hasText("test-user")).assertExists()
-        node("Connect").assertIsEnabled()
-
-        compose.activityRule.scenario.recreate()
-        node("Connect").assertIsNotEnabled()
-    }
-
-    @Test
     fun openingTagsClearsTheLikedGateAndClosingTagsSelectsDiscover() {
         click("Reader")
         click("Liked", scroll = true)
