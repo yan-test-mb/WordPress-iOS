@@ -33,15 +33,16 @@ class MediaBulkUiTest {
         compose.waitUntil(5_000) { library.state.items.size == 4 && !library.state.busy }
 
         compose.onNodeWithText("Site photos").performTouchInput { longClick() }
-        compose.onNodeWithText("1 item selected").assertIsDisplayed()
+        compose.onNodeWithText("1 Image Selected").assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Select").performClick()
+        compose.onNodeWithText("Select Items").assertIsDisplayed()
         compose.onNodeWithText("Site photos").performClick()
         compose.onNodeWithText("Welcome video").performClick()
-        compose.onNodeWithText("2 items selected").assertIsDisplayed()
+        compose.onNodeWithText("2 Items Selected").assertIsDisplayed()
         compose.onNodeWithText("Share").assertIsEnabled()
         compose.onNodeWithText("Delete").performClick()
-        compose.onNodeWithText("Permanently delete 2 selected items?").assertIsDisplayed()
+        compose.onNodeWithText("Are you sure you want to permanently delete these items?").assertIsDisplayed()
         compose.onAllNodesWithText("Delete").filterToOne(hasAnyAncestor(isDialog())).performClick()
         compose.waitUntil(5_000) { !library.state.busy && library.state.items.size == 2 }
         compose.onNodeWithText("Site photos").assertDoesNotExist()

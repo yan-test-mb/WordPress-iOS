@@ -117,31 +117,10 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             if (state.selecting) {
-                val count = state.selection.size
                 TextButton(onClick = {
                     shareFailed = false
                     library.cancelSelection()
                 }, enabled = !state.busy && !sharing) { Text(stringResource(R.string.media_cancel)) }
-                Text(pluralStringResource(R.plurals.media_selected_count, count, count))
-                TextButton(onClick = {
-                    sharing = true
-                    shareFailed = false
-                    val items = state.items.filter { it.id in state.selection }
-                    scope.launch {
-                        try {
-                            context.startActivity(Intent.createChooser(MediaShare.prepare(context, items), null))
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (_: Exception) {
-                            shareFailed = true
-                        } finally {
-                            sharing = false
-                        }
-                    }
-                }, enabled = count > 0 && !state.busy && !sharing) { Text(stringResource(R.string.media_share)) }
-                TextButton(onClick = { confirmBulkDelete = true }, enabled = count > 0 && !state.busy && !sharing) {
-                    Text(stringResource(R.string.media_delete), color = MaterialTheme.colorScheme.error)
-                }
             } else {
                 TextButton(back, enabled = !state.busy) {
                     Text(stringResource(if (selected == null) R.string.media_back_posts else R.string.media_back_library))
@@ -175,7 +154,44 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
             else -> null
         }
         if (selected == null) {
-            MediaGrid(state, library, status, sharing)
+            Box(Modifier.weight(1f)) { MediaGrid(state, library, status, sharing) }
+            if (state.selecting) {
+                val items = state.items.filter { it.id in state.selection }
+                val count = items.size
+                val enabled = count > 0 && !state.busy && !sharing
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { confirmBulkDelete = true }, enabled = enabled) {
+                        Text(stringResource(R.string.media_delete))
+                    }
+                    Text(
+                        if (count == 0) stringResource(R.string.media_select_items)
+                        else pluralStringResource(
+                            if (items.all { it.kind == MediaKind.Image }) R.plurals.media_selected_images
+                            else R.plurals.media_selected_count,
+                            count, count,
+                        ),
+                    )
+                    TextButton(onClick = {
+                        sharing = true
+                        shareFailed = false
+                        scope.launch {
+                            try {
+                                context.startActivity(Intent.createChooser(MediaShare.prepare(context, items), null))
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (_: Exception) {
+                                shareFailed = true
+                            } finally {
+                                sharing = false
+                            }
+                        }
+                    }, enabled = enabled) { Text(stringResource(R.string.media_share)) }
+                }
+            }
         } else {
             if (status != null) {
                 MediaStatus(status, state.error != null, Modifier.padding(horizontal = 20.dp))
@@ -197,7 +213,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
         AlertDialog(
             onDismissRequest = { confirmBulkDelete = false },
             title = { Text(stringResource(R.string.media_delete_title)) },
-            text = { Text(pluralStringResource(R.plurals.media_bulk_delete_confirmation, count, count)) },
+            text = { Text(stringResource(if (count == 1) R.string.media_delete_confirmation else R.string.media_bulk_delete_confirmation)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmBulkDelete = false
@@ -266,12 +282,14 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, 
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.headlineMedium,
                     )
-                    TextButton(library::refresh, enabled = !state.busy && !state.selecting) {
-                        Text(stringResource(R.string.media_refresh))
+                    if (!state.selecting) {
+                        TextButton(library::refresh, enabled = !state.busy) {
+                            Text(stringResource(R.string.media_refresh))
+                        }
                     }
                 }
             }
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            if (!state.selecting) item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(filterScroll),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -281,7 +299,7 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, 
                             selected = state.filter == kind,
                             onClick = { library.filter(kind) },
                             label = { Text(stringResource(kind.labelRes())) },
-                            enabled = !state.busy && !state.selecting,
+                            enabled = !state.busy,
                         )
                     }
                 }
