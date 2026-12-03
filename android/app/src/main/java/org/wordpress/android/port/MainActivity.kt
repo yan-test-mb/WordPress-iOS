@@ -883,9 +883,15 @@ private fun PostsScreen(
                     }
                 }
                 when {
-                    type != null -> {
+                    type != null && search == null -> {
                         CustomPostFilters(state.customPostFilter, state.busy, posting::filterCustomPosts)
-                        TextButton(posting::refresh, enabled = !state.busy) { Text("Refresh") }
+                        FlowRow(Modifier.fillMaxWidth()) {
+                            TextButton(posting::refresh, enabled = !state.busy) { Text("Refresh") }
+                            TextButton(posting::startSearch, enabled = !state.busy) { Text("Search") }
+                            if (posting.customAuthorUserId != null) {
+                                CustomPostAuthorMenu(state.customAuthorId != null, state.busy, posting::filterCustomPostAuthor)
+                            }
+                        }
                         if (posts.isEmpty() && !state.busy && state.error == null) {
                             Text(stringResource(R.string.custom_posts_empty), Modifier.padding(vertical = 18.dp))
                         }
@@ -895,7 +901,8 @@ private fun PostsScreen(
                         if (showResults) {
                             SearchStatus(search, posting::refresh)
                         } else if (state.posts.isEmpty() && !state.busy && state.error == null) {
-                            Text(emptyPostsMessage(state), Modifier.padding(vertical = 18.dp))
+                            val message = if (type == null) emptyPostsMessage(state) else stringResource(R.string.custom_posts_empty)
+                            Text(message, Modifier.padding(vertical = 18.dp))
                         }
                     }
                     else -> {
@@ -1000,18 +1007,33 @@ private fun PostSearchField(search: PostSearch, update: (String) -> Unit, cancel
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) { if (search.query.isEmpty()) focus.requestFocus() }
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val input: @Composable (Modifier) -> Unit = { modifier ->
         OutlinedTextField(
-            search.query, update, Modifier.weight(1f).focusRequester(focus),
+            search.query, update, modifier.focusRequester(focus),
             placeholder = { Text("Search") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
             trailingIcon = if (search.query.isNotEmpty()) {
-                { TextButton({ update("") }) { Text("Clear") } }
+                {
+                    IconButton(onClick = { update("") }) {
+                        Icon(painterResource(R.drawable.ic_clear), stringResource(R.string.clear_post_search))
+                    }
+                }
             } else null,
         )
-        TextButton(cancel) { Text("Cancel") }
+    }
+    val container = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+    if (LocalDensity.current.fontScale > 1f) {
+        Column(container) {
+            input(Modifier.fillMaxWidth())
+            TextButton(cancel, Modifier.align(Alignment.End)) { Text("Cancel") }
+        }
+    } else {
+        Row(container, verticalAlignment = Alignment.CenterVertically) {
+            input(Modifier.weight(1f))
+            TextButton(cancel) { Text("Cancel") }
+        }
     }
 }
 
@@ -1027,6 +1049,28 @@ private fun SearchStatus(search: PostSearch, retry: () -> Unit) {
         }
         search.searched && search.results.isEmpty() -> {
             Text("No posts match \u201c${search.term}\u201d.", Modifier.padding(vertical = 18.dp))
+        }
+    }
+}
+
+@Composable
+private fun CustomPostAuthorMenu(mine: Boolean, busy: Boolean, select: (Boolean) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val everyone = stringResource(R.string.custom_posts_author_everyone)
+    val onlyMine = stringResource(R.string.custom_posts_author_mine)
+    Box {
+        TextButton({ expanded = true }, enabled = !busy) {
+            Text(stringResource(R.string.custom_posts_author_filter, if (mine) onlyMine else everyone))
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text(everyone) }, onClick = {
+                expanded = false
+                select(false)
+            })
+            DropdownMenuItem(text = { Text(onlyMine) }, onClick = {
+                expanded = false
+                select(true)
+            })
         }
     }
 }

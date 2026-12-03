@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,9 +36,10 @@ data class PostSearch(
     val loading: Boolean = false,
     val searched: Boolean = false,
     val error: String? = null,
+    val minLength: Int = SEARCH_MIN_LENGTH,
 ) {
     val term: String get() = query.trim()
-    val active: Boolean get() = term.length >= SEARCH_MIN_LENGTH
+    val active: Boolean get() = term.length >= minLength
 }
 
 data class PostingState(
@@ -71,6 +73,7 @@ data class PostingState(
     val customPostTypes: List<CustomPostType> = emptyList(),
     val customPostType: CustomPostType? = null,
     val customPostFilter: CustomPostFilter = CustomPostFilter.All,
+    val customAuthorId: Long? = null,
     val canCreateCustomPost: Boolean = false,
     val customPostSaveNotice: Int? = null,
 ) {
@@ -120,9 +123,13 @@ class PostingViewModel internal constructor(
     private val demoMedia = DemoMedia()
     private val appPreferences = application.getSharedPreferences("app_settings", 0)
     private val customPostCreations = application.getSharedPreferences("custom-post-creations", 0)
+    private val customPostAuthors = application.getSharedPreferences("custom-post-authors", 0)
     private val wordPressComSession = WordPressComSessionStore(application)
     private val sessions = SiteSessions()
     private val activeSession get() = sessions[state.site?.id]
+    internal val customAuthorUserId: Long?
+        get() = state.customPostType?.takeIf { it.supports("author") }
+            ?.let { (activeSession?.posts as? WordPressPosts)?.userId }
     internal val postOrganization: PostOrganization?
         get() = if (state.customPostType != null) null else when (val posts = activeSession?.posts) {
             is WordPressPosts -> posts.organization
@@ -787,7 +794,8 @@ class PostingViewModel internal constructor(
 
     private fun changePostList(type: CustomPostType, filter: CustomPostFilter) {
         state = state.copy(
-            customPostType = type, customPostFilter = filter, posts = emptyList(), page = 1,
+            customPostType = type, customPostFilter = filter,
+            customAuthorId = savedCustomAuthor(type, activeSession?.posts), posts = emptyList(), page = 1,
             canCreateCustomPost = activeSession?.customTypesWithCreatePermission?.contains(type.slug) == true,
             hasMore = false, conflict = null, postConflicts = emptyMap(),
             customPostSaveNotice = null,
@@ -795,8 +803,23 @@ class PostingViewModel internal constructor(
         loadPosts()
     }
 
-    private fun Posts.forCurrentType(type: CustomPostType?, filter: CustomPostFilter): Posts =
-        if (type != null && this is WordPressPosts) forType(type, filter) else this
+    private fun savedCustomAuthor(type: CustomPostType?, posts: Posts?): Long? {
+        if (type == null || !type.supports("author") || posts !is WordPressPosts) return null
+        val key = posts.offlineEditsKey ?: return null
+        return posts.userId.takeIf { customPostAuthors.getBoolean(key, false) }
+    }
+
+    internal fun filterCustomPostAuthor(mine: Boolean) {
+        val type = state.customPostType ?: return
+        val userId = customAuthorUserId ?: return
+        val key = activeSession?.posts?.offlineEditsKey ?: return
+        if (state.busy || state.screen != Screen.Posts || (state.customAuthorId == userId) == mine) return
+        customPostAuthors.edit().putBoolean(key, mine).apply()
+        changePostList(type, state.customPostFilter)
+    }
+
+    private fun Posts.forCurrentType(type: CustomPostType?, filter: CustomPostFilter, authorId: Long? = null): Posts =
+        if (type != null && this is WordPressPosts) forType(type, filter, authorId) else this
 
     private fun currentPosts(): Posts? = activeSession?.posts?.forCurrentType(state.customPostType, state.customPostFilter)
 
@@ -908,6 +931,14 @@ class PostingViewModel internal constructor(
         }
     }
 
+    private data class LoadedPosts(
+        val repository: Posts,
+        val page: Int,
+        val result: OfflinePostPage,
+        val zone: ZoneId?,
+        val authorId: Long?,
+    )
+
     fun loadPosts(more: Boolean = false, pulled: Boolean = false, allowOfflineDraftRecovery: Boolean = false) {
         val session = activeSession ?: return
         if (state.busy) return
@@ -930,7 +961,8 @@ class PostingViewModel internal constructor(
                         selfHostedSession.read()?.verifyAccount(posts, selfHostedSession::save) ?: posts
                     else -> posts
                 }
-                val collection = verified.forCurrentType(type, filter)
+                val author = savedCustomAuthor(type, verified)
+                val collection = verified.forCurrentType(type, filter, author)
                 val listed = offline.list(collection, page, cached, allowEmptyOfflineFallback = allowOfflineDraftRecovery)
                 val canCreatePost = listed.page.canCreatePost
                 val (loadedPage, loaded) = if (type == null && more && canCreatePost != null &&
@@ -941,11 +973,10 @@ class PostingViewModel internal constructor(
                 val zone = if (loadedPage == 1 && verified is WordPressPosts &&
                     session.summary.wordpressComId == null && loaded.page.posts.any(Post::isScheduled)
                 ) verified.siteMetadata().timeZone else null
-                Triple(verified, loadedPage to loaded, zone)
+                LoadedPosts(verified, loadedPage, loaded, zone, author)
             },
-            update = { (verified, pageResult, zone) ->
-                val (loadedPage, firstPage) = pageResult
-                val (result, conflicts) = firstPage
+            update = { (verified, loadedPage, loaded, zone, author) ->
+                val (result, conflicts) = loaded
                 val site = session.summary.copy(
                     canCreatePost = result.canCreatePost.takeIf { type == null } ?: session.summary.canCreatePost,
                     timeZone = zone ?: session.summary.timeZone,
@@ -959,7 +990,7 @@ class PostingViewModel internal constructor(
                     summary = site, posts = verified, preferences = verified as? SitePreferences ?: session.preferences,
                     customTypesWithCreatePermission = createPermissions,
                 ))
-                val filtered = result.posts.filter(filter::matches)
+                val filtered = result.posts.filter { filter.matches(it) && it.matchesCustomAuthor(author) }
                 val listed = if (loadedPage > 1) (state.posts + filtered).distinctBy(Post::id) else filtered
                 state = state.copy(
                     site = site,
@@ -967,6 +998,7 @@ class PostingViewModel internal constructor(
                     page = loadedPage,
                     posts = listed,
                     hasMore = result.hasMore,
+                    customAuthorId = author,
                     canCreateCustomPost = type != null && result.canCreatePost == true,
                     postConflicts = state.postConflicts.filterKeys { id ->
                         listed.any { it.id == id && it.hasOfflineChanges }
@@ -977,8 +1009,8 @@ class PostingViewModel internal constructor(
     }
 
     fun startSearch() {
-        if (state.screen == Screen.Posts && activeSession != null && state.search == null && state.customPostType == null) {
-            state = state.copy(search = PostSearch())
+        if (state.screen == Screen.Posts && activeSession != null && state.search == null) {
+            state = state.copy(search = PostSearch(minLength = if (state.customPostType == null) SEARCH_MIN_LENGTH else 1))
         }
     }
 
@@ -991,8 +1023,10 @@ class PostingViewModel internal constructor(
             return
         }
         searchJob?.cancel()
-        state = state.copy(search = PostSearch(query = query))
-        if (term.length >= SEARCH_MIN_LENGTH) runSearch(term, page = 1, delayMs = SEARCH_DELAY_MS)
+        state = state.copy(search = PostSearch(query = query, minLength = search.minLength), refreshing = false)
+        if (term.length >= search.minLength) {
+            runSearch(term, page = 1, delayMs = if (state.customPostType == null) SEARCH_DELAY_MS else 100L)
+        }
     }
 
     fun loadMoreSearchResults() {
@@ -1014,8 +1048,11 @@ class PostingViewModel internal constructor(
         reloadLoadedPages: Boolean = false,
     ) {
         val session = activeSession ?: return
-        val siteId = session.summary.id
-        fun current() = state.search?.takeIf { it.term == term && state.site?.id == siteId }
+        val type = state.customPostType
+        val collection = session.posts.forCurrentType(type, CustomPostFilter.All)
+        fun current() = state.search?.takeIf {
+            it.term == term && state.connectionId == session.connectionId && state.customPostType == type
+        }
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             delay(delayMs)
@@ -1023,9 +1060,9 @@ class PostingViewModel internal constructor(
             try {
                 val (loadedPage, result) = withContext(Dispatchers.IO) {
                     var currentPage = if (reloadLoadedPages) 1 else page
-                    var results = offline.search(session.posts, currentPage, term)
+                    var results = offline.search(collection, currentPage, term)
                     while (currentPage < page && results.hasMore) {
-                        val next = offline.search(session.posts, ++currentPage, term)
+                        val next = offline.search(collection, ++currentPage, term)
                         results = next.copy(posts = (results.posts + next.posts).distinctBy(Post::id))
                     }
                     currentPage to results
@@ -1185,7 +1222,9 @@ class PostingViewModel internal constructor(
     }
 
     private fun updatedPosts(post: Post, previousId: Long): List<Post> {
-        if (!state.customPostFilter.matches(post)) return state.posts.filterNot { it.id == previousId }
+        if (!state.customPostFilter.matches(post) || !post.matchesCustomAuthor(state.customAuthorId)) {
+            return state.posts.filterNot { it.id == previousId }
+        }
         return if (state.posts.any { it.id == previousId }) {
             state.posts.map { if (it.id == previousId) post else it }.distinctBy(Post::id)
         } else {
@@ -1295,6 +1334,7 @@ class PostingViewModel internal constructor(
                 error = null,
                 customPostType = null,
                 customPostFilter = CustomPostFilter.All,
+                customAuthorId = null,
                 canCreateCustomPost = false,
                 customPostSaveNotice = null,
             )
