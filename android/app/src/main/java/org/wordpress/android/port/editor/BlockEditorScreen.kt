@@ -96,7 +96,7 @@ internal fun BlockEditorScreen(
         draft = draft.copy(body = serialized)
     }
 
-    val currentBody = if (draft.codeMode) draft.body else serializeEditorBlocks(blocks)
+    val currentBody = draft.body
     val hasChanges = draft.title != initialTitle ||
         currentBody != initialBody ||
         draft.settings != initialSettings
@@ -209,7 +209,7 @@ internal fun BlockEditorScreen(
                                     history = history.clear()
                                     draft = draft.copy(codeMode = false)
                                 } else {
-                                    draft = draft.copy(body = serializeEditorBlocks(blocks), codeMode = true)
+                                    draft = draft.copy(codeMode = true)
                                 }
                             },
                         )
