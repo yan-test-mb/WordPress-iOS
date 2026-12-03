@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -44,6 +45,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,9 +57,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,7 +142,7 @@ private fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () -
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
                     AppHeader(state)
-                    if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (state.busy && !state.refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
                     state.error?.let {
                         Text(
                             it,
@@ -281,46 +289,103 @@ private fun WordPressComSitesScreen(state: PostingState, posting: PostingViewMod
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-        item {
-            Spacer(Modifier.height(24.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Posts", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                if (state.canCreatePost) {
-                    Button(posting::create, enabled = !state.busy) { Text("New post") }
+    val search = state.search
+    val showResults = search?.active == true
+    PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = posting::refresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+            item {
+                Spacer(Modifier.height(24.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Posts", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    if (state.canCreatePost) {
+                        Button(posting::create, enabled = !state.busy) { Text("New post") }
+                    }
+                }
+                if (search == null) {
+                    Row {
+                        TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
+                        TextButton(posting::startSearch) { Text("Search") }
+                        if (state.isWordPressCom) {
+                            TextButton(posting::leavePosts, enabled = !state.busy) { Text("Sites") }
+                        }
+                        TextButton(posting::disconnect, enabled = !state.busy) {
+                            Text(when {
+                                state.isDemo -> "Exit demo"
+                                state.isWordPressCom -> "Sign out"
+                                else -> "Disconnect"
+                            })
+                        }
+                    }
+                } else {
+                    PostSearchField(search, posting::updateSearch, posting::cancelSearch)
+                }
+                when {
+                    showResults -> SearchStatus(checkNotNull(search), posting::refresh)
+                    state.posts.isEmpty() -> Text("No posts yet. Create a post to get started.", Modifier.padding(vertical = 18.dp))
                 }
             }
-            Row {
-                TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
-                if (state.isWordPressCom) {
-                    TextButton(posting::leavePosts, enabled = !state.busy) { Text("Sites") }
-                }
-                TextButton(posting::disconnect, enabled = !state.busy) {
-                    Text(when {
-                        state.isDemo -> "Exit demo"
-                        state.isWordPressCom -> "Sign out"
-                        else -> "Disconnect"
-                    })
+            items(if (showResults) checkNotNull(search).results else state.posts, key = Post::id) { post ->
+                HorizontalDivider()
+                Column(
+                    Modifier.fillMaxWidth().clickable(enabled = !state.busy) { posting.open(post.id) }.padding(vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(post.titleForDisplay(), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(post.statusLabel(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
             }
-            if (state.posts.isEmpty()) {
-                Text("No posts yet. Create a post to get started.", Modifier.padding(vertical = 18.dp))
+            if (showResults) {
+                if (checkNotNull(search).hasMore) {
+                    item {
+                        TextButton(posting::loadMoreSearchResults, enabled = !search.loading) { Text("Load more results") }
+                    }
+                }
+            } else if (state.hasMore) {
+                item { TextButton({ posting.loadPosts(more = true) }, enabled = !state.busy) { Text("Load more posts") } }
             }
         }
-        items(state.posts, key = Post::id) { post ->
-            HorizontalDivider()
-            Column(
-                Modifier.fillMaxWidth().clickable(enabled = !state.busy) { posting.open(post.id) }.padding(vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(post.titleForDisplay(), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(post.statusLabel(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            }
+    }
+}
+
+@Composable
+private fun PostSearchField(search: PostSearch, update: (String) -> Unit, cancel: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(Unit) { if (search.query.isEmpty()) focus.requestFocus() }
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            search.query, update, Modifier.weight(1f).focusRequester(focus),
+            placeholder = { Text("Search posts") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+            trailingIcon = if (search.query.isNotEmpty()) {
+                { TextButton({ update("") }) { Text("Clear") } }
+            } else null,
+        )
+        TextButton(cancel) { Text("Cancel") }
+    }
+}
+
+@Composable
+private fun SearchStatus(search: PostSearch, retry: () -> Unit) {
+    when {
+        search.error != null -> Column(Modifier.padding(vertical = 12.dp)) {
+            Text(search.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            TextButton(retry, enabled = !search.loading) { Text("Retry") }
         }
-        if (state.hasMore) {
-            item { TextButton({ posting.loadPosts(more = true) }, enabled = !state.busy) { Text("Load more posts") } }
+        search.loading && search.results.isEmpty() -> {
+            Text("Searching…", Modifier.padding(vertical = 18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        search.searched && search.results.isEmpty() -> {
+            Text("No posts match \u201c${search.term}\u201d.", Modifier.padding(vertical = 18.dp))
         }
     }
 }
@@ -368,13 +433,21 @@ private fun EditScreen(post: Post?, busy: Boolean, back: () -> Unit, save: (Stri
     }
     val allowPublish = post == null || post.status == "draft"
     val canSave = !busy && (draft.title.isNotBlank() || draft.body.isNotBlank())
+    var previewing by rememberSaveable(post?.id) { mutableStateOf(false) }
     BackHandler(onBack = leave)
+    if (previewing) {
+        EditorPreview(draft.title, draft.body) { previewing = false }
+        return
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        TextButton(leave, enabled = !busy) { Text("Cancel") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(leave, enabled = !busy) { Text("Cancel") }
+            TextButton({ previewing = true }, enabled = !busy) { Text("Preview") }
+        }
         Text(
             if (post == null) "New post" else "Edit post",
             style = MaterialTheme.typography.headlineMedium,

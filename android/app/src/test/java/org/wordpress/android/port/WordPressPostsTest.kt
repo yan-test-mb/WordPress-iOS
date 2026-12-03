@@ -56,6 +56,27 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun sendsTrimmedSearchTermOnlyWhenSearching() {
+        val requests = mutableListOf<Request>()
+        val transport = transport { request ->
+            requests += request
+            if (request.url.encodedPath.endsWith("/users/me")) reply(request, 200, """{"id":1}""")
+            else reply(request, 200, "[]")
+        }
+        val posts = WordPressPosts.connect("https://example.org", "writer", "token", transport)
+
+        posts.list(1)
+        posts.list(2, "  café & co ")
+        posts.list(1, "   ")
+
+        assertEquals(null, requests[1].url.queryParameter("search"))
+        assertEquals("café & co", requests[2].url.queryParameter("search"))
+        assertEquals("2", requests[2].url.queryParameter("page"))
+        assertEquals("any", requests[2].url.queryParameter("status"))
+        assertEquals(null, requests[3].url.queryParameter("search"))
+    }
+
+    @Test
     fun opensRenderedReadOnlyPostWhenEditContextIsForbidden() {
         for (status in listOf(401, 403)) {
             val contexts = mutableListOf<String?>()

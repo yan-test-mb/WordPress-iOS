@@ -23,8 +23,12 @@ class WordPressPosts private constructor(
 ) : Posts {
     val siteLabel: String get() = root.host
 
-    override fun list(page: Int): PostPage {
-        val response = request("posts", "context" to "view", "status" to listStatus, "per_page" to "20", "page" to page.toString())
+    override fun list(page: Int, search: String): PostPage {
+        val query = listOfNotNull(
+            "context" to "view", "status" to listStatus, "per_page" to "20", "page" to page.toString(),
+            search.trim().takeIf { it.isNotEmpty() }?.let { "search" to it },
+        )
+        val response = request("posts", *query.toTypedArray())
         val data = JSONArray(response.body)
         return PostPage(
             List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },

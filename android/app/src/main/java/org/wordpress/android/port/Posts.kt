@@ -19,7 +19,7 @@ data class Post(
 data class PostPage(val posts: List<Post>, val hasMore: Boolean = false)
 
 interface Posts {
-    fun list(page: Int): PostPage
+    fun list(page: Int, search: String = ""): PostPage
     fun open(id: Long): Post
     fun save(previous: Post?, title: String, body: String, status: String?): Post
 }
@@ -42,7 +42,7 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
         }
     }
 
-    override fun list(page: Int): PostPage = PostPage(all())
+    override fun list(page: Int, search: String): PostPage = PostPage(all().filter { it.matches(search) })
 
     override fun open(id: Long): Post = all().first { it.id == id }
 
@@ -72,4 +72,11 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
         check(edit.commit()) { "Could not save the demo post." }
         return post
     }
+}
+
+private val HTML_TAG = Regex("<[^>]*>")
+
+private fun Post.matches(search: String): Boolean {
+    val term = search.trim()
+    return term.isEmpty() || listOf(title, body).any { it.replace(HTML_TAG, " ").contains(term, ignoreCase = true) }
 }

@@ -10,12 +10,30 @@ import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import org.json.JSONException
 
 enum class Screen { Connect, WordPressComSites, Posts, Preview, Edit }
+
+const val SEARCH_MIN_LENGTH = 2
+private const val SEARCH_DELAY_MS = 400L
+
+data class PostSearch(
+    val query: String = "",
+    val results: List<Post> = emptyList(),
+    val page: Int = 1,
+    val hasMore: Boolean = false,
+    val loading: Boolean = false,
+    val searched: Boolean = false,
+    val error: String? = null,
+) {
+    val term: String get() = query.trim()
+    val active: Boolean get() = term.length >= SEARCH_MIN_LENGTH
+}
 
 data class PostingState(
     val screen: Screen = Screen.Connect,
@@ -31,6 +49,8 @@ data class PostingState(
     val page: Int = 1,
     val hasMore: Boolean = false,
     val busy: Boolean = false,
+    val refreshing: Boolean = false,
+    val search: PostSearch? = null,
     val error: String? = null,
 )
 
@@ -41,6 +61,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     )
     private val session = WordPressComSessionStore(application)
     private var repository: Posts? = null
+    private var searchJob: Job? = null
 
     val wordPressComConfigured: Boolean get() = wordPressCom.isConfigured
 
@@ -181,13 +202,26 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun leaveSession() {
+        searchJob?.cancel()
         repository = null
         state = PostingState()
     }
 
-    fun loadPosts(more: Boolean = false) {
+    fun refresh() {
+        if (state.busy || state.screen != Screen.Posts) return
+        val search = state.search
+        if (search != null) {
+            if (search.active) runSearch(search.term, page = 1, delayMs = 0, pulled = true)
+        } else {
+            loadPosts(pulled = true)
+        }
+    }
+
+    fun loadPosts(more: Boolean = false, pulled: Boolean = false) {
         val posts = repository ?: return
+        if (state.busy) return
         val page = if (more) state.page + 1 else 1
+        state = state.copy(refreshing = pulled)
         work(
             load = { posts.list(page) },
             update = { result ->
@@ -198,6 +232,64 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
                 )
             },
         )
+    }
+
+    fun startSearch() {
+        if (state.screen == Screen.Posts && repository != null && state.search == null) {
+            state = state.copy(search = PostSearch())
+        }
+    }
+
+    fun updateSearch(query: String) {
+        val search = state.search ?: return
+        if (query == search.query) return
+        val term = query.trim()
+        if (term == search.term) {
+            state = state.copy(search = search.copy(query = query))
+            return
+        }
+        searchJob?.cancel()
+        state = state.copy(search = PostSearch(query = query))
+        if (term.length >= SEARCH_MIN_LENGTH) runSearch(term, page = 1, delayMs = SEARCH_DELAY_MS)
+    }
+
+    fun loadMoreSearchResults() {
+        val search = state.search ?: return
+        if (search.active && search.hasMore && !search.loading) runSearch(search.term, search.page + 1, delayMs = 0)
+    }
+
+    fun cancelSearch() {
+        searchJob?.cancel()
+        searchJob = null
+        state = state.copy(search = null, refreshing = false)
+    }
+
+    private fun runSearch(term: String, page: Int, delayMs: Long, pulled: Boolean = false) {
+        val posts = repository ?: return
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(delayMs)
+            state.search?.let { state = state.copy(search = it.copy(loading = true, error = null), refreshing = pulled) }
+            try {
+                val result = withContext(Dispatchers.IO) { posts.list(page, term) }
+                val search = state.search?.takeIf { it.term == term } ?: return@launch
+                state = state.copy(search = search.copy(
+                    results = if (page > 1) (search.results + result.posts).distinctBy(Post::id) else result.posts,
+                    page = page,
+                    hasMore = result.hasMore,
+                    loading = false,
+                    searched = true,
+                ))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                state.search?.takeIf { it.term == term }?.let {
+                    state = state.copy(search = it.copy(loading = false, error = errorMessage(error)))
+                }
+            } finally {
+                if (state.search?.term == term) state = state.copy(refreshing = false)
+            }
+        }
     }
 
     fun open(id: Long) {
@@ -250,7 +342,12 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     listOf(saved) + state.posts
                 }
-                state = state.copy(screen = Screen.Preview, current = saved, posts = updated, demoCreationToken = null)
+                val search = state.search?.let { search ->
+                    search.copy(results = search.results.map { if (it.id == saved.id) saved else it })
+                }
+                state = state.copy(
+                    screen = Screen.Preview, current = saved, posts = updated, search = search, demoCreationToken = null,
+                )
             },
         )
     }
@@ -265,7 +362,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
             )
             Screen.Preview -> state.copy(screen = Screen.Posts, current = null, error = null)
             Screen.Posts -> {
-                leavePosts()
+                if (state.search != null) cancelSearch() else leavePosts()
                 state
             }
             Screen.Connect, Screen.WordPressComSites -> state
@@ -274,6 +371,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
 
     fun leavePosts() {
         if (state.busy) return
+        searchJob?.cancel()
         repository = null
         state = if (state.isWordPressCom) PostingState(
             screen = Screen.WordPressComSites,
@@ -292,15 +390,17 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
                 throw error
             } catch (error: Exception) {
                 onFailure()
-                state = state.copy(error = when (error) {
-                    is IllegalArgumentException, is WordPressRequestException, is WordPressComAuthException -> error.message
-                    is JSONException -> "The site returned an unexpected WordPress response."
-                    is IOException -> "Couldn't connect to the site. Check the address and connection."
-                    else -> "Something went wrong. Try again."
-                })
+                state = state.copy(error = errorMessage(error))
             } finally {
-                state = state.copy(busy = false)
+                state = state.copy(busy = false, refreshing = false)
             }
         }
+    }
+
+    private fun errorMessage(error: Exception): String? = when (error) {
+        is IllegalArgumentException, is WordPressRequestException, is WordPressComAuthException -> error.message
+        is JSONException -> "The site returned an unexpected WordPress response."
+        is IOException -> "Couldn't connect to the site. Check the address and connection."
+        else -> "Something went wrong. Try again."
     }
 }
