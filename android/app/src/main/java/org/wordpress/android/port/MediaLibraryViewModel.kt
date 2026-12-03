@@ -97,7 +97,6 @@ internal class MediaLibraryViewModel(
             onSuccess = {
                 state = state.copy(selected = null, items = state.items.filterNot { it.id == item.id })
             },
-            reload = state.hasMore,
         )
     }
 
@@ -117,16 +116,13 @@ internal class MediaLibraryViewModel(
         uploading: Boolean = false,
         action: MediaRepository.() -> T,
         onSuccess: (T) -> Unit,
-        reload: Boolean = false,
     ) {
         val active = repository ?: return
         if (state.busy) return
         state = state.copy(busy = true, uploading = uploading, error = null, uploaded = null)
         scope.launch {
-            var succeeded = false
             try {
                 onSuccess(withContext(io) { active.action() })
-                succeeded = true
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -145,7 +141,6 @@ internal class MediaLibraryViewModel(
             } finally {
                 state = state.copy(busy = false, uploading = false)
             }
-            if (succeeded && reload) refresh()
         }
     }
 }

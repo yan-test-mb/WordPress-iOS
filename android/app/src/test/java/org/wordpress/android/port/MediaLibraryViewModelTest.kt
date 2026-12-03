@@ -75,5 +75,41 @@ class MediaLibraryViewModelTest {
         assertFalse(library.state.hasMore)
     }
 
+    @Test
+    fun deletingAnItemKeepsLoadedPagesAndTheNextPageCursor() {
+        val items = (1L..3).map { id -> MediaItem(id, MediaMetadata("Item $id"), "image-$id.png", "image/png") }
+        val requestedPages = mutableListOf<Int>()
+        val deletedIds = mutableListOf<Long>()
+        val repository = object : MediaRepository by DemoMedia() {
+            override fun list(page: Int, kind: MediaKind?): MediaPage {
+                requestedPages.add(page)
+                return MediaPage(listOf(items[page - 1]), hasMore = page < items.size)
+            }
+
+            override fun delete(id: Long) {
+                deletedIds.add(id)
+            }
+        }
+        val library = viewModel()
+        library.open(repository)
+        library.loadMore()
+        library.select(library.state.items.first())
+
+        library.delete()
+
+        assertEquals(listOf(1L), deletedIds)
+        assertNull(library.state.selected)
+        assertEquals(listOf(items[1]), library.state.items)
+        assertEquals(2, library.state.page)
+        assertTrue(library.state.hasMore)
+        assertEquals(listOf(1, 2), requestedPages)
+
+        library.loadMore()
+
+        assertEquals(listOf(1, 2, 3), requestedPages)
+        assertEquals(items.drop(1), library.state.items)
+        assertFalse(library.state.hasMore)
+    }
+
     private fun viewModel() = MediaLibraryViewModel(CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
 }
