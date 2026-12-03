@@ -148,6 +148,21 @@ class WordPressComStatsTest {
                 runBlocking { source(server).overview() }
             }
             assertEquals(403, error.status)
+            assertFalse(error.credentialsRejected)
+        }
+    }
+
+    @Test
+    fun recognizesRejectedOAuthCredentials() {
+        MockWebServer().use { server ->
+            for ((status, body) in listOf(401 to "{}", 400 to """{"error":"invalid_token"}""")) {
+                server.enqueue(json(body).setResponseCode(status))
+                val error = assertThrows(StatsRequestException::class.java) {
+                    runBlocking { source(server).overview() }
+                }
+                assertEquals(status, error.status)
+                assertTrue(error.credentialsRejected)
+            }
         }
     }
 

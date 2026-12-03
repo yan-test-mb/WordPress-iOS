@@ -151,10 +151,10 @@ private val WordPressDarkColors = darkColorScheme(
 )
 
 @Composable
-private fun WordPressApp(
+internal fun WordPressApp(
     posting: PostingViewModel,
     notifications: NotificationsViewModel,
-    dark: Boolean,
+    dark: Boolean = false,
     openWordPressComSignIn: () -> Unit,
 ) {
     val state = posting.state
@@ -214,7 +214,11 @@ private fun WordPressApp(
                             Screen.AccountSettings -> AccountSettingsScreen(state, posting)
                             Screen.AppSettings -> AppSettingsScreen(posting.appearance, posting::changeAppearance)
                             Screen.Posts -> PostsScreen(state, posting, openNotifications)
-                            Screen.Stats -> StatsScreen(posting.statsSource, posting::back)
+                            Screen.Reconnect -> ReconnectScreen(state.reconnectWordPressCom) {
+                                posting.reconnect()
+                                if (state.reconnectWordPressCom) openWordPressComSignIn()
+                            }
+                            Screen.Stats -> StatsScreen(posting.statsSource, posting::back, posting::reconnectFromStats)
                             Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                             Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
                                 BlockEditorScreen(state.current, state.busy, posting::back, posting::save)
@@ -228,7 +232,7 @@ private fun WordPressApp(
     val handlesBack = when (state.screen) {
         Screen.Connect -> state.sites.isNotEmpty() || state.busy || state.waitingForWordPressCom || state.signedInToWordPressCom
         Screen.Sites -> state.site != null || state.busy
-        Screen.Dashboard, Screen.Edit -> false
+        Screen.Dashboard, Screen.Edit, Screen.Reconnect -> false
         else -> true
     }
     BackHandler(handlesBack || inNotifications) {
@@ -275,7 +279,7 @@ private fun AppHeader(state: PostingState, posting: PostingViewModel, notificati
             } else {
                 TextButton(posting::back, enabled = !state.busy) { Text("Back") }
             }
-            Screen.Preview, Screen.Edit, Screen.Stats -> Unit
+            Screen.Preview, Screen.Edit, Screen.Stats, Screen.Reconnect -> Unit
             else -> TextButton(posting::back, enabled = !state.busy) { Text("Back") }
         }
     }
@@ -339,6 +343,25 @@ private fun ConnectScreen(
             FilledTonalButton(openDemo, Modifier.fillMaxWidth(), enabled = !busy) { Text("Try demo") }
             Text("No account needed. Demo posts are stored on this device.", style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun ReconnectScreen(isWordPressCom: Boolean, reconnect: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text("Reconnect your site", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(
+            if (isWordPressCom) {
+                "WordPress.com no longer accepts this sign-in. Sign in to WordPress.com again to reconnect."
+            } else {
+                "WordPress no longer accepts your application password. Create a new one in your WordPress dashboard under Users → Profile, then reconnect."
+            },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(reconnect, Modifier.fillMaxWidth()) { Text("Reconnect") }
     }
 }
 

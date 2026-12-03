@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import org.json.JSONException
 
-enum class Screen { Connect, Sites, Dashboard, SiteSettings, Me, AccountSettings, AppSettings, Posts, Preview, Edit, Stats }
+enum class Screen { Connect, Sites, Dashboard, SiteSettings, Me, AccountSettings, AppSettings, Posts, Preview, Edit, Stats, Reconnect }
 
 private val DemoSite = SiteSummary("demo", "Demo site")
 
@@ -28,6 +28,7 @@ data class PostingState(
     val hasAccountSettings: Boolean = false,
     val signedInToWordPressCom: Boolean = false,
     val waitingForWordPressCom: Boolean = false,
+    val reconnectWordPressCom: Boolean = false,
     val siteSettings: SiteSettings? = null,
     val account: SiteAccount? = null,
     val posts: List<Post> = emptyList(),
@@ -41,12 +42,20 @@ data class PostingState(
     val isDemo: Boolean get() = site?.id == DemoSite.id
 }
 
-class PostingViewModel(application: Application) : AndroidViewModel(application) {
+class PostingViewModel internal constructor(
+    application: Application,
+    private val wordPressCom: WordPressComOAuth,
+    private val connectToSite: (String, String, String) -> WordPressPosts = { site, username, password ->
+        WordPressPosts.connect(site, username, password)
+    },
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(
+        application,
+        WordPressComOAuth(BuildConfig.WPCOM_CLIENT_ID, BuildConfig.WPCOM_CLIENT_SECRET, BuildConfig.WPCOM_REDIRECT_URI),
+    )
+
     private val demo = DemoPosts(application.getSharedPreferences("demo", 0))
     private val appPreferences = application.getSharedPreferences("app_settings", 0)
-    private val wordPressCom = WordPressComOAuth(
-        BuildConfig.WPCOM_CLIENT_ID, BuildConfig.WPCOM_CLIENT_SECRET, BuildConfig.WPCOM_REDIRECT_URI,
-    )
     private val wordPressComSession = WordPressComSessionStore(application)
     private val sessions = SiteSessions()
     private val activeSession get() = sessions[state.site?.id]
@@ -108,14 +117,11 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun loadWordPressComSites(token: () -> String) = work(
+        reconnectOnRejection = true,
+        wordPressComRequest = true,
         load = {
             val accessToken = token()
-            try {
-                wordPressCom.sites(accessToken).map { SiteSession(it, wordPressCom.posts(it, accessToken)) }
-            } catch (error: WordPressComAuthException) {
-                if (error.status == 401) wordPressComSession.clearToken()
-                throw error
-            }
+            wordPressCom.sites(accessToken).map { SiteSession(it, wordPressCom.posts(it, accessToken)) }
         },
         update = { sites ->
             hasLoadedWordPressComSites = true
@@ -153,7 +159,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
 
     fun connect(site: String, username: String, password: String) = work(
         load = {
-            val posts = WordPressPosts.connect(site, username, password)
+            val posts = connectToSite(site, username, password)
             val metadata = posts.siteMetadata()
             SiteSession(
                 SiteSummary(posts.siteAddress, metadata.title, posts.siteAddress),
@@ -306,6 +312,10 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         loadPosts()
     }
 
+    fun reconnect() {
+        if (state.screen == Screen.Reconnect && !state.busy) showConnect()
+    }
+
     internal fun openStats() {
         if (state.busy || state.screen != Screen.Posts) return
         val siteId = state.site?.wordpressComId
@@ -313,9 +323,9 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
             showStats(if (state.isDemo) DemoStats else null)
         } else {
             work(
-                load = { WordPressComStats(siteId, readWordPressComToken()) },
+                reconnectOnRejection = true,
+                load = { wordPressCom.stats(siteId, readWordPressComToken()) },
                 update = ::showStats,
-                onFailure = { if (!hasWordPressComToken) removeWordPressComSites() },
             )
         }
     }
@@ -329,10 +339,23 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         if (!state.busy) state = state.copy(screen = screen, error = null)
     }
 
+    internal fun reconnectFromStats() {
+        if (state.screen != Screen.Stats || state.site?.wordpressComId == null || state.busy) return
+        state = state.copy(busy = true)
+        viewModelScope.launch {
+            try {
+                showReconnect(wordPressComRejected = true)
+            } finally {
+                state = state.copy(busy = false)
+            }
+        }
+    }
+
     fun loadPosts(more: Boolean = false) {
         val posts = activeSession?.posts ?: return
         val page = if (more) state.page + 1 else 1
         work(
+            reconnectOnRejection = !more,
             load = { posts.list(page) },
             update = { result ->
                 state = state.copy(
@@ -433,10 +456,39 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
                 siteSettings = null,
                 error = null,
             )
+            Screen.Reconnect -> state
         }
     }
 
-    private fun <T> work(load: () -> T, onFailure: () -> Unit = {}, update: (T) -> Unit) {
+    private suspend fun showReconnect(wordPressComRejected: Boolean) {
+        if (wordPressComRejected) {
+            try {
+                withContext(Dispatchers.IO) { wordPressComSession.clearToken() }
+            } catch (error: IOException) {
+                state = state.copy(error = error.message)
+                return
+            }
+            hasLoadedWordPressComSites = false
+            sessions.replaceWordPressCom(emptyList())
+        } else {
+            state.site?.id?.let(sessions::remove)
+        }
+        statsSource = null
+        state = PostingState(
+            screen = Screen.Reconnect,
+            sites = sessions.summaries,
+            signedInToWordPressCom = state.signedInToWordPressCom && !wordPressComRejected,
+            reconnectWordPressCom = wordPressComRejected,
+        )
+    }
+
+    private fun <T> work(
+        load: () -> T,
+        onFailure: () -> Unit = {},
+        reconnectOnRejection: Boolean = false,
+        wordPressComRequest: Boolean = state.site?.wordpressComId != null,
+        update: (T) -> Unit,
+    ) {
         if (state.busy) return
         state = state.copy(busy = true, error = null)
         viewModelScope.launch {
@@ -445,13 +497,22 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                onFailure()
-                state = state.copy(error = when (error) {
-                    is IllegalArgumentException, is WordPressRequestException, is WordPressComAuthException -> error.message
-                    is JSONException -> "The site returned an unexpected WordPress response."
-                    is IOException -> "Couldn't connect to the site. Check the address and connection."
-                    else -> "Something went wrong. Try again."
-                })
+                val credentialsRejected = when (error) {
+                    is WordPressRequestException -> error.credentialsRejected
+                    is WordPressComAuthException -> error.credentialsRejected
+                    else -> false
+                }
+                if (reconnectOnRejection && credentialsRejected) {
+                    showReconnect(wordPressComRequest)
+                } else {
+                    onFailure()
+                    state = state.copy(error = when (error) {
+                        is IllegalArgumentException, is WordPressRequestException, is WordPressComAuthException -> error.message
+                        is JSONException -> "The site returned an unexpected WordPress response."
+                        is IOException -> "Couldn't connect to the site. Check the address and connection."
+                        else -> "Something went wrong. Try again."
+                    })
+                }
             } finally {
                 state = state.copy(busy = false)
             }

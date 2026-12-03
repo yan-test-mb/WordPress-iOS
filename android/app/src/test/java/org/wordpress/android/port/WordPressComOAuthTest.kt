@@ -150,6 +150,22 @@ class WordPressComOAuthTest {
         assertEquals(401, assertThrows(WordPressComAuthException::class.java) { oauth.sites("preview-token") }.status)
     }
 
+    @Test
+    fun distinguishesRejectedTokensFromPermissionErrors() {
+        val site = SiteSummary.wordpressCom(1, "Site", "https://example.org", canEditPosts = false)
+        for ((status, body, rejected) in listOf(
+            Triple(400, """{"error":"invalid_token"}""", true),
+            Triple(401, """{"code":"oauth2_invalid_token"}""", true),
+            Triple(403, """{"code":"unauthorized"}""", false),
+        )) {
+            val oauth = oauth { request -> reply(request, status, body) }
+            val sitesError = assertThrows(WordPressComAuthException::class.java) { oauth.sites("preview-token") }
+            val postsError = assertThrows(WordPressRequestException::class.java) { oauth.posts(site, "preview-token").list(1) }
+            assertEquals(rejected, sitesError.credentialsRejected)
+            assertEquals(rejected, postsError.credentialsRejected)
+        }
+    }
+
     private fun oauth(respond: (Request) -> Response = { error("Unexpected request") }): WordPressComOAuth {
         val client = OkHttpClient.Builder().addInterceptor { respond(it.request()) }.build()
         return WordPressComOAuth("preview-id", "preview-secret", redirect, client)
