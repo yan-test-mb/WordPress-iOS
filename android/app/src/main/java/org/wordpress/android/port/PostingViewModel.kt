@@ -115,7 +115,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         onFailure = ::resetIfSignedOut,
     )
 
-    private fun readWordPressComToken(): String = session.readToken()
+    internal fun readWordPressComToken(): String = session.readToken()
         ?: throw WordPressComAuthException(401)
 
     private fun resetIfSignedOut() {
