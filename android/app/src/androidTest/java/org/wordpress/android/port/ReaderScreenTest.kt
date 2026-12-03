@@ -287,7 +287,7 @@ class ReaderScreenTest {
         val parentScrollY = openRelatedFromBottomOfParent()
         compose.onNodeWithText("Back").performClick()
         waitFor("Parent article")
-        compose.waitUntil(10_000) {
+        compose.waitUntil("parent WebView restores scrollY=$parentScrollY", 10_000) {
             compose.runOnUiThread { currentWebView()?.scrollY == parentScrollY }
         }
     }
@@ -354,39 +354,33 @@ class ReaderScreenTest {
     private fun openRelatedFromBottomOfParent(): Int {
         waitFor("Parent article")
         compose.onNodeWithText("Parent article").performScrollTo().performClick()
+        val parent = compose.runOnIdle { checkNotNull(reader.state.article) }
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        lateinit var relatedLink: UiObject2
-        var previousView: WebView? = null
-        var previousScrollY = 0
+        lateinit var linkBounds: Rect
         var previousLinkBounds: Rect? = null
-        compose.waitUntil(10_000) {
-            val settled = compose.runOnUiThread {
-                val webView = currentWebView() ?: return@runOnUiThread false
-                val y = webView.scrollY
-                val stable = webView === previousView && y == previousScrollY && y > 0
-                previousView = webView
-                previousScrollY = y
-                if (!stable) webView.pageDown(true)
-                stable
-            }
-            val link = if (settled) {
-                device.findObject(By.clickable(true).descContains("Related article"))
-                    ?: device.findObject(By.clickable(true).text("Related article"))
-            } else null
+        var parentScrollY = 0
+        compose.waitUntil("related footer link is visible and the parent scroll position is saved", 10_000) {
+            val link = device.findObject(By.clickable(true).descContains("Related article"))
+                ?: device.findObject(By.clickable(true).text("Related article"))
             val bounds = link?.visibleBounds?.takeUnless { it.isEmpty }
-            val stableLink = bounds != null && bounds == previousLinkBounds
-            previousLinkBounds = bounds
-            if (link != null && stableLink) {
-                relatedLink = link
-                true
-            } else {
-                if (settled && bounds == null) compose.runOnUiThread { currentWebView()?.pageDown(true) }
-                false
+            val savedScrollY = compose.runOnUiThread {
+                val webView = currentWebView() ?: return@runOnUiThread 0
+                if (bounds == null) {
+                    webView.scrollBy(0, webView.height / 2)
+                    return@runOnUiThread 0
+                }
+                webView.scrollY.takeIf { it == reader.articleScroll(parent).first } ?: 0
             }
+            val ready = bounds != null && bounds == previousLinkBounds && savedScrollY > 0
+            previousLinkBounds = bounds
+            if (ready) {
+                linkBounds = checkNotNull(bounds)
+                parentScrollY = savedScrollY
+            }
+            ready
         }
-        val parentScrollY = compose.runOnUiThread { checkNotNull(currentWebView()).scrollY }
-        relatedLink.click()
-        compose.waitUntil(10_000) {
+        assertTrue(device.click(linkBounds.centerX(), linkBounds.centerY()))
+        compose.waitUntil("footer tap opens the related article", 10_000) {
             compose.runOnIdle { reader.state.article?.id == 3L }
         }
         compose.onNodeWithText("Related article").assertIsDisplayed()
