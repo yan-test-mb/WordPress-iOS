@@ -79,6 +79,11 @@ class LocalPostEditsTest {
 
         assertEquals(listOf(created, edited), sync.search(posts, 1, "renamed").posts)
         assertTrue(sync.search(posts, 1, "Original").posts.isEmpty())
+        posts.server[9] = Post(9, "Excerpt only", "Body", excerpt = "Summary keyword", modifiedGmt = Instant.EPOCH)
+        posts.failure = IOException()
+        val excerpted = sync.save(posts, posts.server.getValue(9), "Excerpt only edited", "Body", PostSaveOptions(status = "draft", excerpt = "Summary keyword")).post
+        posts.failure = null
+        assertEquals(listOf(excerpted), sync.search(posts, 1, "keyword").posts.filter { it.id == 9L })
         assertEquals(0, posts.uploads)
     }
 

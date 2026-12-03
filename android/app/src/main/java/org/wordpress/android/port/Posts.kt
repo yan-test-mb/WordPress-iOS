@@ -179,5 +179,5 @@ private val HTML_TAG = Regex("<[^>]*>")
 
 internal fun Post.matchesSearch(search: String): Boolean {
     val term = search.trim()
-    return term.isEmpty() || listOf(title, body).any { it.replace(HTML_TAG, " ").contains(term, ignoreCase = true) }
+    return term.isEmpty() || listOf(title, body, excerpt).any { it.replace(HTML_TAG, " ").contains(term, ignoreCase = true) }
 }
