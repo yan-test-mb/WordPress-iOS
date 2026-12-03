@@ -38,8 +38,8 @@ class NotificationsUiTest {
             val posting = ViewModelProvider(activity)[PostingViewModel::class.java]
             activity.setContentView(ComposeView(activity).apply {
                 setContent {
-                    WordPressComSitesScreen(
-                        PostingState(screen = Screen.WordPressComSites, isWordPressCom = true),
+                    SitesScreen(
+                        PostingState(screen = Screen.Sites, signedInToWordPressCom = true),
                         posting,
                     ) { opened = true }
                 }
@@ -52,19 +52,22 @@ class NotificationsUiTest {
     }
 
     @Test
-    fun typingAnotherReplyDismissesThePreviousConfirmation() {
-        compose.onNodeWithText("Try demo").performScrollTo().performClick()
-        compose.waitUntil("demo posts are ready", 5_000) {
-            compose.onAllNodes(hasText("Notifications") and isEnabled()).fetchSemanticsNodes().size == 1
-        }
-        compose.onNodeWithText("Notifications").performScrollTo().assertIsDisplayed().performClick()
+    fun appHeaderBackReturnsFromDetailToInboxThenPosts() {
         val subject = "Reyansh Pawar commented on My Top 10 Pastry Recipes"
-        compose.waitUntil("notification inbox has loaded", 5_000) {
-            compose.onAllNodes(hasText("Refresh") and isEnabled()).fetchSemanticsNodes().size == 1 &&
-                compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
-        }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(subject))
-        compose.onNodeWithText(subject).assertIsDisplayed().performClick()
+        openDemoNotification(subject)
+
+        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText("Back to posts").assertIsDisplayed()
+        compose.onNodeWithText(subject).assertIsDisplayed()
+        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText("Posts").assertIsDisplayed()
+        compose.onNodeWithText("Back to posts").assertDoesNotExist()
+    }
+
+    @Test
+    fun typingAnotherReplyDismissesThePreviousConfirmation() {
+        val subject = "Reyansh Pawar commented on My Top 10 Pastry Recipes"
+        openDemoNotification(subject)
 
         val replyField = hasSetTextAction() and hasText("Write a reply")
         val composer = compose.onNode(replyField)
@@ -132,10 +135,8 @@ class NotificationsUiTest {
     }
 
     private fun moderateComment(action: String, confirmation: String) {
-        openDemoInbox()
         val subject = "Reyansh Pawar commented on My Top 10 Pastry Recipes"
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(subject))
-        compose.onNodeWithText(subject).performClick()
+        openDemoNotification(subject)
         compose.onNodeWithText(action).performScrollTo().assertIsEnabled().performClick()
         compose.waitUntil("moderation completes", 5_000) {
             compose.onAllNodes(hasText(confirmation)).fetchSemanticsNodes().size == 1
@@ -146,14 +147,25 @@ class NotificationsUiTest {
         compose.onNodeWithText("No notifications in this filter.").assertIsDisplayed()
     }
 
+    private fun openDemoNotification(subject: String) {
+        openDemoInbox()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(subject))
+        compose.onNodeWithText(subject).assertIsDisplayed().performClick()
+    }
+
     private fun openDemoInbox() {
         compose.onNodeWithText("Try demo").performScrollTo().performClick()
+        compose.waitUntil("demo dashboard is ready", 5_000) {
+            compose.onAllNodes(hasText("Posts") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithText("Posts").performClick()
         compose.waitUntil("demo posts are ready", 5_000) {
             compose.onAllNodes(hasText("Notifications") and isEnabled()).fetchSemanticsNodes().size == 1
         }
-        compose.onNodeWithText("Notifications").performScrollTo().performClick()
-        compose.waitUntil("inbox is ready", 5_000) {
-            compose.onAllNodes(hasText("Refresh") and isEnabled()).fetchSemanticsNodes().size == 1
+        compose.onNodeWithText("Notifications").performScrollTo().assertIsDisplayed().performClick()
+        compose.waitUntil("notification inbox has loaded", 5_000) {
+            compose.onAllNodes(hasText("Refresh") and isEnabled()).fetchSemanticsNodes().size == 1 &&
+                compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
         }
     }
 }
