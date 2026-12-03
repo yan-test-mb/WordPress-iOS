@@ -32,6 +32,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -282,6 +283,7 @@ class PostingUiTest {
         field("Content").performScrollTo().performTextReplacement(body)
         compose.activityRule.scenario.recreate()
         compose.onNode(hasSetTextAction() and hasText(body)).assertExists()
+        hideKeyboard()
         node("Save draft").performScrollTo().performTouchInput {
             click()
             advanceEventTime(60)
@@ -310,6 +312,7 @@ class PostingUiTest {
         waitFor("Edit post")
         click("Edit post")
         field("Title").performTextReplacement("Unsaved replacement")
+        field("Title").assertTextContains("Unsaved replacement")
 
         hideKeyboard()
         device.pressBack()
@@ -532,6 +535,7 @@ class PostingUiTest {
     }
 
     private fun withNarrowLargeFontDisplay(test: () -> Unit) {
+        val previousConfig = Configuration(compose.activity.resources.configuration)
         val previousSize = device.executeShellCommand("wm size").lineSequence()
             .firstOrNull { it.startsWith("Override size: ") }
             ?.substringAfter(": ") ?: "reset"
@@ -550,6 +554,12 @@ class PostingUiTest {
                 device.executeShellCommand("settings delete system font_scale")
             } else {
                 device.executeShellCommand("settings put system font_scale $previousFontScale")
+            }
+            compose.waitUntil("original display size and font scale restored", 10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp == previousConfig.screenWidthDp &&
+                    config.screenHeightDp == previousConfig.screenHeightDp &&
+                    config.fontScale == previousConfig.fontScale
             }
         }
     }
@@ -588,7 +598,7 @@ class PostingUiTest {
         waitFor("Publish this post?")
         compose.activityRule.scenario.recreate()
         node("Publish this post?").assertIsDisplayed()
-        device.pressBack()
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
         node("Publish this post?").assertDoesNotExist()
         click("Save draft", scroll = true)
         waitFor("Back to posts")
@@ -605,15 +615,21 @@ class PostingUiTest {
     fun restoringDemoWithNoRetainedViewModelKeepsTheUnsavedEditor() {
         openDemo()
         click("New post")
-        field("Title").performTextReplacement("Unsaved demo title")
+        val title = field("Title")
+        val content = field("Content")
+        title.performTextReplacement("Unsaved demo title")
         enterCodeEditor()
-        field("Content").performTextReplacement("Unsaved demo text")
+        content.performScrollTo().performTextReplacement("Unsaved demo text")
+        title.assertTextContains("Unsaved demo title")
+        content.assertTextContains("Unsaved demo text")
 
         val scenario = compose.activityRule.scenario
         scenario.onActivity { it.viewModelStore.clear() }
         scenario.recreate()
 
-        waitFor("New post")
+        compose.waitUntil("the demo editor is restored", 10_000) {
+            compose.onAllNodes(hasSetTextAction() and hasText("Title")).fetchSemanticsNodes().size == 1
+        }
         compose.onNode(hasSetTextAction() and hasText("Unsaved demo title")).assertExists()
         compose.onNode(hasSetTextAction() and hasText("Unsaved demo text")).assertExists()
         click("Save draft", scroll = true)
@@ -712,14 +728,18 @@ class PostingUiTest {
         compose.activityRule.scenario.onActivity { activity ->
             WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(ime)
         }
-        compose.waitUntil(5_000) {
-            ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.isVisible(ime) == false
+        compose.waitUntil("the activity window has focus and the keyboard is hidden", 5_000) {
+            val activity = compose.activity
+            compose.runOnUiThread {
+                val decor = activity.window.decorView
+                decor.hasWindowFocus() && ViewCompat.getRootWindowInsets(decor)?.isVisible(ime) == false
+            }
         }
     }
 
     private fun enterCodeEditor() {
-        hideKeyboard()
-        click("More")
+        click("More", scroll = true)
+        waitFor("Code Editor")
         click("Code Editor")
     }
 
