@@ -144,5 +144,38 @@ class MediaLibraryViewModelTest {
         assertFalse(library.state.hasMore)
     }
 
+    @Test
+    fun bulkDeletionKeepsFailedItemsSelectedAndAdjustsOffsetForSuccessesOnly() {
+        val demo = DemoMedia()
+        repeat(57) { demo.upload(MediaUpload("item-$it.jpg", "image/jpeg", { byteArrayOf(1).inputStream() })) }
+        val added = mutableListOf<Long>()
+        val media = object : MediaRepository by demo {
+            override fun delete(id: Long) {
+                if (added.isNotEmpty()) throw IOException("offline")
+                demo.delete(id)
+                added.add(id)
+            }
+        }
+        val library = viewModel()
+        library.open(media)
+        library.loadMore()
+        val (first, second) = library.state.items
+        library.startSelection()
+        library.toggleSelection(first)
+        library.toggleSelection(second)
+
+        library.deleteSelection()
+
+        assertEquals(listOf(first.id), added)
+        assertEquals(setOf(second.id), library.state.selection)
+        assertTrue(library.state.selecting)
+        assertEquals(59, library.state.nextOffset)
+        library.loadMore()
+        assertEquals("Site guide", library.state.items.last().label)
+        assertEquals(60, library.state.items.map(MediaItem::id).distinct().size)
+        assertTrue(library.back())
+        assertFalse(library.state.selecting)
+    }
+
     private fun viewModel() = MediaLibraryViewModel(CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
 }

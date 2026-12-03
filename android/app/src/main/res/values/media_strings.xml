@@ -60,6 +60,20 @@
     <string name="media_playback_unavailable">This video can’t be played.</string>
     <string name="media_alt_text">Alt text</string>
     <string name="media_delete">Delete</string>
+    <string name="media_select">Select</string>
+    <string name="media_share">Share</string>
+    <string name="media_sharing">Preparing media to share…</string>
+    <string name="media_share_failed">Unable to share the selected items.</string>
+    <string name="media_select_items">Select Items</string>
+    <plurals name="media_selected_count">
+        <item quantity="one">%d Item Selected</item>
+        <item quantity="other">%d Items Selected</item>
+    </plurals>
+    <plurals name="media_selected_images">
+        <item quantity="one">%d Image Selected</item>
+        <item quantity="other">%d Images Selected</item>
+    </plurals>
+    <string name="media_bulk_delete_confirmation">Are you sure you want to permanently delete these items?</string>
     <string name="media_delete_title">Delete media?</string>
     <string name="media_delete_confirmation">Are you sure you want to permanently delete this item?</string>
     <string name="media_cancel">Cancel</string>
