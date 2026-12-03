@@ -46,6 +46,6 @@ enum class AppAppearance(val label: String) {
     System("System default"), Light("Light"), Dark("Dark");
 
     companion object {
-        fun fromPreference(value: String?): AppAppearance = entries.firstOrNull { it.name == value } ?: System
+        fun fromPreference(value: String?): AppAppearance = entries.firstOrNull { it.name == value } ?: Light
     }
 }

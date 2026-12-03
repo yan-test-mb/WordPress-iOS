@@ -28,9 +28,10 @@ class SiteSessionsTest {
     }
 
     @Test
-    fun appearanceFallsBackToSystemForMissingOrUnknownPreferences() {
-        assertEquals(AppAppearance.System, AppAppearance.fromPreference(null))
-        assertEquals(AppAppearance.System, AppAppearance.fromPreference("unknown"))
+    fun appearancePreservesTheLightDefaultForMissingOrUnknownPreferences() {
+        assertEquals(AppAppearance.Light, AppAppearance.fromPreference(null))
+        assertEquals(AppAppearance.Light, AppAppearance.fromPreference("unknown"))
+        assertEquals(AppAppearance.System, AppAppearance.fromPreference("System"))
         assertEquals(AppAppearance.Dark, AppAppearance.fromPreference("Dark"))
     }
 
