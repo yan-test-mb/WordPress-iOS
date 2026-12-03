@@ -240,13 +240,20 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
 private fun EditScreen(post: Post?, busy: Boolean, back: () -> Unit, save: (String, String, Boolean) -> Unit) {
     val initialTitle = post?.title.orEmpty()
     val initialBody = post?.body.orEmpty()
-    var title by rememberSaveable(post?.id) { mutableStateOf(initialTitle) }
-    var body by rememberSaveable(post?.id) { mutableStateOf(initialBody) }
-    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
-    var confirmPublish by rememberSaveable { mutableStateOf(false) }
-    val leave = { if (!busy) { if (title != initialTitle || body != initialBody) confirmDiscard = true else back() } }
+    var draft by rememberSaveable(post?.id, stateSaver = postEditDraftSaver(post?.id)) {
+        mutableStateOf(PostEditDraft(initialTitle, initialBody))
+    }
+    val leave = {
+        if (!busy) {
+            if (draft.title != initialTitle || draft.body != initialBody) {
+                draft = draft.copy(confirmDiscard = true)
+            } else {
+                back()
+            }
+        }
+    }
     val allowPublish = post == null || post.status == "draft"
-    val canSave = !busy && (title.isNotBlank() || body.isNotBlank())
+    val canSave = !busy && (draft.title.isNotBlank() || draft.body.isNotBlank())
     BackHandler(onBack = leave)
 
     Column(
@@ -260,16 +267,16 @@ private fun EditScreen(post: Post?, busy: Boolean, back: () -> Unit, save: (Stri
             fontWeight = FontWeight.Bold,
         )
         OutlinedTextField(
-            title, { title = it }, Modifier.fillMaxWidth(),
+            draft.title, { draft = draft.copy(title = it) }, Modifier.fillMaxWidth(),
             label = { Text("Title") }, singleLine = true, enabled = !busy,
         )
         OutlinedTextField(
-            body, { body = it }, Modifier.fillMaxWidth(),
+            draft.body, { draft = draft.copy(body = it) }, Modifier.fillMaxWidth(),
             label = { Text("Content") },
             supportingText = { Text("Plain text or HTML. Existing blocks appear as HTML markup.") },
             minLines = 6, enabled = !busy,
         )
-        Button({ save(title, body, false) }, Modifier.fillMaxWidth(), enabled = canSave) {
+        Button({ save(draft.title, draft.body, false) }, Modifier.fillMaxWidth(), enabled = canSave) {
             Text(when {
                 post?.status == "publish" -> "Update published post"
                 allowPublish -> "Save draft"
@@ -277,24 +284,33 @@ private fun EditScreen(post: Post?, busy: Boolean, back: () -> Unit, save: (Stri
             })
         }
         if (allowPublish) {
-            FilledTonalButton({ confirmPublish = true }, Modifier.fillMaxWidth(), enabled = canSave) { Text("Publish…") }
+            FilledTonalButton({ draft = draft.copy(confirmPublish = true) }, Modifier.fillMaxWidth(), enabled = canSave) {
+                Text("Publish…")
+            }
         }
     }
-    if (confirmDiscard) {
+    if (draft.confirmDiscard) {
         AlertDialog(
-            onDismissRequest = { confirmDiscard = false },
+            onDismissRequest = { draft = draft.copy(confirmDiscard = false) },
             title = { Text("Discard unsaved changes?") },
-            confirmButton = { TextButton({ confirmDiscard = false; back() }) { Text("Discard") } },
-            dismissButton = { TextButton({ confirmDiscard = false }) { Text("Keep editing") } },
+            confirmButton = {
+                TextButton({ draft = draft.copy(confirmDiscard = false); back() }) { Text("Discard") }
+            },
+            dismissButton = { TextButton({ draft = draft.copy(confirmDiscard = false) }) { Text("Keep editing") } },
         )
     }
-    if (confirmPublish) {
+    if (draft.confirmPublish) {
         AlertDialog(
-            onDismissRequest = { confirmPublish = false },
+            onDismissRequest = { draft = draft.copy(confirmPublish = false) },
             title = { Text("Publish this post?") },
             text = { Text("The post will be published immediately on this site.") },
-            confirmButton = { TextButton({ confirmPublish = false; save(title, body, true) }) { Text("Publish") } },
-            dismissButton = { TextButton({ confirmPublish = false }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton({
+                    draft = draft.copy(confirmPublish = false)
+                    save(draft.title, draft.body, true)
+                }) { Text("Publish") }
+            },
+            dismissButton = { TextButton({ draft = draft.copy(confirmPublish = false) }) { Text("Cancel") } },
         )
     }
 }
