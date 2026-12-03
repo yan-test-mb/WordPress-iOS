@@ -3,8 +3,11 @@ package org.wordpress.android.port
 import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.compose.foundation.gestures.awaitDragOrCancellation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,11 +37,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.abs
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -98,28 +103,28 @@ internal fun ZoomableImage(
     val swipeDown by rememberUpdatedState(onSwipeDown)
     val dismissGesture = if (onSwipeDown != null && zoom == 1f) {
         Modifier.pointerInput(Unit) {
-            val tracker = VelocityTracker()
-            var distance = 0f
-            var startX = 0f
-            var sidewaysDistance = 0f
-            detectVerticalDragGestures(
-                onDragStart = { start ->
-                    tracker.resetTracking()
-                    distance = 0f
-                    startX = start.x
-                    sidewaysDistance = 0f
-                },
-                onVerticalDrag = { change, amount ->
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val dragStart = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                    if (change.id == down.id) change.consume()
+                } ?: return@awaitEachGesture
+                val tracker = VelocityTracker()
+                tracker.addPosition(down.uptimeMillis, down.position)
+                tracker.addPosition(dragStart.uptimeMillis, dragStart.position)
+                while (true) {
+                    val change = awaitDragOrCancellation(down.id) ?: break
+                    if (change.id != down.id) break
+                    if (change.changedToUpIgnoreConsumed()) {
+                        val travel = change.position - down.position
+                        if (travel.y >= 72.dp.toPx() && travel.y > abs(travel.x) &&
+                            tracker.calculateVelocity().y >= 500.dp.toPx()
+                        ) swipeDown?.invoke()
+                        break
+                    }
                     tracker.addPosition(change.uptimeMillis, change.position)
-                    distance += amount
-                    sidewaysDistance = kotlin.math.abs(change.position.x - startX)
-                },
-                onDragEnd = {
-                    if (distance >= 72.dp.toPx() && distance > sidewaysDistance &&
-                        tracker.calculateVelocity().y >= 500.dp.toPx()
-                    ) swipeDown?.invoke()
-                },
-            )
+                    change.consume()
+                }
+            }
         }
     } else Modifier
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {

@@ -162,6 +162,10 @@ class ReaderScreenTest {
                 centerLeft + Offset(width * 0.1f, height * 0.08f), durationMillis = 120)
         }
         close.assertIsDisplayed()
+        dialog.performTouchInput {
+            swipe(center, center + Offset(-width * 0.40f, width * 0.39f), durationMillis = 100)
+        }
+        close.assertIsDisplayed()
         dialog.performTouchInput { swipe(center, center + Offset(0f, height * 0.3f), durationMillis = 120) }
         close.assertDoesNotExist()
     }
