@@ -346,7 +346,7 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
         Text(post.statusLabel(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         Text(post.titleForDisplay(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         HorizontalDivider()
-        Text(post.preview.asText().ifBlank { "This post has no content." }, style = MaterialTheme.typography.bodyLarge)
+        PostContent(post.preview)
     }
 }
 
