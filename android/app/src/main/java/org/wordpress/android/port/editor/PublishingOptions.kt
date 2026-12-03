@@ -48,6 +48,9 @@ data class PostSettingsDraft(
     val allowComments: Boolean = true,
     val allowPings: Boolean = true,
     val password: String = "",
+    val categoryIds: List<Long> = emptyList(),
+    val tagIds: List<Long> = emptyList(),
+    val authorId: Long? = null,
     val featuredMediaId: Long = 0L,
 ) {
     fun parsedScheduledInstant(): Instant? {
@@ -124,6 +127,9 @@ data class PostSettingsDraft(
                 format = post.format.ifBlank { "standard" },
                 allowComments = post.commentStatus != "closed",
                 allowPings = post.pingStatus != "closed",
+                categoryIds = post.categoryIds,
+                tagIds = post.tagIds,
+                authorId = post.authorId,
                 password = post.password,
                 featuredMediaId = post.featuredMediaId,
             )

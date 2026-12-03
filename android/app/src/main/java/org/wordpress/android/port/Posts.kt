@@ -26,6 +26,10 @@ data class Post(
     val modifiedGmt: Instant? = null,
     val hasOfflineChanges: Boolean = false,
     val siteDate: LocalDateTime? = null,
+    val categoryIds: List<Long> = emptyList(),
+    val tagIds: List<Long> = emptyList(),
+    val authorId: Long? = null,
+    val link: String = "",
     val featuredMediaId: Long = 0L,
 ) {
     val isScheduled: Boolean get() = status == "future"
@@ -49,6 +53,9 @@ data class PostSaveOptions(
     val commentStatus: String? = null,
     val pingStatus: String? = null,
     val password: String? = null,
+    val categoryIds: List<Long>? = null,
+    val tagIds: List<Long>? = null,
+    val authorId: Long? = null,
     val explicitlySticksWithPassword: Boolean = false,
     val featuredMediaId: Long? = null,
 )
@@ -107,6 +114,9 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
                 commentStatus = post.optString("comment_status", "open"),
                 pingStatus = post.optString("ping_status", "open"),
                 password = post.optString("password", ""),
+                categoryIds = post.optJSONArray("categories").ids(),
+                tagIds = post.optJSONArray("tags").ids(),
+                authorId = post.optLong("author").takeIf { it > 0 },
                 featuredMediaId = post.optLong("featured_media", 0L).coerceAtLeast(0L),
             )
         }
@@ -153,6 +163,9 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
             commentStatus = options.commentStatus ?: current?.commentStatus ?: "open",
             pingStatus = options.pingStatus ?: current?.pingStatus ?: "open",
             password = options.password ?: current?.password ?: "",
+            categoryIds = options.categoryIds ?: current?.categoryIds.orEmpty(),
+            tagIds = options.tagIds ?: current?.tagIds.orEmpty(),
+            authorId = options.authorId ?: current?.authorId,
             featuredMediaId = options.featuredMediaId ?: current?.featuredMediaId ?: 0L,
         )
         val saved = JSONArray()
@@ -171,6 +184,10 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
                     .put("comment_status", it.commentStatus)
                     .put("ping_status", it.pingStatus)
                     .put("password", it.password)
+                    .put("categories", JSONArray(it.categoryIds))
+                    .put("tags", JSONArray(it.tagIds))
+                    .put("author", it.authorId)
+
                     .put("featured_media", it.featuredMediaId),
             )
         }
@@ -178,6 +195,29 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
         creationToken?.let { edit.putLong("created:$it", post.id) }
         check(edit.commit()) { "Could not save the demo post." }
         return post
+    }
+
+    internal val organization: PostOrganization = object : PostOrganization {
+        override fun canAssignAuthor(): Boolean = true
+
+        override fun choices(kind: PostChoiceKind): List<PostChoice> {
+            val defaults = when (kind) {
+                PostChoiceKind.Categories -> listOf("Uncategorized", "News")
+                PostChoiceKind.Tags -> listOf("Writing", "Updates")
+                PostChoiceKind.Author -> listOf("Demo Author", "Demo Editor")
+            }.mapIndexed { index, name -> PostChoice(index + 1L, name) }
+            val saved = JSONArray(storage.getString(kind.route, "[]") ?: "[]")
+            return defaults + List(saved.length()) { index -> PostChoice(index + 3L, saved.getString(index)) }
+        }
+
+        override fun add(kind: PostChoiceKind, name: String): PostChoice {
+            require(kind != PostChoiceKind.Author)
+            val choices = choices(kind)
+            choices.firstOrNull { it.name.equals(name, ignoreCase = true) }?.let { return it }
+            val saved = JSONArray(storage.getString(kind.route, "[]") ?: "[]").put(name)
+            check(storage.edit().putString(kind.route, saved.toString()).commit())
+            return PostChoice(choices.size + 1L, name)
+        }
     }
 }
 
