@@ -363,6 +363,10 @@ object GutenbergCodec {
                 EditorBlock.Heading(nextId(), text, level = level.coerceIn(1, 6), originalRaw = raw)
             }
             "core/list" -> {
+                val listTagCount = LIST_CONTAINER_TAG_REGEX.findAll(inner).count()
+                if (listTagCount > 1) {
+                    return EditorBlock.Unsupported(nextId(), fullName, raw)
+                }
                 val ordered = attrs?.optBoolean("ordered", false) == true || inner.trimStart().startsWith("<ol", ignoreCase = true)
                 val items = LIST_ITEM_REGEX.findAll(inner).map { it.groupValues[1].trim() }.toList()
                 EditorBlock.ListBlock(
@@ -373,6 +377,9 @@ object GutenbergCodec {
                 )
             }
             "core/quote" -> {
+                if (hasUnsupportedQuoteChildren(inner)) {
+                    return EditorBlock.Unsupported(nextId(), fullName, raw)
+                }
                 val cite = CITE_REGEX.find(inner)?.groupValues?.get(1).orEmpty()
                 val withoutCite = CITE_REGEX.replace(inner, "")
                 val paragraphs = PARAGRAPH_INNER_REGEX.findAll(withoutCite)
@@ -392,6 +399,10 @@ object GutenbergCodec {
             }
             "core/separator" -> EditorBlock.Separator(nextId(), originalRaw = raw)
             "core/image" -> {
+                val hasExtraAttrs = attrs != null && attrs.keys().asSequence().any { it != "id" }
+                if (hasExtraAttrs || LINK_TAG_REGEX.containsMatchIn(inner)) {
+                    return EditorBlock.Unsupported(nextId(), fullName, raw)
+                }
                 val mediaId = attrs?.optLong("id", 0L)?.takeIf { it > 0L }
                 val src = IMG_SRC_REGEX.find(inner)?.groupValues?.get(1)?.let(::unescapeHtml).orEmpty()
                 val alt = IMG_ALT_REGEX.find(inner)?.groupValues?.get(1)?.let(::unescapeHtml).orEmpty()
@@ -456,12 +467,23 @@ object GutenbergCodec {
         return WHITESPACE_REGEX.replace(unescapeHtml(withoutTags), " ").trim()
     }
 
+    private fun hasUnsupportedQuoteChildren(inner: String): Boolean {
+        val nestedBlocks = OPEN_COMMENT_REGEX.findAll(inner).map { it.groupValues[1] }.toList()
+        if (nestedBlocks.any { it != "paragraph" && it != "core/paragraph" }) return true
+        val withoutKnown = CITE_REGEX.replace(PARAGRAPH_INNER_REGEX.replace(inner, ""), "")
+        val withoutWrapper = BLOCKQUOTE_TAG_REGEX.replace(HTML_COMMENT_REGEX.replace(withoutKnown, ""), "")
+        return HTML_TAG_REGEX.containsMatchIn(withoutWrapper)
+    }
+
     private val OPEN_COMMENT_REGEX = Regex("""<!--\s*wp:([a-z0-9-]+(?:/[a-z0-9-]+)?)(?:\s+(\{[\s\S]*?\}))?\s*(/?)-->""")
     private val SIMPLE_PARAGRAPH_REGEX = Regex("""^<p>([\s\S]*?)</p>$""", RegexOption.IGNORE_CASE)
     private val PARAGRAPH_INNER_REGEX = Regex("""<p(?:\s[^>]*)?>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
     private val HEADING_INNER_REGEX = Regex("""<h([1-6])(?:\s[^>]*)?>([\s\S]*?)</h\1>""", RegexOption.IGNORE_CASE)
+    private val LIST_CONTAINER_TAG_REGEX = Regex("""<(?:ul|ol)(?:\s[^>]*)?>""", RegexOption.IGNORE_CASE)
     private val LIST_ITEM_REGEX = Regex("""<li(?:\s[^>]*)?>([\s\S]*?)</li>""", RegexOption.IGNORE_CASE)
     private val CITE_REGEX = Regex("""<cite(?:\s[^>]*)?>([\s\S]*?)</cite>""", RegexOption.IGNORE_CASE)
+    private val BLOCKQUOTE_TAG_REGEX = Regex("""</?blockquote(?:\s[^>]*)?>""", RegexOption.IGNORE_CASE)
+    private val LINK_TAG_REGEX = Regex("""<a(?:\s[^>]*)?>""", RegexOption.IGNORE_CASE)
     private val CODE_INNER_REGEX = Regex("""<code(?:\s[^>]*)?>([\s\S]*?)</code>""", RegexOption.IGNORE_CASE)
     private val IMG_SRC_REGEX = Regex("""<img\b[^>]*\bsrc="([^"]*)"[^>]*>""", RegexOption.IGNORE_CASE)
     private val IMG_ALT_REGEX = Regex("""<img\b[^>]*\balt="([^"]*)"[^>]*>""", RegexOption.IGNORE_CASE)

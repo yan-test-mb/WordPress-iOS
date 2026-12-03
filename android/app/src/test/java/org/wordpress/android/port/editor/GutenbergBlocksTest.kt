@@ -156,4 +156,30 @@ class GutenbergBlocksTest {
         assertEquals(5, stats.wordCount)
         assertEquals("Hello world".length + "One two three".length, stats.characterCount)
     }
+
+    @Test
+    fun keepsComplexImageNestedListAndRichQuoteAsUnsupportedBlocks() {
+        val linkedImage = """
+            <!-- wp:image {"id":1,"sizeSlug":"large"} -->
+            <figure class="wp-block-image"><a href="https://example.com"><img src="https://example.com/a.jpg" alt=""/></a></figure>
+            <!-- /wp:image -->
+        """.trimIndent()
+        val nestedList = """
+            <!-- wp:list -->
+            <ul><li>Parent<ul><li>Child</li></ul></li></ul>
+            <!-- /wp:list -->
+        """.trimIndent()
+        val richQuote = """
+            <!-- wp:quote -->
+            <blockquote class="wp-block-quote"><!-- wp:heading --><h2>Title</h2><!-- /wp:heading --></blockquote>
+            <!-- /wp:quote -->
+        """.trimIndent()
+
+        val parsed = GutenbergCodec.parse("$linkedImage\n\n$nestedList\n\n$richQuote")
+        assertEquals(3, parsed.size)
+        assertTrue(parsed[0] is EditorBlock.Unsupported)
+        assertTrue(parsed[1] is EditorBlock.Unsupported)
+        assertTrue(parsed[2] is EditorBlock.Unsupported)
+        assertEquals("$linkedImage\n\n$nestedList\n\n$richQuote", GutenbergCodec.serialize(parsed))
+    }
 }
