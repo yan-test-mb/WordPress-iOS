@@ -34,7 +34,7 @@ class WordPressPostsTest {
         val types = JSONObject()
             .put("attachment", entry("Media"))
             .put("page", entry("Pages"))
-            .put("book", entry("Books").put("rest_base", "library"))
+            .put("book", entry("Books").put("rest_base", "library").put("labels", JSONObject("""{"singular_name":"Book"}""")))
             .put("album", entry("Albums").put("rest_namespace", "music/v1"))
             .put("internal", entry("Internal").put("viewable", false))
             .put("hidden", entry("Hidden").put("visibility", JSONObject("""{"show_ui":false}""")))
@@ -56,7 +56,7 @@ class WordPressPostsTest {
         assertEquals(
             listOf(
                 CustomPostType("album", "Albums", "album", "music/v1", setOf("editor")),
-                CustomPostType("book", "Books", "library", "wp/v2", setOf("editor")),
+                CustomPostType("book", "Books", "library", "wp/v2", setOf("editor"), singularName = "Book"),
             ),
             site.customPostTypes(),
         )

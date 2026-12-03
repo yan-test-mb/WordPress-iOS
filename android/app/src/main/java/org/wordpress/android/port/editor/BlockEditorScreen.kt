@@ -562,6 +562,7 @@ internal fun BlockEditorScreen(
         val confirmSettings = draft.settings.copy(status = statusToConfirm)
         PrepublishingDialog(
             settings = confirmSettings,
+            customType = customType,
             onEditSettings = {
                 draft = draft.copy(confirmPublish = false, settings = confirmSettings)
                 publishOverrideStatus = null

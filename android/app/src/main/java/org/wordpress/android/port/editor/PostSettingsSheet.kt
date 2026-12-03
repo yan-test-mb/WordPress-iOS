@@ -27,12 +27,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 import org.wordpress.android.port.CustomPostType
+import org.wordpress.android.port.R
 import org.wordpress.android.port.postSettingsDraftSaver
 import org.wordpress.android.port.supports
 
@@ -226,6 +229,7 @@ internal fun PostSettingsDialog(
 @Composable
 internal fun PrepublishingDialog(
     settings: PostSettingsDraft,
+    customType: CustomPostType?,
     onEditSettings: () -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
@@ -235,7 +239,13 @@ internal fun PrepublishingDialog(
         "future" -> "Schedule this post?"
         "pending" -> "Submit for review?"
         "private" -> "Publish privately?"
-        else -> "Publish this post?"
+        else -> if (customType == null) {
+            "Publish this post?"
+        } else {
+            val name = customType.singularName?.replaceFirstChar { it.lowercase(Locale.getDefault()) }
+                ?: stringResource(R.string.custom_posts_item)
+            stringResource(R.string.custom_posts_publish_confirmation, name)
+        }
     }
     val confirmText = when (settings.status) {
         "future" -> "Schedule"

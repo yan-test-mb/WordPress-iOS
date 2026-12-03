@@ -51,11 +51,13 @@ class CustomPostTypesUiTest {
                 "/wp-json/wp/v2/settings" -> """{"title":"Bookstore"}"""
                 "/wp-json/wp/v2/types" -> """
                     {"book":{"name":"Books","slug":"book","rest_base":"books","rest_namespace":"wp/v2",
+                    "labels":{"singular_name":"Book"},
                     "viewable":true,"visibility":{"show_ui":true},"supports":{"title":true,"editor":true}},
                     "archive":{"name":"Archives","rest_base":"archives","viewable":true,
                     "visibility":{"show_ui":true},"supports":{"title":true,"editor":true}}}
                 """.trimIndent()
                 "/wp-json/wp/v2/posts" -> if (status == "future") "[]" else "[${post(1, "Regular post", "publish")}]"
+                "/wp-json/wp/v2/posts/1" -> post(1, "Regular post", "publish").toString()
                 "/wp-json/wp/v2/archives" -> "[${post(5, "An archived book", "publish")}]"
                 "/wp-json/wp/v2/books" -> if (request.method == "POST") {
                     val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
@@ -95,7 +97,10 @@ class CustomPostTypesUiTest {
         waitFor("Books")
         node("Posts").performClick()
         waitFor("Regular post")
-        node("Regular post").assertIsDisplayed()
+        node("Books").assertDoesNotExist()
+        node("Regular post").assertIsDisplayed().performClick()
+        waitFor("Back to posts")
+        node("Back to posts").performClick()
         node("My Site").performClick()
         waitFor("Books")
         node("Archives").performClick()
@@ -136,18 +141,21 @@ class CustomPostTypesUiTest {
         node("Done").performClick()
         compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("A new book")
         node("Save draft").performScrollTo().performClick()
-        waitFor("Edit item")
-        node("Back to Books").performClick()
+        waitFor("Draft saved.")
+        node("Edit item in Books").assertIsDisplayed()
+        assertEquals("draft", created.get()?.getString("status"))
+        node("Cancel").performClick()
         waitFor("A new book")
+        node("Drafts").assertIsSelected()
         node("A new book").performClick()
         waitFor("Edit item")
         node("Edit item").performClick()
         node("Publish…").performScrollTo().performClick()
-        waitFor("Publish this post?")
+        waitFor("Publish this book?")
         node("Publish").performClick()
-        waitFor("Edit item")
+        waitFor("Post published.")
         assertEquals("publish", created.get()?.getString("status"))
-        node("Back to Books").performClick()
+        node("Drafts").assertIsSelected()
         node("A new book").assertDoesNotExist()
         node("Published").performClick()
         waitFor("A new book")

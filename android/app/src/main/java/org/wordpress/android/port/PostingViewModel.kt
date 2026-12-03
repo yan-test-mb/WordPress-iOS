@@ -49,6 +49,7 @@ data class PostingState(
     val customPostType: CustomPostType? = null,
     val customPostFilter: CustomPostFilter = CustomPostFilter.All,
     val canCreateCustomPost: Boolean = false,
+    val customPostSaveNotice: Int? = null,
 ) {
     val isDemo: Boolean get() = site?.id == DemoSite.id
     internal val canCreateInCurrentList: Boolean
@@ -507,6 +508,7 @@ class PostingViewModel internal constructor(
             customPostType = type, customPostFilter = filter, posts = emptyList(), page = 1,
             canCreateCustomPost = state.customPostType == type && state.canCreateCustomPost,
             hasMore = false, conflict = null, postConflicts = emptyMap(),
+            customPostSaveNotice = null,
         )
         loadPosts()
     }
@@ -639,6 +641,7 @@ class PostingViewModel internal constructor(
                 current = null,
                 demoCreationToken = if (state.isDemo) UUID.randomUUID().toString() else null,
                 error = null,
+                customPostSaveNotice = null,
             )
         }
     }
@@ -674,14 +677,35 @@ class PostingViewModel internal constructor(
                 }
             },
             update = { (saved, conflict) ->
-                showPost(saved, previous?.id ?: saved.id)
-                updateConflict(previous?.id ?: saved.id, saved, conflict)
+                val previousId = previous?.id ?: saved.id
+                val notice = if (state.customPostType != null && conflict == null && !saved.hasOfflineChanges) {
+                    when (saved.status) {
+                        "draft" -> R.string.custom_posts_draft_saved
+                        "publish" -> R.string.custom_posts_published
+                        else -> null
+                    }
+                } else null
+                if (notice == null) {
+                    showPost(saved, previousId)
+                } else {
+                    val keepEditing = saved.status == "draft"
+                    state = state.copy(
+                        screen = if (keepEditing) Screen.Edit else Screen.Posts,
+                        current = saved.takeIf { keepEditing },
+                        posts = updatedPosts(saved, previousId),
+                        customPostSaveNotice = notice,
+                    )
+                }
+                updateConflict(previousId, saved, conflict)
             },
         )
     }
 
     private fun showPost(post: Post, previousId: Long) {
-        state = state.copy(screen = Screen.Preview, current = post, posts = updatedPosts(post, previousId), demoCreationToken = null)
+        state = state.copy(
+            screen = Screen.Preview, current = post, posts = updatedPosts(post, previousId),
+            demoCreationToken = null, customPostSaveNotice = null,
+        )
     }
 
     private fun updatedPosts(post: Post, previousId: Long): List<Post> {
@@ -733,7 +757,9 @@ class PostingViewModel internal constructor(
         if (state.busy) return
         state = when (state.screen) {
             Screen.Edit -> state.copy(
-                screen = if (state.current == null) Screen.Posts else Screen.Preview,
+                screen = if (state.current == null || state.customPostSaveNotice != null) Screen.Posts else Screen.Preview,
+                current = state.current.takeIf { state.customPostSaveNotice == null },
+                customPostSaveNotice = null,
                 demoCreationToken = null,
                 error = null,
             )
@@ -766,6 +792,7 @@ class PostingViewModel internal constructor(
                 customPostType = null,
                 customPostFilter = CustomPostFilter.All,
                 canCreateCustomPost = false,
+                customPostSaveNotice = null,
             )
             Screen.Reconnect -> if (state.sites.isNotEmpty()) PostingState(
                 screen = Screen.Sites,

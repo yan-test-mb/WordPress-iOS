@@ -246,6 +246,14 @@ internal fun WordPressApp(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
+                    state.customPostSaveNotice?.takeIf { !state.busy && state.error == null }?.let {
+                        Text(
+                            stringResource(it),
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                     key(state.connectionId) {
                         when (state.screen) {
                             Screen.Connect -> ConnectScreen(
@@ -268,7 +276,10 @@ internal fun WordPressApp(
                             Screen.Preview -> PostPreview(
                                 checkNotNull(state.current), posting::back, posting::edit, clockPreference, state.customPostType?.name,
                             )
-                            Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
+                            Screen.Edit -> key(
+                                state.current?.id ?: state.demoCreationToken,
+                                state.current.takeIf { state.customPostType != null },
+                            ) {
                                 BlockEditorScreen(state.current, state.busy, posting::back, posting::save, state.customPostType)
                             }
                         }

@@ -8,6 +8,7 @@ data class CustomPostType internal constructor(
     internal val restBase: String,
     internal val restNamespace: String,
     internal val features: Set<String>,
+    internal val singularName: String? = null,
 )
 
 internal fun CustomPostType?.supports(feature: String): Boolean = this == null || feature in features
@@ -45,5 +46,6 @@ internal fun JSONObject.customPostTypes(): List<CustomPostType> =
         if (!routeSegment.matches(restBase) || !restNamespace.split('/').all(routeSegment::matches)) {
             return@mapNotNull null
         }
-        CustomPostType(slug, details.optString("name").ifBlank { slug }, restBase, restNamespace, features)
+        val singularName = details.optJSONObject("labels")?.optString("singular_name")?.takeIf(String::isNotBlank)
+        CustomPostType(slug, details.optString("name").ifBlank { slug }, restBase, restNamespace, features, singularName)
     }.distinctBy(CustomPostType::slug).sortedBy(CustomPostType::name).toList()

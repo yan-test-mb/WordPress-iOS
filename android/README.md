@@ -34,7 +34,7 @@ Choose **Switch site** in My Site to find both self-hosted and WordPress.com sit
 
 ### Test a custom post type
 
-On a test site that already has the **Books** type, connect with an account that can edit and publish books. Open **Books** from **My Site** alongside **Posts**, check **All**, **Drafts**, and **Published**, then use **Add new** to save a draft and publish it. The new entry should move from Drafts to Published in Books without appearing in the regular Posts list. In iOS, open **Books** from the same site's menu to compare.
+On a test site that already has the **Books** type, connect with an account that can edit and publish books. Open **Books** from **My Site** alongside **Posts** and check **All**, **Published**, **Drafts**, **Scheduled**, and **Trash**. From **Drafts**, use **Add new** and **Save draft**; the editor should stay open and show **Draft saved.** Leave the editor, reopen the book, and publish it. The app should return to **Drafts**; the book should now appear under **Published** in Books without appearing in the regular Posts list. In iOS, open **Books** from the same site's menu to compare.
 
 If you don't have a seeded test site, put the following in a must-use plugin (e.g. `wp-content/mu-plugins/parity-books.php`) on your own test WordPress instance:
 

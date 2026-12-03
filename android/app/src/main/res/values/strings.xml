@@ -5,6 +5,10 @@
     <string name="custom_posts_new_editor">New item in %1$s</string>
     <string name="custom_posts_edit_editor">Edit item in %1$s</string>
     <string name="custom_posts_edit_item">Edit item</string>
+    <string name="custom_posts_draft_saved">Draft saved.</string>
+    <string name="custom_posts_published">Post published.</string>
+    <string name="custom_posts_item">item</string>
+    <string name="custom_posts_publish_confirmation">Publish this %1$s?</string>
     <string name="custom_posts_empty">No items in this filter.</string>
     <string name="custom_posts_load_more">Load more</string>
     <string name="custom_posts_filter_all">All</string>
