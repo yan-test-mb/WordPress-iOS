@@ -447,7 +447,7 @@ class ReaderScreenTest {
         waitFor("Site parent article")
         compose.onNodeWithText("Site parent article").performScrollTo().performClick()
         val parent = compose.runOnIdle { checkNotNull(reader.state.article) }
-        compose.waitUntil(10_000) {
+        compose.waitUntil("site article saves a nonzero scroll position before opening related content", 10_000) {
             compose.runOnUiThread {
                 currentWebView()?.let { webView ->
                     if (reader.articleScroll(parent).first > 0 && webView.scrollY > 0) true
@@ -460,6 +460,7 @@ class ReaderScreenTest {
         }
         val previousScrollY = compose.runOnIdle { reader.articleScroll(parent).first }
         assertTrue(previousScrollY > 0)
+        val originalView = compose.runOnUiThread { checkNotNull(currentWebView()) }
         val related = runBlocking { reader.relatedPosts(parent).single().post }
         compose.runOnIdle { reader.openRelated(related) }
         compose.onNodeWithText("Related article").assertIsDisplayed()
@@ -468,11 +469,14 @@ class ReaderScreenTest {
         waitForSiteArticleFeed()
         compose.onNodeWithText("Site parent article").performScrollTo().performClick()
 
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        compose.waitUntil(10_000) {
-            device.findObject(By.text("Long article"))?.visibleBounds?.height()?.let { it > 0 } == true &&
-                compose.runOnUiThread { currentWebView()?.canScrollVertically(1) == true }
+        compose.waitUntil("the reopened site article has loaded in a new WebView", 10_000) {
+            compose.runOnUiThread {
+                currentWebView()?.let { view ->
+                    view !== originalView && (view.canScrollVertically(-1) || view.canScrollVertically(1))
+                } == true
+            }
         }
+        compose.onNodeWithText("Site parent article").assertIsDisplayed()
         assertEquals(0, compose.runOnUiThread { checkNotNull(currentWebView()).scrollY })
     }
 
