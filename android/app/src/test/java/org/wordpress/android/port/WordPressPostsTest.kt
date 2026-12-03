@@ -151,8 +151,10 @@ class WordPressPostsTest {
                 assertEquals("book-slug", payload.getString("slug"))
                 if (request.url.encodedPath.endsWith("/articles")) {
                     assertEquals("Excerpt", payload.getString("excerpt"))
+                    assertEquals(12L, payload.getLong("featured_media"))
                 } else {
                     assertFalse(payload.has("excerpt"))
+                    assertFalse(payload.has("featured_media"))
                 }
                 for (key in listOf("sticky", "format", "comment_status", "ping_status")) assertFalse(payload.has(key))
                 reply(request, 200, draft)
@@ -161,8 +163,9 @@ class WordPressPostsTest {
         val site = WordPressPosts.connect("example.org", "writer", "token", transport)
         val options = PostSaveOptions(
             excerpt = "Excerpt", slug = "book-slug", sticky = true, format = "aside", commentStatus = "closed", pingStatus = "closed",
+            featuredMediaId = 12,
         )
-        for ((slug, features) in mapOf("books" to emptySet(), "articles" to setOf("excerpt"))) {
+        for ((slug, features) in mapOf("books" to emptySet(), "articles" to setOf("excerpt", "thumbnail"))) {
             val type = CustomPostType(slug, slug, slug, "wp/v2", features + setOf("editor", "title"))
             site.forType(type, CustomPostFilter.All).save(null, "Title", "Body", options)
         }

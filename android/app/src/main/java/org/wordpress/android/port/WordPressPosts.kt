@@ -274,7 +274,9 @@ class WordPressPosts private constructor(
         if (options.password != null && options.password != (previous?.password ?: "")) {
             params.put("password", options.password)
         }
-        if (options.featuredMediaId != null && options.featuredMediaId != (previous?.featuredMediaId ?: 0L)) {
+        if (customType.supports("thumbnail") && options.featuredMediaId != null &&
+            options.featuredMediaId != (previous?.featuredMediaId ?: 0L)
+        ) {
             params.put("featured_media", options.featuredMediaId)
         }
 

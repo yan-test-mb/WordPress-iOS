@@ -89,13 +89,14 @@ internal fun PostSettingsDialog(
 
                 HorizontalDivider()
 
-                FeaturedImageSection(
-                    featuredMediaId = draft.featuredMediaId,
-                    mediaRepository = mediaRepository,
-                    onFeaturedMediaChange = { draft = draft.copy(featuredMediaId = it) },
-                )
-
-                HorizontalDivider()
+                if (customType.supports("thumbnail")) {
+                    FeaturedImageSection(
+                        featuredMediaId = draft.featuredMediaId,
+                        mediaRepository = mediaRepository,
+                        onFeaturedMediaChange = { draft = draft.copy(featuredMediaId = it) },
+                    )
+                    HorizontalDivider()
+                }
 
                 Text("Publish date (UTC)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(
@@ -286,12 +287,14 @@ internal fun PrepublishingDialog(
                 if (settings.sticky) {
                     SummaryRow("Sticky", "Pinned to top")
                 }
-                HorizontalDivider()
-                FeaturedImageSection(
-                    featuredMediaId = settings.featuredMediaId,
-                    mediaRepository = mediaRepository,
-                    onFeaturedMediaChange = onFeaturedMediaChange,
-                )
+                if (customType.supports("thumbnail")) {
+                    HorizontalDivider()
+                    FeaturedImageSection(
+                        featuredMediaId = settings.featuredMediaId,
+                        mediaRepository = mediaRepository,
+                        onFeaturedMediaChange = onFeaturedMediaChange,
+                    )
+                }
                 if (validationError != null) {
                     Spacer(Modifier.height(4.dp))
                     Text(
