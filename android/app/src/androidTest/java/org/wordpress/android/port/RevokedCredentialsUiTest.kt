@@ -270,10 +270,14 @@ class RevokedCredentialsUiTest {
         fromStats: Boolean,
         refreshFromMySites: Boolean = false,
         coldStart: Boolean = false,
+        retryOfflineDraft: Boolean = false,
     ) {
         val activity = compose.activity
         val session = WordPressComSessionStore(activity)
         val redirectUri = "https://example.org/oauth2-callback"
+        val draftOffline = AtomicBoolean(retryOfflineDraft)
+        val offlinePrefs = activity.getSharedPreferences("offline-post-edits", 0)
+        val offlineKey = "wordpress.com:7:user:99"
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val oldToken = request.header("Authorization") == "Bearer old-token"
@@ -286,8 +290,11 @@ class RevokedCredentialsUiTest {
                     """[{"id":1,"status":"publish","title":{"rendered":"Self-hosted post"},"content":{"rendered":"Hello"}}]"""
                 "/rest/v1.1/me/sites" -> if (revoked.get() && oldToken) 401 to """{"error":"invalid_token"}""" else 200 to
                     """{"sites":[{"ID":7,"name":"OAuth site","URL":"https://example.org","capabilities":{"edit_posts":true}}]}"""
-                "/rest/v1.1/me" -> 200 to """{"ID":1}"""
-                "/wp/v2/sites/7/posts" -> if (revoked.get() && oldToken) {
+                "/rest/v1.1/me" -> 200 to if (retryOfflineDraft) """{"ID":99}""" else """{"ID":1}"""
+                "/wp/v2/sites/7/posts" -> if (request.method == "POST" && retryOfflineDraft) {
+                    if (draftOffline.get()) throw IOException("Test connection is offline")
+                    201 to """{"id":9,"status":"draft","title":{"raw":"Pending draft","rendered":"Pending draft"},"content":{"raw":"Offline body","rendered":"Offline body"}}"""
+                } else if (revoked.get() && oldToken) {
                     400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
                 } else {
                     val title = if (oldToken) "Cached OAuth post" else "Fresh OAuth post"
@@ -307,6 +314,7 @@ class RevokedCredentialsUiTest {
         }.build()
         session.clearToken()
         session.clearPending()
+        if (retryOfflineDraft) check(offlinePrefs.edit().remove(offlineKey).commit())
         try {
             if (coldStart) {
                 selfHostedSession.save(SelfHostedCredentials("https://127.0.0.1:1/wp-json/", "test-user", "test-password"))
@@ -367,6 +375,25 @@ class RevokedCredentialsUiTest {
             compose.onNodeWithText("OAuth site").performClick()
             openPosts()
             waitFor("Cached OAuth post")
+            if (retryOfflineDraft) {
+                compose.onNodeWithText("New post").performClick()
+                compose.runOnIdle { posting.save("Pending draft", "Offline body") }
+                waitFor("Offline changes")
+                compose.onNodeWithText("Back to posts").performClick()
+                compose.onNodeWithText("Switch site").performClick()
+                compose.onNodeWithText("Refresh WordPress.com sites").performClick()
+                compose.waitUntil(5_000) { !posting.state.busy }
+                compose.onNodeWithText("Back").performClick()
+                waitFor("Pending draft")
+                draftOffline.set(false)
+                compose.onNodeWithContentDescription("More options for Pending draft").performClick()
+                compose.onNodeWithText("Retry").performClick()
+                compose.waitUntil(5_000) {
+                    compose.onAllNodesWithText("Offline changes").fetchSemanticsNodes().isEmpty()
+                }
+                compose.onNodeWithText("Pending draft").assertIsDisplayed()
+                return
+            }
             compose.onNodeWithText("Switch site").performClick()
             compose.onNodeWithText("My Sites").assertIsDisplayed()
             compose.onNodeWithText("Back").performClick()
@@ -391,9 +418,15 @@ class RevokedCredentialsUiTest {
             openPosts()
             waitFor("Fresh OAuth post")
         } finally {
+            if (retryOfflineDraft) check(offlinePrefs.edit().remove(offlineKey).commit())
             session.clearToken()
             session.clearPending()
         }
+    }
+
+    @Test
+    fun wordpressComOfflineDraftCanRetryAfterRefreshingMySites() {
+        reconnectAfterOAuthRevocation(fromStats = false, retryOfflineDraft = true)
     }
 
     private fun connect(password: String, username: String = "writer") {

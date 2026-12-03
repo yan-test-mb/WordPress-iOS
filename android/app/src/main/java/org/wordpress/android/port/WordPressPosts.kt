@@ -96,6 +96,9 @@ class WordPressPosts private constructor(
     }
 
     internal val needsSelfHostedUserId: Boolean get() = wordpressComId == null && userId == null
+    internal fun userIdForWordPressComToken(token: String): Long? =
+        userId.takeIf { wordpressComId != null && authorization == "Bearer $token" }
+
     override val offlineEditsKey: String?
         get() = userId?.let { id -> "${wordpressComId?.let { "wordpress.com:$it" } ?: root}:user:$id" }
 

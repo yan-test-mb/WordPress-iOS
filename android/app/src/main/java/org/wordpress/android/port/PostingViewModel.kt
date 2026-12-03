@@ -195,15 +195,20 @@ class PostingViewModel internal constructor(
     }
 
     fun refreshWordPressComSites() {
-        if (state.signedInToWordPressCom) loadWordPressComSites(::readWordPressComToken)
+        if (!state.signedInToWordPressCom) return
+        val previous = sessions.summaries.filter { it.wordpressComId != null }.associate { it.id to sessions[it.id]?.posts }
+        loadWordPressComSites(previous, ::readWordPressComToken)
     }
 
-    private fun loadWordPressComSites(token: () -> String) = work(
+    private fun loadWordPressComSites(previous: Map<String, Posts?> = emptyMap(), token: () -> String) = work(
         reconnectOnRejection = true,
         wordPressComRequest = true,
         load = {
             val accessToken = token()
-            wordPressCom.sites(accessToken).map { SiteSession(it, wordPressCom.posts(it, accessToken)) }
+            wordPressCom.sites(accessToken).map { site ->
+                val userId = (previous[site.id] as? WordPressPosts)?.userIdForWordPressComToken(accessToken)
+                SiteSession(site, wordPressCom.posts(site, accessToken, userId))
+            }
         },
         update = { sites ->
             hasLoadedWordPressComSites = true
