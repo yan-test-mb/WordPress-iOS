@@ -85,6 +85,68 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun distinguishesCredentialRejectionFromOtherClientErrors() {
+        fun forbiddenStatus(status: Int) =
+            """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":$status}}}}}"""
+
+        for ((status, body, rejected) in listOf(
+            Triple(400, """{"code":"incorrect_password"}""", true),
+            Triple(401, """{"code":"incorrect_password"}""", true),
+            Triple(400, forbiddenStatus(401), true),
+            Triple(400, forbiddenStatus(403), false),
+            Triple(400, """{"code":"rest_invalid_param"}""", false),
+            Triple(400, "Bad Request", false),
+            Triple(403, """{"code":"rest_forbidden"}""", false),
+        )) {
+            val transport = transport { request ->
+                if (request.url.encodedPath.endsWith("/users/me")) {
+                    reply(request, 200, """{"id":1}""")
+                } else {
+                    reply(request, status, body)
+                }
+            }
+            val posts = WordPressPosts.connect("https://example.org", "writer", "token", transport)
+            val error = assertThrows(WordPressRequestException::class.java) { posts.list(1) }
+            assertEquals(status, error.status)
+            assertEquals(rejected, error.credentialsRejected)
+        }
+    }
+
+    @Test
+    fun checksCurrentUserWhenWordPress56OmitsStatusErrorDetails() {
+        for ((userStatus, userResponse, rejected) in listOf(
+            Triple(401, """{"code":"rest_not_logged_in"}""", true),
+            Triple(200, """{"id":1}""", false),
+            Triple(403, """{"code":"rest_forbidden"}""", false),
+            Triple(503, "", false),
+        )) {
+            val routes = mutableListOf<String>()
+            val transport = transport { request ->
+                val route = request.url.encodedPath
+                routes += route
+                when (route) {
+                    "/wp-json/wp/v2/users/me" -> if (routes.size == 1) {
+                        reply(request, 200, """{"id":1}""")
+                    } else {
+                        reply(request, userStatus, userResponse)
+                    }
+                    "/wp-json/wp/v2/posts" -> reply(
+                        request,
+                        400,
+                        """{"code":"rest_invalid_param","data":{"status":400,"params":{"status":"Status is forbidden."}}}""",
+                    )
+                    else -> error("Unexpected route: $route")
+                }
+            }
+            val posts = WordPressPosts.connect("https://example.org", "writer", "token", transport)
+            val error = assertThrows(WordPressRequestException::class.java) { posts.list(1) }
+            assertEquals(400, error.status)
+            assertEquals(rejected, error.credentialsRejected)
+            assertEquals(listOf("/wp-json/wp/v2/users/me", "/wp-json/wp/v2/posts", "/wp-json/wp/v2/users/me"), routes)
+        }
+    }
+
+    @Test
     fun createsDraftPreservesStatusOnEditAndPublishesOnlyWhenRequested() {
         val writes = mutableListOf<Pair<String, JSONObject>>()
         val transport = transport { request ->
@@ -175,6 +237,69 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun parsesAndSavesPublishingOptionsWithMinimalDiff() {
+        val writes = mutableListOf<JSONObject>()
+        val richPost = """
+            {
+              "id": 9,
+              "status": "draft",
+              "title": {"raw": "My Post", "rendered": "My Post"},
+              "content": {"raw": "<!-- wp:paragraph --><p>Body</p><!-- /wp:paragraph -->", "rendered": "<p>Body</p>"},
+              "excerpt": {"raw": "Initial excerpt", "rendered": "<p>Initial excerpt</p>"},
+              "slug": "my-post",
+              "sticky": false,
+              "format": "standard",
+              "comment_status": "open",
+              "ping_status": "open",
+              "password": ""
+            }
+        """.trimIndent()
+        val transport = transport { request ->
+            if (request.method == "POST") {
+                val buffer = Buffer()
+                checkNotNull(request.body).writeTo(buffer)
+                writes += JSONObject(buffer.readUtf8())
+            }
+            reply(request, 200, if (request.url.encodedPath.endsWith("/users/me")) """{"id":1}""" else richPost)
+        }
+        val posts = WordPressPosts.connect("https://example.org", "writer", "token", transport)
+        val opened = posts.open(9)
+        assertEquals("Initial excerpt", opened.excerpt)
+        assertEquals("my-post", opened.slug)
+        assertFalse(opened.sticky)
+
+        val scheduledAt = java.time.Instant.parse("2027-01-15T14:30:00Z")
+        posts.save(
+            opened,
+            opened.title,
+            opened.body,
+            PostSaveOptions(
+                status = "future",
+                dateGmt = scheduledAt,
+                excerpt = "Updated excerpt",
+                slug = "my-post",
+                sticky = true,
+                format = "quote",
+                commentStatus = "closed",
+                pingStatus = "open",
+                password = "secret",
+            ),
+        )
+
+        assertEquals(1, writes.size)
+        val payload = writes.single()
+        assertEquals("future", payload.getString("status"))
+        assertEquals("2027-01-15T14:30:00", payload.getString("date_gmt"))
+        assertEquals("Updated excerpt", payload.getString("excerpt"))
+        assertFalse(payload.has("slug"))
+        assertTrue(payload.getBoolean("sticky"))
+        assertEquals("quote", payload.getString("format"))
+        assertEquals("closed", payload.getString("comment_status"))
+        assertFalse(payload.has("ping_status"))
+        assertEquals("secret", payload.getString("password"))
+    }
+
+    @Test
     fun fallsBackToQueryStyleRestRootForSubdirectorySite() {
         val routes = mutableListOf<String?>()
         val transport = transport { request ->
@@ -191,6 +316,31 @@ class WordPressPostsTest {
 
         assertFalse(posts.list(1).hasMore)
         assertEquals(listOf(null, "/wp/v2/users/me", "/wp/v2/posts"), routes)
+    }
+
+    @Test
+    fun creatingPostSendsExplicitOpenDiscussionSettings() {
+        val writes = mutableListOf<JSONObject>()
+        val transport = transport { request ->
+            if (request.method == "POST") {
+                val buffer = Buffer()
+                checkNotNull(request.body).writeTo(buffer)
+                writes += JSONObject(buffer.readUtf8())
+            }
+            val response = if (request.url.encodedPath.endsWith("/users/me")) """{"id":1}""" else draft
+            reply(request, 200, response)
+        }
+        val posts = WordPressPosts.connect("https://example.org/wp-json", "writer", "token", transport)
+        posts.save(
+            previous = null,
+            title = "Discussion post",
+            body = "Hello",
+            options = PostSaveOptions(status = "draft", commentStatus = "open", pingStatus = "open"),
+        )
+
+        assertEquals(1, writes.size)
+        assertEquals("open", writes[0].getString("comment_status"))
+        assertEquals("open", writes[0].getString("ping_status"))
     }
 
     @Test

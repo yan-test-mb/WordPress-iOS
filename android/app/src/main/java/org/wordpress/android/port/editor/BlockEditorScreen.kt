@@ -1,0 +1,875 @@
+package org.wordpress.android.port.editor
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.text.HtmlCompat
+import org.wordpress.android.port.Post
+import org.wordpress.android.port.PostEditDraft
+import org.wordpress.android.port.PostSaveOptions
+import org.wordpress.android.port.postEditDraftSaver
+
+@Composable
+internal fun BlockEditorScreen(
+    post: Post?,
+    busy: Boolean,
+    back: () -> Unit,
+    save: (String, String, PostSaveOptions) -> Unit,
+) {
+    val initialTitle = post?.title.orEmpty()
+    val initialBody = post?.body.orEmpty()
+    val initialSettings = remember(post) { PostSettingsDraft.fromPost(post) }
+
+    var draft by rememberSaveable(post?.id, stateSaver = postEditDraftSaver(post?.id)) {
+        mutableStateOf(
+            PostEditDraft(
+                title = initialTitle,
+                body = initialBody,
+                settings = initialSettings,
+            ),
+        )
+    }
+
+    var blocks by remember(post?.id) {
+        val parsed = GutenbergCodec.parse(draft.body)
+        mutableStateOf(parsed.ifEmpty { listOf(GutenbergCodec.createEmpty(BlockType.PARAGRAPH)) })
+    }
+    var selectedBlockId by remember(post?.id) { mutableStateOf<String?>(blocks.firstOrNull()?.id) }
+    var history by remember(post?.id) { mutableStateOf(EditorHistory<List<EditorBlock>>()) }
+
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var showInserter by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showPreview by remember { mutableStateOf(false) }
+    var transformBlockId by remember { mutableStateOf<String?>(null) }
+    var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
+    var publishOverrideStatus by rememberSaveable(post?.id) { mutableStateOf<String?>(null) }
+
+    val syncBlocks = { nextBlocks: List<EditorBlock>, recordUndo: Boolean ->
+        if (recordUndo) {
+            history = history.record(blocks)
+        } else if (history.canRedo) {
+            history = history.clearRedo()
+        }
+        blocks = nextBlocks
+        val serialized = serializeEditorBlocks(nextBlocks)
+        draft = draft.copy(body = serialized)
+    }
+
+    val currentBody = if (draft.codeMode) draft.body else serializeEditorBlocks(blocks)
+    val hasChanges = draft.title != initialTitle ||
+        currentBody != initialBody ||
+        draft.settings != initialSettings
+
+    val leave = {
+        if (!busy) {
+            if (hasChanges) {
+                draft = draft.copy(confirmDiscard = true)
+            } else {
+                back()
+            }
+        }
+    }
+
+    val buildSaveOptions = { targetStatus: String? ->
+        val settings = draft.settings
+        val effectiveStatus = targetStatus ?: settings.status
+        val scheduledInstant = settings.parsedScheduledInstant()
+        PostSaveOptions(
+            status = effectiveStatus,
+            dateGmt = scheduledInstant,
+            clearDateGmt = scheduledInstant == null && effectiveStatus == "publish" && post?.dateGmt != null,
+            excerpt = settings.excerpt,
+            slug = settings.slug,
+            sticky = settings.sticky,
+            format = settings.format,
+            commentStatus = if (settings.allowComments) "open" else "closed",
+            pingStatus = if (settings.allowPings) "open" else "closed",
+            password = if (effectiveStatus == "private") "" else settings.password,
+        )
+    }
+
+    val triggerSave = { targetStatus: String? ->
+        val effectiveStatus = targetStatus ?: draft.settings.status
+        val effectiveSettings = draft.settings.copy(status = effectiveStatus)
+        val validationError = effectiveSettings.validate()
+        if (validationError != null) {
+            draft = draft.copy(settings = effectiveSettings)
+            showSettings = true
+        } else if (effectiveSettings.needsPrepublishingConfirmation(post?.status)) {
+            publishOverrideStatus = effectiveStatus
+            draft = draft.copy(confirmPublish = true)
+        } else {
+            save(draft.title, currentBody, buildSaveOptions(effectiveStatus))
+        }
+    }
+
+    val allowQuickPublish = post == null || post.status == "draft"
+    val canSave = !busy && (draft.title.isNotBlank() || currentBody.isNotBlank())
+    val stats = remember(blocks, draft.codeMode, draft.body) {
+        val targetBlocks = if (draft.codeMode) GutenbergCodec.parse(draft.body) else blocks
+        GutenbergCodec.stats(targetBlocks)
+    }
+
+    BackHandler(onBack = leave)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = leave, enabled = !busy) { Text("Cancel") }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!draft.codeMode) {
+                    TextButton(
+                        onClick = {
+                            history.undo(blocks)?.let { (restored, nextHistory) ->
+                                history = nextHistory
+                                blocks = restored
+                                draft = draft.copy(body = serializeEditorBlocks(restored))
+                            }
+                        },
+                        enabled = !busy && history.canUndo,
+                    ) { Text("Undo") }
+                    TextButton(
+                        onClick = {
+                            history.redo(blocks)?.let { (restored, nextHistory) ->
+                                history = nextHistory
+                                blocks = restored
+                                draft = draft.copy(body = serializeEditorBlocks(restored))
+                            }
+                        },
+                        enabled = !busy && history.canRedo,
+                    ) { Text("Redo") }
+                }
+                Box {
+                    TextButton(onClick = { showMoreMenu = true }, enabled = !busy) { Text("More") }
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (draft.codeMode) "Visual Editor" else "Code Editor") },
+                            onClick = {
+                                showMoreMenu = false
+                                if (draft.codeMode) {
+                                    val parsed = GutenbergCodec.parse(draft.body)
+                                    blocks = parsed.ifEmpty { listOf(GutenbergCodec.createEmpty(BlockType.PARAGRAPH)) }
+                                    selectedBlockId = blocks.firstOrNull()?.id
+                                    history = history.clear()
+                                    draft = draft.copy(codeMode = false)
+                                } else {
+                                    draft = draft.copy(body = serializeEditorBlocks(blocks), codeMode = true)
+                                }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Post Settings") },
+                            onClick = {
+                                showMoreMenu = false
+                                showSettings = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Preview") },
+                            onClick = {
+                                showMoreMenu = false
+                                showPreview = true
+                            },
+                        )
+                        if (post == null || post.status == "draft" || post.status == "pending") {
+                            DropdownMenuItem(
+                                text = { Text("Save Draft") },
+                                enabled = canSave,
+                                onClick = {
+                                    showMoreMenu = false
+                                    save(draft.title, currentBody, buildSaveOptions("draft"))
+                                },
+                            )
+                        }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Blocks: ${stats.blockCount}, Words: ${stats.wordCount}, Characters: ${stats.characterCount}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            enabled = false,
+                            onClick = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                if (post == null) "New post" else "Edit post",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.clickable(enabled = !busy) { showSettings = true },
+            ) {
+                Text(
+                    "${PostStatusOption.fromApi(draft.settings.status).label} · ${draft.settings.visibilityLabel()}",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = draft.title,
+            onValueChange = { draft = draft.copy(title = it) },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Title") },
+            singleLine = true,
+            enabled = !busy,
+        )
+
+        if (draft.codeMode) {
+            Text(
+                "Code Editor — raw Gutenberg block HTML",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = draft.body,
+                onValueChange = { draft = draft.copy(body = it) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Content") },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                minLines = 10,
+                enabled = !busy,
+            )
+        } else {
+            blocks.forEachIndexed { index, block ->
+                val isSelected = selectedBlockId == block.id
+                BlockCard(
+                    block = block,
+                    index = index,
+                    totalCount = blocks.size,
+                    selected = isSelected,
+                    busy = busy,
+                    onSelect = { selectedBlockId = block.id },
+                    onUpdate = { updated ->
+                        val next = blocks.toMutableList().apply { set(index, updated) }
+                        syncBlocks(next, false)
+                    },
+                    onMoveUp = {
+                        if (index > 0) {
+                            val next = blocks.toMutableList()
+                            val moved = next.removeAt(index)
+                            next.add(index - 1, moved)
+                            syncBlocks(next, true)
+                        }
+                    },
+                    onMoveDown = {
+                        if (index < blocks.lastIndex) {
+                            val next = blocks.toMutableList()
+                            val moved = next.removeAt(index)
+                            next.add(index + 1, moved)
+                            syncBlocks(next, true)
+                        }
+                    },
+                    onDuplicate = {
+                        val copy = GutenbergCodec.duplicate(block)
+                        val next = blocks.toMutableList().apply { add(index + 1, copy) }
+                        selectedBlockId = copy.id
+                        syncBlocks(next, true)
+                    },
+                    onTransformRequest = { transformBlockId = block.id },
+                    onInlineFormat = { tag ->
+                        if (tag == "a") {
+                            linkTargetBlockId = block.id
+                        } else {
+                            val formatted = applyInlineFormatToBlock(block, tag, null)
+                            if (formatted != block) {
+                                val next = blocks.toMutableList().apply { set(index, formatted) }
+                                syncBlocks(next, true)
+                            }
+                        }
+                    },
+                    onDelete = {
+                        val next = blocks.filterNot { it.id == block.id }
+                            .ifEmpty { listOf(GutenbergCodec.createEmpty(BlockType.PARAGRAPH)) }
+                        selectedBlockId = next.getOrNull(index.coerceAtMost(next.lastIndex))?.id
+                        syncBlocks(next, true)
+                    },
+                )
+            }
+
+            OutlinedButton(
+                onClick = { showInserter = true },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !busy,
+            ) {
+                Text("+ Add block")
+            }
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (allowQuickPublish && draft.settings.status == "draft") {
+                Button(
+                    onClick = { save(draft.title, currentBody, buildSaveOptions("draft")) },
+                    modifier = Modifier.weight(1f),
+                    enabled = canSave,
+                ) {
+                    Text("Save draft")
+                }
+                FilledTonalButton(
+                    onClick = { triggerSave("publish") },
+                    modifier = Modifier.weight(1f),
+                    enabled = canSave,
+                ) {
+                    Text("Publish…")
+                }
+            } else {
+                Button(
+                    onClick = { triggerSave(null) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = canSave,
+                ) {
+                    Text(draft.settings.primaryActionLabel(post?.status))
+                }
+            }
+        }
+    }
+
+    if (showInserter) {
+        BlockInserterDialog(
+            onSelect = { type ->
+                showInserter = false
+                val created = GutenbergCodec.createEmpty(type)
+                val selectedIdx = blocks.indexOfFirst { it.id == selectedBlockId }
+                val insertAt = if (selectedIdx >= 0) selectedIdx + 1 else blocks.size
+                val next = blocks.toMutableList().apply { add(insertAt, created) }
+                selectedBlockId = created.id
+                syncBlocks(next, true)
+            },
+            onDismiss = { showInserter = false },
+        )
+    }
+
+    if (showSettings) {
+        PostSettingsDialog(
+            initial = draft.settings,
+            onApply = { updated ->
+                draft = draft.copy(settings = updated)
+                showSettings = false
+            },
+            onDismiss = { showSettings = false },
+        )
+    }
+
+    if (showPreview) {
+        val rendered = remember(currentBody) {
+            HtmlCompat.fromHtml(currentBody, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+        }
+        AlertDialog(
+            onDismissRequest = { showPreview = false },
+            title = { Text(draft.title.ifBlank { "(Untitled)" }, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "${PostStatusOption.fromApi(draft.settings.status).label} · ${stats.blockCount} blocks · ${stats.wordCount} words",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    HorizontalDivider()
+                    Text(rendered.ifBlank { "This post has no content." }, style = MaterialTheme.typography.bodyMedium)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showPreview = false }) { Text("Close") } },
+        )
+    }
+
+    transformBlockId?.let { targetId ->
+        val block = blocks.firstOrNull { it.id == targetId }
+        if (block != null) {
+            AlertDialog(
+                onDismissRequest = { transformBlockId = null },
+                title = { Text("Transform block") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(
+                            BlockType.PARAGRAPH,
+                            BlockType.HEADING,
+                            BlockType.LIST,
+                            BlockType.QUOTE,
+                            BlockType.CODE,
+                        ).forEach { target ->
+                            TextButton(
+                                onClick = {
+                                    val idx = blocks.indexOfFirst { it.id == targetId }
+                                    if (idx >= 0) {
+                                        val transformed = GutenbergCodec.transform(block, target)
+                                        if (transformed != block) {
+                                            val next = blocks.toMutableList().apply {
+                                                set(idx, transformed)
+                                            }
+                                            syncBlocks(next, true)
+                                        }
+                                    }
+                                    transformBlockId = null
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(target.label)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = { transformBlockId = null }) { Text("Cancel") } },
+            )
+        }
+    }
+
+    linkTargetBlockId?.let { targetId ->
+        var href by remember { mutableStateOf("https://") }
+        AlertDialog(
+            onDismissRequest = { linkTargetBlockId = null },
+            title = { Text("Wrap text with link") },
+            text = {
+                OutlinedTextField(
+                    value = href,
+                    onValueChange = { href = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("URL") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val idx = blocks.indexOfFirst { it.id == targetId }
+                        if (idx >= 0 && href.isNotBlank()) {
+                            val updated = applyInlineFormatToBlock(blocks[idx], "a", href)
+                            val next = blocks.toMutableList().apply { set(idx, updated) }
+                            syncBlocks(next, true)
+                        }
+                        linkTargetBlockId = null
+                    },
+                    enabled = href.isNotBlank(),
+                ) { Text("Apply") }
+            },
+            dismissButton = { TextButton(onClick = { linkTargetBlockId = null }) { Text("Cancel") } },
+        )
+    }
+
+    if (draft.confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { draft = draft.copy(confirmDiscard = false) },
+            title = { Text("Discard unsaved changes?") },
+            confirmButton = {
+                TextButton({
+                    draft = draft.copy(confirmDiscard = false)
+                    back()
+                }) { Text("Discard") }
+            },
+            dismissButton = {
+                TextButton({ draft = draft.copy(confirmDiscard = false) }) { Text("Keep editing") }
+            },
+        )
+    }
+
+    if (draft.confirmPublish) {
+        val statusToConfirm = publishOverrideStatus ?: draft.settings.status
+        val confirmSettings = draft.settings.copy(status = statusToConfirm)
+        PrepublishingDialog(
+            settings = confirmSettings,
+            onEditSettings = {
+                draft = draft.copy(confirmPublish = false, settings = confirmSettings)
+                publishOverrideStatus = null
+                showSettings = true
+            },
+            onConfirm = {
+                draft = draft.copy(confirmPublish = false, settings = confirmSettings)
+                publishOverrideStatus = null
+                save(draft.title, currentBody, buildSaveOptions(statusToConfirm))
+            },
+            onDismiss = {
+                publishOverrideStatus = null
+                draft = draft.copy(confirmPublish = false)
+            },
+        )
+    }
+}
+
+@Composable
+private fun BlockCard(
+    block: EditorBlock,
+    index: Int,
+    totalCount: Int,
+    selected: Boolean,
+    busy: Boolean,
+    onSelect: () -> Unit,
+    onUpdate: (EditorBlock) -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onDuplicate: () -> Unit,
+    onTransformRequest: () -> Unit,
+    onInlineFormat: (String) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !busy, onClick = onSelect),
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    blockBadge(block),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (selected) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        TextButton(onClick = onMoveUp, enabled = !busy && index > 0) { Text("Up") }
+                        TextButton(onClick = onMoveDown, enabled = !busy && index < totalCount - 1) { Text("Down") }
+                        TextButton(onClick = onDuplicate, enabled = !busy) { Text("Copy") }
+                        if (block !is EditorBlock.Separator && block !is EditorBlock.Image && block !is EditorBlock.Unsupported) {
+                            TextButton(onClick = onTransformRequest, enabled = !busy) { Text("Type") }
+                        }
+                        TextButton(onClick = onDelete, enabled = !busy) { Text("Delete") }
+                    }
+                }
+            }
+
+            if (selected && (block is EditorBlock.Paragraph || block is EditorBlock.Heading || block is EditorBlock.Quote)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedButton(onClick = { onInlineFormat("strong") }, enabled = !busy) { Text("B", fontWeight = FontWeight.Bold) }
+                    OutlinedButton(onClick = { onInlineFormat("em") }, enabled = !busy) { Text("I", fontStyle = FontStyle.Italic) }
+                    OutlinedButton(onClick = { onInlineFormat("s") }, enabled = !busy) { Text("S") }
+                    OutlinedButton(onClick = { onInlineFormat("code") }, enabled = !busy) { Text("</>") }
+                    OutlinedButton(onClick = { onInlineFormat("a") }, enabled = !busy) { Text("Link") }
+                }
+            }
+
+            when (block) {
+                is EditorBlock.Paragraph -> {
+                    OutlinedTextField(
+                        value = block.text,
+                        onValueChange = { onUpdate(block.copy(text = it, originalRaw = null)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(if (index == 0) "Content" else "Paragraph") },
+                        placeholder = { Text("Start writing…") },
+                        minLines = 2,
+                        enabled = !busy,
+                    )
+                }
+                is EditorBlock.Heading -> {
+                    if (selected) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            (1..6).forEach { level ->
+                                FilterChip(
+                                    selected = block.level == level,
+                                    onClick = { onUpdate(block.copy(level = level, originalRaw = null)) },
+                                    label = { Text("H$level") },
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = block.text,
+                        onValueChange = { onUpdate(block.copy(text = it, originalRaw = null)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Heading") },
+                        textStyle = when (block.level) {
+                            1 -> MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                            2 -> MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                            else -> MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        },
+                        enabled = !busy,
+                    )
+                }
+                is EditorBlock.ListBlock -> {
+                    if (selected) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !block.ordered,
+                                onClick = { onUpdate(block.copy(ordered = false, originalRaw = null)) },
+                                label = { Text("Bulleted") },
+                            )
+                            FilterChip(
+                                selected = block.ordered,
+                                onClick = { onUpdate(block.copy(ordered = true, originalRaw = null)) },
+                                label = { Text("Numbered") },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = block.items.joinToString("\n"),
+                        onValueChange = { value ->
+                            onUpdate(block.copy(items = value.split("\n"), originalRaw = null))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(if (block.ordered) "Numbered items (one per line)" else "List items (one per line)") },
+                        minLines = 2,
+                        enabled = !busy,
+                    )
+                }
+                is EditorBlock.Quote -> {
+                    Row(Modifier.fillMaxWidth()) {
+                        Box(
+                            Modifier
+                                .width(4.dp)
+                                .height(96.dp)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = block.text,
+                                onValueChange = { onUpdate(block.copy(text = it, originalRaw = null)) },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Quote") },
+                                minLines = 2,
+                                enabled = !busy,
+                            )
+                            OutlinedTextField(
+                                value = block.citation,
+                                onValueChange = { onUpdate(block.copy(citation = it, originalRaw = null)) },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Citation (optional)") },
+                                singleLine = true,
+                                enabled = !busy,
+                            )
+                        }
+                    }
+                }
+                is EditorBlock.Code -> {
+                    OutlinedTextField(
+                        value = block.code,
+                        onValueChange = { onUpdate(block.copy(code = it, originalRaw = null)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Code") },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                        minLines = 3,
+                        enabled = !busy,
+                    )
+                }
+                is EditorBlock.Separator -> {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 8.dp),
+                        thickness = 2.dp,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+                is EditorBlock.Image -> {
+                    OutlinedTextField(
+                        value = block.url,
+                        onValueChange = { onUpdate(block.copy(url = it, originalRaw = null)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Image URL") },
+                        placeholder = { Text("https://example.com/photo.jpg") },
+                        singleLine = true,
+                        enabled = !busy,
+                    )
+                    OutlinedTextField(
+                        value = block.alt,
+                        onValueChange = { onUpdate(block.copy(alt = it, originalRaw = null)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Alt text") },
+                        singleLine = true,
+                        enabled = !busy,
+                    )
+                    OutlinedTextField(
+                        value = block.caption,
+                        onValueChange = { onUpdate(block.copy(caption = it, originalRaw = null)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Caption (optional)") },
+                        singleLine = true,
+                        enabled = !busy,
+                    )
+                }
+                is EditorBlock.Unsupported -> {
+                    var editingRaw by remember(block.id) { mutableStateOf(false) }
+                    Text(
+                        "Preserved block (${block.blockName}). Untouched content round-trips verbatim.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (editingRaw) {
+                        OutlinedTextField(
+                            value = block.rawHtml,
+                            onValueChange = { onUpdate(block.copy(rawHtml = it)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            minLines = 3,
+                            enabled = !busy,
+                        )
+                    }
+                    if (selected) {
+                        TextButton(onClick = { editingRaw = !editingRaw }, enabled = !busy) {
+                            Text(if (editingRaw) "Hide raw HTML" else "Edit raw HTML")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlockInserterDialog(
+    onSelect: (BlockType) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add block", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                BlockType.entries.forEach { type ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(type) },
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(type.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                type.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+private fun serializeEditorBlocks(blocks: List<EditorBlock>): String {
+    if (blocks.size == 1) {
+        val only = blocks.single()
+        if (only is EditorBlock.Paragraph && only.originalRaw == null && only.text.isEmpty()) {
+            return ""
+        }
+    }
+    return GutenbergCodec.serialize(blocks)
+}
+
+private fun blockBadge(block: EditorBlock): String = when (block) {
+    is EditorBlock.Paragraph -> "Paragraph"
+    is EditorBlock.Heading -> "Heading · H${block.level}"
+    is EditorBlock.ListBlock -> if (block.ordered) "Numbered list" else "Bulleted list"
+    is EditorBlock.Quote -> "Quote"
+    is EditorBlock.Code -> "Code"
+    is EditorBlock.Separator -> "Separator"
+    is EditorBlock.Image -> if (block.mediaId != null) "Image #${block.mediaId}" else "Image"
+    is EditorBlock.Unsupported -> block.blockName
+}
+
+private fun applyInlineFormatToBlock(block: EditorBlock, tag: String, href: String?): EditorBlock = when (block) {
+    is EditorBlock.Paragraph -> block.copy(
+        text = GutenbergCodec.applyInlineFormat(block.text, tag, href),
+        originalRaw = null,
+    )
+    is EditorBlock.Heading -> block.copy(
+        text = GutenbergCodec.applyInlineFormat(block.text, tag, href),
+        originalRaw = null,
+    )
+    is EditorBlock.Quote -> block.copy(
+        text = GutenbergCodec.applyInlineFormat(block.text, tag, href),
+        originalRaw = null,
+    )
+    else -> block
+}
