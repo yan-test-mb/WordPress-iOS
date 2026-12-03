@@ -3,7 +3,9 @@ package org.wordpress.android.port
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -13,6 +15,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -198,11 +204,13 @@ class OfflinePostingUiTest {
         waitFor("Edit post")
         click("Edit post")
         compose.onNode(hasSetTextAction() and hasText("Title")).performTextReplacement(localTitle)
+        hideKeyboard()
         click("More")
         click("Code Editor")
         compose.onNode(hasSetTextAction() and hasText("Content")).performScrollTo().performTextReplacement(localBody)
         posts.offline = true
-        node("Save draft").performScrollTo().performClick()
+        hideKeyboard()
+        node("Save draft").performScrollTo().assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
         waitFor("Offline changes")
         node(localTitle).assertIsDisplayed()
         node(localBody).assertIsDisplayed()
@@ -227,6 +235,16 @@ class OfflinePostingUiTest {
 
     private fun click(text: String) {
         node(text).performClick()
+    }
+
+    private fun hideKeyboard() {
+        val ime = WindowInsetsCompat.Type.ime()
+        compose.activityRule.scenario.onActivity { activity ->
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(ime)
+        }
+        compose.waitUntil(5_000) {
+            ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.isVisible(ime) == false
+        }
     }
 
     private fun waitFor(text: String) {
