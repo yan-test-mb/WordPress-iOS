@@ -3,7 +3,6 @@ package org.wordpress.android.port
 import android.app.Activity
 import android.app.Application
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -502,7 +501,6 @@ class SelfHostedSessionUiTest {
     @SdkSuppress(minSdkVersion = 29)
     fun customPostDraftRestoresWhenConnectivityReturns() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val device = UiDevice.getInstance(instrumentation)
         val connectivity = checkNotNull(instrumentation.targetContext.getSystemService(ConnectivityManager::class.java))
         val discoveryFailed = AtomicBoolean()
         withRestoredSession(customPostTransport {
@@ -513,23 +511,14 @@ class SelfHostedSessionUiTest {
             true
         }) { scenario ->
             openNewBook()
-            try {
-                device.executeShellCommand("svc data disable")
-                device.executeShellCommand("svc wifi disable")
-                compose.waitUntil(15_000) { connectivity.activeNetwork == null }
+            compose.withNetworkDisabled { reconnect ->
                 scenario.onActivity { it.viewModelStore.clear() }
                 scenario.recreate()
                 compose.waitUntil(10_000) { discoveryFailed.get() }
-            } finally {
-                device.executeShellCommand("svc wifi enable")
-                device.executeShellCommand("svc data enable")
-                compose.waitUntil("default network is validated", 25_000) {
-                    connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-                        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-                }
+                reconnect()
+                waitFor("New item in Books")
+                compose.onNodeWithText("Unsaved manuscript").assertIsDisplayed()
             }
-            waitFor("New item in Books")
-            compose.onNodeWithText("Unsaved manuscript").assertIsDisplayed()
         }
     }
 
