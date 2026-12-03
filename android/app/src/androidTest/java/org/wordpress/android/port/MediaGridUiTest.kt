@@ -86,6 +86,24 @@ class MediaGridUiTest {
     private fun image(name: String) = MediaUpload(name, "image/jpeg", { byteArrayOf(1).inputStream() })
 
     @Test
+    fun closingAnImageViewerRestoresTheGridScrollPosition() {
+        val photos = List(24) { index ->
+            MediaItem(index.toLong(), MediaMetadata("Photo $index"), "photo-$index.jpg", "image/jpeg")
+        }
+        showFixture { photos }
+
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(19)
+        val tile = compose.onNodeWithText("Photo 16")
+        tile.assertIsDisplayed()
+        val tileBounds = tile.getUnclippedBoundsInRoot()
+        tile.performClick()
+        compose.onNodeWithText("Close viewer").performClick()
+
+        tile.assertIsDisplayed()
+        assertEquals(tileBounds, tile.getUnclippedBoundsInRoot())
+    }
+
+    @Test
     fun videoWithoutPosterUsesAnActualFrame() {
         withFixture("media-frame.mp4", write = { file ->
             InstrumentationRegistry.getInstrumentation().context.assets.open("media-frame.mp4").use { input ->

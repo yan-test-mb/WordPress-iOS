@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
@@ -105,6 +106,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     var confirmDiscard by rememberSaveable(selected?.id) { mutableStateOf(false) }
     var viewing by rememberSaveable(selected?.id) { mutableStateOf(false) }
     var gridViewerId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val grid = key(state.filter) { rememberLazyGridState() }
     var originalAspect by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable(selected?.id) { mutableStateOf(false) }
     var confirmDiscardUploads by rememberSaveable { mutableStateOf(false) }
@@ -313,7 +315,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
         }
         if (selected == null) {
             Box(Modifier.weight(1f)) {
-                MediaGrid(state, library, status, sharing, shareFailed, originalAspect, { originalAspect = !originalAspect }) {
+                MediaGrid(state, grid, library, status, sharing, shareFailed, originalAspect, { originalAspect = !originalAspect }) {
                     if (it.kind == MediaKind.Image) gridViewerId = it.id else library.select(it)
                 }
             }
@@ -475,6 +477,7 @@ private fun MediaStatus(status: String, isError: Boolean, modifier: Modifier = M
 @OptIn(ExperimentalMaterial3Api::class)
 private fun MediaGrid(
     state: MediaLibraryState,
+    grid: LazyGridState,
     library: MediaLibraryViewModel,
     status: String?,
     sharing: Boolean,
@@ -499,7 +502,6 @@ private fun MediaGrid(
             .coerceAtLeast(105.dp)
     }
     key(state.filter) {
-        val grid = rememberLazyGridState()
         LaunchedEffect(grid, state.nextOffset, state.busy, state.error, sharing) {
             if (!state.busy && !sharing && state.hasMore && state.error == null) {
                 snapshotFlow {
