@@ -3,6 +3,9 @@ package org.wordpress.android.port
 import java.time.LocalDateTime
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.tls.HandshakeCertificates
@@ -95,6 +98,28 @@ class WordPressMediaTest {
 
         site.enqueue(MockResponse().setResponseCode(403))
         assertEquals(403, assertThrows(WordPressRequestException::class.java) { media.list(1, null) }.status)
+    }
+
+    @Test
+    fun usesTheSelectedWordPressComSiteRouteAndBearerSession() {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("public-api.wordpress.com", request.url.host)
+            assertEquals("/wp/v2/sites/123/media", request.url.encodedPath)
+            assertEquals("edit", request.url.queryParameter("context"))
+            assertEquals("Bearer test-token", request.header("Authorization"))
+            Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body("[$image]".toResponseBody())
+                .build()
+        }.build()
+        val site = WordPressComSite(123, "Example", "https://example.wordpress.com", true)
+        val media = WordPressPosts.forWordPressCom(site, "test-token", client).mediaRepository()
+
+        assertEquals(7L, media.list(1, null).items.single().id)
     }
 
     private fun withSite(test: (MockWebServer, MediaRepository) -> Unit) {

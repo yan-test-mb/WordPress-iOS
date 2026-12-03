@@ -71,6 +71,7 @@ internal interface MediaRepository {
 internal class WordPressMedia(
     private val client: OkHttpClient,
     private val authorization: String,
+    private val wordpressCom: Boolean,
     private val endpoint: (String) -> HttpUrl,
 ) : MediaRepository {
     override fun list(page: Int, kind: MediaKind?): MediaPage {
@@ -128,7 +129,7 @@ internal class WordPressMedia(
     private fun request(builder: Request.Builder): Reply {
         val request = builder.header("Accept", "application/json").header("Authorization", authorization).build()
         return client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw WordPressRequestException(response.code)
+            if (!response.isSuccessful) throw WordPressRequestException(response.code, wordpressCom)
             Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
         }
     }
