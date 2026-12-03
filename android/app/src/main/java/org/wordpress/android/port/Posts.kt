@@ -11,6 +11,7 @@ data class Post(
     val status: String = "draft",
     val preview: String = body,
     val displayTitle: String = title,
+    val isEditable: Boolean = true,
 )
 
 data class PostPage(val posts: List<Post>, val hasMore: Boolean = false)

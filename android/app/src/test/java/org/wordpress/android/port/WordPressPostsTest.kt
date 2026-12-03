@@ -38,7 +38,9 @@ class WordPressPostsTest {
         assertEquals(listOf(7L), page.posts.map(Post::id))
         assertEquals("2", requests[1].url.queryParameter("page"))
         assertEquals("any", requests[1].url.queryParameter("status"))
-        assertEquals("Draft & preview", posts.open(7).title)
+        val opened = posts.open(7)
+        assertEquals("Draft & preview", opened.title)
+        assertTrue(opened.isEditable)
         assertEquals("Draft &amp; preview", page.posts.single().displayTitle)
         assertEquals("<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->", page.posts.single().body)
         assertEquals("<p>Hello</p>", page.posts.single().preview)
@@ -46,6 +48,35 @@ class WordPressPostsTest {
             it.url.isHttps && it.url.host == "example.org" &&
                 it.header("Authorization") == Credentials.basic("writer", "abcdefgh")
         })
+    }
+
+    @Test
+    fun opensRenderedReadOnlyPostWhenEditContextIsForbidden() {
+        for (status in listOf(401, 403)) {
+            val contexts = mutableListOf<String?>()
+            val transport = transport { request ->
+                if (request.url.encodedPath.endsWith("/users/me")) {
+                    reply(request, 200, """{"id":1}""")
+                } else {
+                    val context = request.url.queryParameter("context")
+                    contexts += context
+                    when (context) {
+                        "edit" -> reply(request, status, "")
+                        "view" -> reply(request, 200, """
+                            {"id":7,"status":"publish","title":{"rendered":"Public post"},
+                            "content":{"rendered":"<p>Public content</p>"}}
+                        """.trimIndent())
+                        else -> error("Unexpected context: $context")
+                    }
+                }
+            }
+            val post = WordPressPosts.connect("https://example.org", "writer", "token", transport).open(7)
+
+            assertEquals(listOf("edit", "view"), contexts)
+            assertFalse(post.isEditable)
+            assertEquals("Public post", post.displayTitle)
+            assertEquals("<p>Public content</p>", post.preview)
+        }
     }
 
     @Test

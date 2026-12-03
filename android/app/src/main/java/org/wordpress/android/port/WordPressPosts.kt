@@ -25,8 +25,15 @@ class WordPressPosts private constructor(
         return PostPage(List(data.length()) { index -> parsePost(data.getJSONObject(index)) }, page < response.totalPages)
     }
 
-    override fun open(id: Long): Post =
-        parsePost(JSONObject(request("posts/$id", "context" to "edit").body))
+    override fun open(id: Long): Post {
+        val route = "posts/$id"
+        return try {
+            parsePost(JSONObject(request(route, "context" to "edit").body))
+        } catch (error: WordPressRequestException) {
+            if (error.status != 401 && error.status != 403) throw error
+            parsePost(JSONObject(request(route, "context" to "view").body), isEditable = false)
+        }
+    }
 
     override fun save(previous: Post?, title: String, body: String, status: String?): Post {
         val params = JSONObject()
@@ -115,16 +122,17 @@ class WordPressPosts private constructor(
                 root.resolve("wp/v2/$route")!!
             }
 
-        private fun parsePost(data: JSONObject): Post {
+        private fun parsePost(data: JSONObject, isEditable: Boolean = true): Post {
             val title = data.getJSONObject("title")
             val content = data.getJSONObject("content")
             return Post(
                 id = data.getLong("id"),
-                title = title.getString("raw"),
-                body = content.getString("raw"),
+                title = if (isEditable) title.getString("raw") else "",
+                body = if (isEditable) content.getString("raw") else "",
                 status = data.getString("status"),
                 preview = content.getString("rendered"),
                 displayTitle = title.getString("rendered"),
+                isEditable = isEditable,
             )
         }
     }

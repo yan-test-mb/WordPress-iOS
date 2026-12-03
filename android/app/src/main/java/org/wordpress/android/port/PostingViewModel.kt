@@ -92,7 +92,9 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun edit() {
-        if (!state.busy) state = state.copy(screen = Screen.Edit, error = null)
+        if (!state.busy && state.current?.isEditable == true) {
+            state = state.copy(screen = Screen.Edit, error = null)
+        }
     }
 
     fun save(title: String, body: String, publish: Boolean = false) {

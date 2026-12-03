@@ -225,9 +225,17 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             TextButton(back) { Text("Back to posts") }
-            Button(edit) { Text("Edit post") }
+            if (post.isEditable) {
+                Button(edit) { Text("Edit post") }
+            } else {
+                Text("Read-only", style = MaterialTheme.typography.labelMedium)
+            }
         }
         Text(post.statusLabel(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         Text(post.titleForDisplay(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
