@@ -1,6 +1,7 @@
 package org.wordpress.android.port
 
 import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -89,6 +90,24 @@ class ReaderScreenTest {
         launchReader(networkAvailable = { false }) { throw IOException("No network") }
         waitFor("No internet connection. Some content may be unavailable while offline.")
         compose.onNodeWithText("Couldn’t load this feed. Try again.").assertDoesNotExist()
+    }
+
+    @Test
+    fun articleReadingPreferencesPersistTheSelectedTextSize() {
+        val preferences = compose.activity.getSharedPreferences("reader_display", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        try {
+            launchReader {
+                """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"An article","content":"Body"}}]}"""
+            }
+            waitFor("An article")
+            compose.onNodeWithText("An article").performClick()
+            compose.onNodeWithText("More").performScrollTo().performClick()
+            compose.onNodeWithText("Larger text").performClick()
+            compose.runOnIdle { assertEquals(120, preferences.getInt("zoom", 100)) }
+        } finally {
+            preferences.edit().clear().commit()
+        }
     }
 
     private fun launchReader(

@@ -43,6 +43,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -334,6 +335,10 @@ private fun ReaderByline(post: ReaderPost, showTime: Boolean) {
 @Composable
 private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderViewModel) {
     val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences("reader_display", Context.MODE_PRIVATE) }
+    var zoom by remember { mutableIntStateOf(preferences.getInt("zoom", 100).coerceIn(80, 180)) }
+    var serif by remember { mutableStateOf(preferences.getBoolean("serif", true)) }
+    var dark by remember { mutableStateOf(preferences.getBoolean("dark", false)) }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(readerText(post.siteNameHtml), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -356,7 +361,24 @@ private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderVi
                 Text(if (state.isSaved(post)) "Remove save" else "Save")
             }
             if (webUrl(post.url)) TextButton({ openReaderLink(context, post.url) }) { Text("Open original") }
-            if (webUrl(post.url)) ReaderSharing(context, post)
+            ReaderArticleMenu(context, post,
+                larger = if (zoom < 180) ({
+                    zoom += 20
+                    preferences.edit().putInt("zoom", zoom).apply()
+                }) else null,
+                smaller = if (zoom > 80) ({
+                    zoom -= 20
+                    preferences.edit().putInt("zoom", zoom).apply()
+                }) else null,
+                toggleFont = {
+                    serif = !serif
+                    preferences.edit().putBoolean("serif", serif).apply()
+                },
+                toggleTheme = {
+                    dark = !dark
+                    preferences.edit().putBoolean("dark", dark).apply()
+                },
+            )
         }
         if (!state.signedIn && (post.canLike || post.canFollow)) {
             Text("Sign in to WordPress.com to like or follow.", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
@@ -367,34 +389,54 @@ private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderVi
             Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         }
         val content = post.articleHtml
-        if (content.isNotBlank()) ReaderArticleBody(post, content, Modifier.fillMaxWidth().weight(1f))
+        if (content.isNotBlank()) ReaderArticleBody(post, content, zoom, serif, dark, Modifier.fillMaxWidth().weight(1f))
         else if (!state.loadingArticle) Text("No article content is available.", Modifier.padding(16.dp))
     }
 }
 
 @Composable
-private fun ReaderSharing(context: Context, post: ReaderPost) {
+private fun ReaderArticleMenu(
+    context: Context,
+    post: ReaderPost,
+    larger: (() -> Unit)?,
+    smaller: (() -> Unit)?,
+    toggleFont: () -> Unit,
+    toggleTheme: () -> Unit,
+) {
     var menuOpen by rememberSaveable(post.key) { mutableStateOf(false) }
-    TextButton({
-        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, post.url)
-        context.startActivity(Intent.createChooser(share, null))
-    }) { Text("Share") }
+    val shareable = webUrl(post.url)
+    if (shareable) {
+        TextButton({
+            val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, post.url)
+            context.startActivity(Intent.createChooser(share, null))
+        }) { Text("Share") }
+    }
     Box {
         TextButton({ menuOpen = true }) { Text("More") }
         DropdownMenu(menuOpen, { menuOpen = false }) {
-            DropdownMenuItem(text = { Text("Copy link") }, onClick = {
-                context.getSystemService(ClipboardManager::class.java)
-                    ?.setPrimaryClip(ClipData.newPlainText("Article link", post.url))
-                menuOpen = false
-            })
+            if (shareable) {
+                DropdownMenuItem(text = { Text("Copy link") }, onClick = {
+                    context.getSystemService(ClipboardManager::class.java)
+                        ?.setPrimaryClip(ClipData.newPlainText("Article link", post.url))
+                    menuOpen = false
+                })
+            }
+            DropdownMenuItem(text = { Text("Larger text") }, enabled = larger != null, onClick = { larger?.invoke() })
+            DropdownMenuItem(text = { Text("Smaller text") }, enabled = smaller != null, onClick = { smaller?.invoke() })
+            DropdownMenuItem(text = { Text("Switch font") }, onClick = toggleFont)
+            DropdownMenuItem(text = { Text("Switch light/dark theme") }, onClick = toggleTheme)
         }
     }
 }
 
 @Composable
-private fun ReaderArticleBody(post: ReaderPost, content: String, modifier: Modifier) {
+private fun ReaderArticleBody(post: ReaderPost, content: String, zoom: Int, serif: Boolean, dark: Boolean, modifier: Modifier) {
     var savedScrollY by rememberSaveable(post.key) { mutableIntStateOf(0) }
-    key(post.key, post.url, content) {
+    val font = if (serif) "serif" else "sans-serif"
+    val background = if (dark) "#162332" else "#ffffff"
+    val foreground = if (dark) "#f7f9fc" else "#162332"
+    val link = if (dark) "#99caff" else "#145da0"
+    key(post.key, post.url, content, serif, dark) {
         AndroidView(
             modifier = modifier,
             factory = { context ->
@@ -427,14 +469,15 @@ private fun ReaderArticleBody(post: ReaderPost, content: String, modifier: Modif
                         post.url.takeIf(::webUrl),
                         """<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
                         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
-                        <style>body { overflow-wrap: anywhere; margin: 16px; font: 18px/1.55 serif; color: #162332; }
+                        <style>body { overflow-wrap: anywhere; margin: 16px; font: 18px/1.55 $font; color: $foreground; background: $background; }
                         img, video { max-width: 100%; height: auto; } figure { margin: 16px 0; }
-                        pre, table { max-width: 100%; overflow: auto; } a { color: #145da0; }</style>
+                        pre, table { max-width: 100%; overflow: auto; } a { color: $link; }</style>
                         </head><body>${articleMarkupWithMediaLinks(content, post.url)}</body></html>""",
                         "text/html", "UTF-8", null,
                     )
                 }
             },
+            update = { it.settings.textZoom = zoom },
             onRelease = { it.destroy() },
         )
     }
