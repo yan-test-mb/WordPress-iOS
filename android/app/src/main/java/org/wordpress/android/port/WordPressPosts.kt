@@ -79,10 +79,10 @@ class WordPressPosts private constructor(
         if (options.format != null && options.format != (previous?.format ?: "standard")) {
             params.put("format", options.format)
         }
-        if (options.commentStatus != null && options.commentStatus != (previous?.commentStatus ?: "open")) {
+        if (options.commentStatus != null && (previous == null || options.commentStatus != previous.commentStatus)) {
             params.put("comment_status", options.commentStatus)
         }
-        if (options.pingStatus != null && options.pingStatus != (previous?.pingStatus ?: "open")) {
+        if (options.pingStatus != null && (previous == null || options.pingStatus != previous.pingStatus)) {
             params.put("ping_status", options.pingStatus)
         }
         if (options.password != null && options.password != (previous?.password ?: "")) {

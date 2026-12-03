@@ -257,6 +257,31 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun creatingPostSendsExplicitOpenDiscussionSettings() {
+        val writes = mutableListOf<JSONObject>()
+        val transport = transport { request ->
+            if (request.method == "POST") {
+                val buffer = Buffer()
+                checkNotNull(request.body).writeTo(buffer)
+                writes += JSONObject(buffer.readUtf8())
+            }
+            val response = if (request.url.encodedPath.endsWith("/users/me")) """{"id":1}""" else draft
+            reply(request, 200, response)
+        }
+        val posts = WordPressPosts.connect("https://example.org/wp-json", "writer", "token", transport)
+        posts.save(
+            previous = null,
+            title = "Discussion post",
+            body = "Hello",
+            options = PostSaveOptions(status = "draft", commentStatus = "open", pingStatus = "open"),
+        )
+
+        assertEquals(1, writes.size)
+        assertEquals("open", writes[0].getString("comment_status"))
+        assertEquals("open", writes[0].getString("ping_status"))
+    }
+
+    @Test
     fun refusesHttpAndDoesNotFollowRedirectWithCredentials() {
         assertThrows(IllegalArgumentException::class.java) {
             WordPressPosts.connect("http://example.org", "writer", "token")
