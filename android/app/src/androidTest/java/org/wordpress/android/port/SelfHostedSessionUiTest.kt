@@ -144,6 +144,71 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun aSecondProcessDeathWhileMediaIsRestoringKeepsTheDraft() {
+        val holdRestore = AtomicBoolean()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val snapshot = AtomicReference<Bundle>()
+        val transport = mediaTransport(postsStatus = {
+            if (holdRestore.compareAndSet(true, false)) {
+                started.countDown()
+                check(release.await(20, TimeUnit.SECONDS))
+            }
+            200
+        })
+        withRestoredSession(transport, snapshot) { scenario ->
+            editMediaTitle()
+            holdRestore.set(true)
+            try {
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+                assertTrue(started.await(10, TimeUnit.SECONDS))
+                scenario.onActivity {
+                    snapshot.set(Bundle().also { saved ->
+                        InstrumentationRegistry.getInstrumentation().callActivityOnSaveInstanceState(it, saved)
+                    })
+                    it.viewModelStore.clear()
+                }
+            } finally {
+                release.countDown()
+            }
+            scenario.recreate()
+            waitFor("Unsaved diagram")
+        }
+    }
+
+    private fun editMediaTitle() {
+        waitFor("My Site")
+        compose.onNodeWithText("Posts").performScrollTo().performClick()
+        waitFor("Media library")
+        compose.onNodeWithText("Media library").performClick()
+        waitFor("Diagram")
+        compose.onNodeWithText("Diagram").performClick()
+        compose.onNode(hasSetTextAction() and hasText("Title")).performScrollTo().performTextReplacement("Unsaved diagram")
+    }
+
+    private fun mediaTransport(paged: Boolean = false, postsStatus: () -> Int = { 200 }) =
+        OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            val diagram = """{"id":42,"source_url":"https://example.org/diagram.png","mime_type":"image/png","title":{"raw":"Diagram"}}"""
+            val first = """{"id":1,"source_url":"https://example.org/first.png","mime_type":"image/png","title":{"raw":"First photo"}}"""
+            val response = when (path) {
+                "/wp-json/" -> """{"gmt_offset":"0","timezone_string":""}"""
+                "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/types" -> "{}"
+                "/wp-json/wp/v2/settings" -> """{"title":"Media site","timezone":"UTC"}"""
+                "/wp-json/wp/v2/media" -> if (paged && request.url.queryParameter("offset") == "0") "[$first]" else "[$diagram]"
+                "/wp-json/wp/v2/media/42" -> diagram
+                else -> error("Unexpected route: $path")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(if (path == "/wp-json/wp/v2/posts") postsStatus() else 200).message("Test fixture")
+                .header("X-WP-Total", if (paged) "2" else "1").body(response.toResponseBody()).build()
+        }.build()
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun restoringWithoutAViewModelKeepsAnUnsavedCustomPost() {
         withRestoredSession(customPostTransport()) { scenario ->
             openNewBook()

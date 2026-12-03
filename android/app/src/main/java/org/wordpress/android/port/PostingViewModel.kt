@@ -154,6 +154,7 @@ class PostingViewModel internal constructor(
     private var customTypeDiscovery: Job? = null
     private var pendingCustomPostDraft: CustomPostDraftLocation? = null
     internal val mediaLibrary = MediaLibraryViewModel(viewModelScope)
+    private var pendingMediaDetail: MediaDetailLocation? = null
     private var loadPostsOnMediaExit = false
     internal var statsSource: StatsSource? = null
         private set
@@ -222,6 +223,7 @@ class PostingViewModel internal constructor(
         val startupWork = activeWork
         val selectSelfHosted = startupWork == null && !state.isDemo
         pendingCustomPostDraft = customPostDraft.takeIf { selectSelfHosted }
+        pendingMediaDetail = mediaDetail.takeIf { selectSelfHosted }
         viewModelScope.launch {
             startupWork?.join()
             if (selfHostedSession.hasCredentials()) {
@@ -467,6 +469,7 @@ class PostingViewModel internal constructor(
                     addSite(session)
                     if (detail != null) {
                         currentMediaRepository()?.let { showMedia(it, detail, loadPostsOnExit = true) }
+                        pendingMediaDetail = null
                         return@work
                     }
                     if (session.summary.id == settingsSite && session.canManageSite) {
@@ -717,7 +720,7 @@ class PostingViewModel internal constructor(
     }
 
     internal fun mediaDetailLocation(): MediaDetailLocation? {
-        if (state.screen != Screen.Media) return null
+        if (state.screen != Screen.Media) return pendingMediaDetail
         val site = state.site ?: return null
         val posts = activeSession?.posts as? WordPressPosts ?: return null
         val username = posts.selfHostedUsername ?: return null
