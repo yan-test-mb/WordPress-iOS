@@ -269,12 +269,15 @@ internal class ReaderViewModel(
         try {
             return request()
         } catch (error: IOException) {
-            if (feed.tagSlug == null || error is ReaderTagNotFound || error is ReaderSignInRequired ||
-                error is ReaderHttpFailure
+            val isSite = feed is ReaderFeed.Site
+            if ((!isSite && feed.tagSlug == null) || error is ReaderTagNotFound ||
+                error is ReaderSignInRequired || error is ReaderHttpFailure
             ) throw error
-            state = state.copy(loading = false, offline = true, refreshing = false)
-            awaitNetwork()
-            state = state.copy(loading = true, offline = false)
+            if (!isSite || !networkAvailable()) {
+                state = state.copy(loading = false, offline = true, refreshing = false)
+                awaitNetwork()
+                state = state.copy(loading = true, offline = false)
+            }
             return request()
         }
     }

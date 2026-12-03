@@ -12,13 +12,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
@@ -60,6 +64,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -100,6 +105,65 @@ class ReaderScreenTest {
         assertTrue("The date should use Arabic-Indic digits: $label", label.filter(Char::isDigit).all { it in '٠'..'٩' })
         val (day, month, year) = fields.map { layout.getBoundingBox(it).left }
         assertTrue("The Arabic date should read day/month/year from right to left", day > month && month > year)
+    }
+
+    @Test
+    fun articleHeaderScrollsAwayAtMaximumTextSize() {
+        val preferences = compose.activity.getSharedPreferences("reader_display", Context.MODE_PRIVATE)
+        val previousZoom = preferences.getInt("zoom", 100)
+        preferences.edit().putInt("zoom", 180).commit()
+        try {
+            val article = JSONObject()
+                .put("ID", 1).put("site_ID", 2).put("site_name", "Site for accessible reading")
+                .put("title", "An article with a long title that needs several lines at the maximum text size")
+                .put("content", (1..30).joinToString("") { "<p>Readable paragraph $it</p>" })
+            launchReader(narrow = true) { path ->
+                when (path) {
+                    "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$article}]}"""
+                    "/rest/v1.2/read/sites/2/posts/1/" -> article.toString()
+                    else -> """{"posts":[]}"""
+                }
+            }
+            val title = compose.onNodeWithText(article.getString("title"))
+            waitFor(article.getString("title"))
+            title.performClick()
+            title.assertIsDisplayed()
+            compose.waitUntil(10_000) { compose.runOnUiThread { currentWebView()?.canScrollVertically(1) == true } }
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            repeat(2) {
+                device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4,
+                    device.displayWidth / 2, device.displayHeight / 4, 24)
+            }
+            title.assertIsNotDisplayed()
+            compose.onNodeWithText("Back").assertIsDisplayed()
+        } finally {
+            preferences.edit().putInt("zoom", previousZoom).commit()
+        }
+    }
+
+    @Test
+    fun horizontalSwipeKeepsSingleArticlePhotoOpen() {
+        val photo = ReaderPhoto("https://example.org/photo.jpg".toHttpUrl(), "Single photo")
+        compose.setContent {
+            var open by remember { mutableStateOf(true) }
+            if (open) {
+                ReaderPhotoViewer(ReaderPhotoSelection(listOf(photo), index = 0)) { open = false }
+            }
+        }
+        val close = compose.onNodeWithContentDescription("Close viewer")
+        close.assertIsDisplayed()
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        device.swipe(device.displayWidth * 4 / 5, device.displayHeight / 2,
+            device.displayWidth / 5, device.displayHeight / 2, 30)
+        close.assertIsDisplayed()
+        val dialog = compose.onNode(isDialog())
+        dialog.performTouchInput {
+            swipe(centerRight - Offset(width * 0.1f, height * 0.08f),
+                centerLeft + Offset(width * 0.1f, height * 0.08f), durationMillis = 120)
+        }
+        close.assertIsDisplayed()
+        dialog.performTouchInput { swipe(center, center + Offset(0f, height * 0.3f), durationMillis = 120) }
+        close.assertDoesNotExist()
     }
 
     @Test
@@ -203,6 +267,26 @@ class ReaderScreenTest {
         connected.complete(Unit)
         waitFor("Recovered daily prompt")
         compose.onNodeWithText("No internet connection. Some content may be unavailable while offline.").assertDoesNotExist()
+    }
+
+    @Test
+    fun publicSiteFeedRetriesATransientFailureWithoutRefresh() {
+        val requests = AtomicInteger()
+        launchReader { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" ->
+                    """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Discover article","site_name":"Example Site"}}]}"""
+                "/rest/v1.2/read/sites/2/posts" -> {
+                    if (requests.incrementAndGet() == 1) throw IOException("Connection interrupted")
+                    """{"posts":[{"ID":2,"site_ID":2,"title":"Recovered site article"}]}"""
+                }
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Example Site")
+        compose.onNodeWithText("Example Site").performClick()
+        waitFor("Recovered site article")
+        assertEquals(2, requests.get())
     }
 
     @Test

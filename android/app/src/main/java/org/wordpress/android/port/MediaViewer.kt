@@ -100,17 +100,24 @@ internal fun ZoomableImage(
         Modifier.pointerInput(Unit) {
             val tracker = VelocityTracker()
             var distance = 0f
+            var startX = 0f
+            var sidewaysDistance = 0f
             detectVerticalDragGestures(
-                onDragStart = {
+                onDragStart = { start ->
                     tracker.resetTracking()
                     distance = 0f
+                    startX = start.x
+                    sidewaysDistance = 0f
                 },
                 onVerticalDrag = { change, amount ->
                     tracker.addPosition(change.uptimeMillis, change.position)
                     distance += amount
+                    sidewaysDistance = kotlin.math.abs(change.position.x - startX)
                 },
                 onDragEnd = {
-                    if (distance >= 72.dp.toPx() && tracker.calculateVelocity().y >= 500.dp.toPx()) swipeDown?.invoke()
+                    if (distance >= 72.dp.toPx() && distance > sidewaysDistance &&
+                        tracker.calculateVelocity().y >= 500.dp.toPx()
+                    ) swipeDown?.invoke()
                 },
             )
         }
