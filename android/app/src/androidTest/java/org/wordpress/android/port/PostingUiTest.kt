@@ -189,6 +189,21 @@ class PostingUiTest {
     }
 
     @Test
+    fun scheduledTabLabelIsReadableAtLargeFontOnANarrowScreen() {
+        withNarrowLargeFontDisplay {
+            check(instrumentation.targetContext.getSharedPreferences("demo", 0).edit().putString(
+                "posts",
+                """[{"id":1,"title":"Scheduled post","body":"","status":"future","date_gmt":"2099-03-08T07:30:00Z"}]""",
+            ).commit())
+            openDemo()
+            click("Scheduled")
+            assertSingleLine("Scheduled")
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Scheduled post"))
+            node("Scheduled post").assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun inlineFormattingButtonsHaveSpokenNamesAndButtonRoles() {
         openDemo()
         click("New post")
