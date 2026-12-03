@@ -225,6 +225,11 @@ private fun NotificationDetail(note: InboxNotification, state: NotificationsStat
                     }
                 }
             }
+            CommentModeration.entries.filter { it.isAllowed(comment) }.forEach { moderation ->
+                TextButton(onClick = { viewModel.moderate(moderation) }, enabled = !state.busy) {
+                    Text(stringResource(moderation.label), color = MaterialTheme.colorScheme.error)
+                }
+            }
             if (comment.canReply) {
                 OutlinedTextField(
                     draft,
@@ -240,11 +245,6 @@ private fun NotificationDetail(note: InboxNotification, state: NotificationsStat
                     Text(stringResource(R.string.notifications_reply))
                 }
                 if (state.replySent) Text(stringResource(R.string.notifications_reply_sent))
-            }
-            CommentModeration.entries.filter { it.isAllowed(comment) }.forEach { moderation ->
-                TextButton(onClick = { viewModel.moderate(moderation) }, enabled = !state.busy) {
-                    Text(stringResource(moderation.label), color = MaterialTheme.colorScheme.error)
-                }
             }
         }
     }
