@@ -67,6 +67,12 @@ internal data class LocalPostEdit(
                 competingChange(baseSettings?.authorId, options.authorId, remote.authorId)
             )
 
+    fun matchesUpload(remote: Post): Boolean {
+        val settings = remote.offlineSettings()
+        return title == remote.title && body == remote.body && status == remote.status &&
+            settings.overlay(options).copy(clearDateGmt = false, explicitlySticksWithPassword = false) == settings
+    }
+
     fun upload(posts: Posts, remote: Post?): Post {
         val uploadOptions = if (remote != null && baseSettings != null &&
             options.dateGmt != null && options.dateGmt == baseSettings.dateGmt
@@ -234,7 +240,7 @@ internal class OfflinePostSync(
     fun resolve(posts: Posts, conflict: PostConflict, keepLocal: Boolean): PostSyncResult {
         val edit = checkNotNull(pending(posts, conflict.local.id))
         val chosen = if (keepLocal) {
-            val remote = posts.open(edit.id)
+            val remote = posts.open(checkNotNull(remoteId(edit)))
             if (remote.modifiedGmt != conflict.remote.modifiedGmt) {
                 val local = edit.asPost()
                 return PostSyncResult(local, PostConflict(local, remote))
@@ -251,12 +257,17 @@ internal class OfflinePostSync(
     private fun sync(posts: Posts, edit: LocalPostEdit): PostSyncResult {
         edit.validationError?.let { return PostSyncResult(edit.asPost(), validationError = it) }
         return try {
-            val remoteId = if (edit.id < 0) edit.creationToken?.let(recordedCreation) else edit.id
+            val remoteId = remoteId(edit)
             val remote = try {
                 remoteId?.let(posts::open)
             } catch (error: WordPressRequestException) {
                 if (error.status != 404 && error.status != 410) throw error
                 return PostSyncResult(edit.asPost())
+            }
+            if (edit.id < 0 && remote != null) {
+                if (!edit.matchesUpload(remote)) return PostSyncResult(edit.asPost(), PostConflict(edit.asPost(), remote))
+                edits.remove(checkNotNull(posts.offlineEditsKey), edit.id)
+                return PostSyncResult(remote)
             }
             if (remote?.isEditable == false) throw WordPressRequestException(403)
             if (edit.id >= 0 && remote != null && edit.conflictsWith(remote)) {
@@ -278,6 +289,9 @@ internal class OfflinePostSync(
             PostSyncResult(edit.asPost())
         }
     }
+
+    private fun remoteId(edit: LocalPostEdit): Long? =
+        edit.id.takeIf { it > 0 } ?: edit.creationToken?.let(recordedCreation)
 
     private fun pending(posts: Posts, id: Long): LocalPostEdit? =
         posts.offlineEditsKey?.let(edits::list)?.firstOrNull { it.id == id }

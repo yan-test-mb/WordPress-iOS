@@ -530,7 +530,7 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
-    fun coldSyncUpdatesTheRecordedPostIfTheQueueWasNotCleared() {
+    fun coldSyncDoesNotReuploadTheRecordedPostIfTheQueueWasNotCleared() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val queued = LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
         val creations = context.getSharedPreferences("custom-post-creations", 0)
@@ -542,26 +542,27 @@ class SelfHostedSessionUiTest {
         check(creations.edit().putLong(token, 42L).commit())
         val creates = AtomicInteger()
         val updates = AtomicInteger()
+        val uploaded = bookResponse.replace("Unsaved manuscript", "Queued article")
         val transport = customPostTransport(postRequest = { method, path ->
             when {
                 method == "POST" && path.endsWith("/posts") -> {
                     creates.incrementAndGet()
-                    bookResponse
+                    uploaded
                 }
                 method == "POST" && path.endsWith("/posts/42") -> {
                     updates.incrementAndGet()
-                    bookResponse
+                    uploaded
                 }
-                path.endsWith("/posts/42") -> bookResponse
+                path.endsWith("/posts/42") -> uploaded
                 else -> "[]"
             }
         })
         try {
             withRestoredSession(transport) {
                 waitFor("My Site")
-                compose.waitUntil(10_000) { creates.get() + updates.get() > 0 }
+                compose.waitUntil(10_000) { queued.list(checkNotNull(offlinePosts.offlineEditsKey)).isEmpty() }
                 assertEquals(0, creates.get())
-                assertEquals(1, updates.get())
+                assertEquals(0, updates.get())
             }
         } finally {
             queued.remove(checkNotNull(offlinePosts.offlineEditsKey), pending.id)
