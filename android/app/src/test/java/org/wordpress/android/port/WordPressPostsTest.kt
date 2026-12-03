@@ -58,6 +58,30 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun customPostWritePreservesWordPressValidationMessage() {
+        val message = "This book cannot be published."
+        val transport = transport { request ->
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/wp-json/library/v1/books/7" -> {
+                    assertEquals("POST", request.method)
+                    reply(request, 400, """{"code":"rest_invalid_field","message":"$message"}""")
+                }
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+        val site = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val books = site.forType(CustomPostType("book", "Books", "books", "library/v1", setOf("editor")), CustomPostFilter.All)
+        val previous = Post(id = 7, title = "A book", body = "")
+
+        val error = assertThrows(WordPressRequestException::class.java) {
+            books.save(previous, previous.title, "Updated body", PostSaveOptions())
+        }
+        assertEquals(400, error.status)
+        assertEquals(message, error.validationMessage)
+    }
+
+    @Test
     fun discoversOnlyViewableCustomTypesWithUiAndEditorSupport() {
         val eligible = JSONObject("""{"viewable":true,"visibility":{"show_ui":true},"supports":{"editor":true}}""")
         fun entry(name: String) = JSONObject(eligible.toString()).put("name", name)
