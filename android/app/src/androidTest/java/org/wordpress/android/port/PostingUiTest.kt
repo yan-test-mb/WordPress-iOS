@@ -767,6 +767,58 @@ class PostingUiTest {
         }
     }
 
+    @Test
+    fun untouchedBlockPostCancelDoesNotPromptAndImageAndFeaturedMediaPickersWork() {
+        openDemo()
+        click("New post")
+        field("Title").performScrollTo().performTextReplacement("Block Media Post")
+        enterCodeEditor()
+        val originalBlocks =
+            "<!-- wp:paragraph -->\n<p>First block</p>\n<!-- /wp:paragraph -->\n" +
+                "<!-- wp:paragraph -->\n<p>Second block</p>\n<!-- /wp:paragraph -->"
+        field("Content").performScrollTo().performTextReplacement(originalBlocks)
+        click("Save draft", scroll = true)
+        waitFor("Back to posts")
+
+        // Enter editor untouched and press Cancel: must close without discard dialog
+        click("Edit post")
+        waitFor("+ Add block")
+        click("Cancel")
+        waitFor("Back to posts")
+
+        // Reopen, insert an Image block, and pick from Site Media
+        click("Edit post")
+        click("+ Add block", scroll = true)
+        waitFor("Image")
+        compose.onNode(hasText("Image") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        waitFor("Site Media")
+        click("Site Media", scroll = true)
+        waitFor("Site photos")
+        compose.onNode(hasText("Site photos") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        waitFor("https://demo.wordpress.org/wp-content/uploads/site-photos.jpg")
+
+        // Open Post Settings, set Featured Image from Site Media, apply, then open Pre-publish sheet
+        click("More", scroll = true)
+        waitFor("Post Settings")
+        click("Post Settings")
+        waitFor("Featured image")
+        compose.onNode(hasText("Set from Site Media") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        waitFor("Site photos")
+        compose.onNode(hasText("Site photos") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText("Remove") and hasAnyAncestor(isDialog())).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasText("Done") and hasAnyAncestor(isDialog())).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+
+        click("Publish…", scroll = true)
+        waitFor("Publish this post?")
+        waitFor("Featured image")
+        compose.onNode(hasText("Remove") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        waitFor("No featured image set.")
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+    }
+
     private fun openDemo() {
         click("Try demo", scroll = true)
         waitFor("My Site")
