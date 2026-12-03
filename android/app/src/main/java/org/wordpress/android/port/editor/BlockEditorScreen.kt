@@ -108,7 +108,7 @@ internal fun BlockEditorScreen(
     var showPreview by remember { mutableStateOf(false) }
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
-    var imageSitePickerBlockId by remember { mutableStateOf<String?>(null) }
+    var imageSitePickerBlockIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var deviceUploadBlockId by rememberSaveable { mutableStateOf<String?>(null) }
     var uploadingBlockImage by remember { mutableStateOf(false) }
     var mediaUploadError by remember { mutableStateOf<String?>(null) }
@@ -420,7 +420,7 @@ internal fun BlockEditorScreen(
                     },
                     onPickSiteImage = {
                         mediaUploadError = null
-                        imageSitePickerBlockId = block.id
+                        imageSitePickerBlockIndex = index
                     },
                     onPickDeviceImage = {
                         mediaUploadError = null
@@ -594,20 +594,21 @@ internal fun BlockEditorScreen(
         )
     }
 
-    imageSitePickerBlockId?.let { targetId ->
+    imageSitePickerBlockIndex?.let { index ->
         val repo = mediaRepository
-        if (repo != null) {
+        val block = blocks.getOrNull(index) as? EditorBlock.Image
+        if (repo != null && block != null) {
             SiteMediaPickerDialog(
                 mediaRepository = repo,
                 title = "Choose image from Site Media",
                 onSelect = { item ->
-                    applyPickedImageToBlock(targetId, item)
-                    imageSitePickerBlockId = null
+                    applyPickedImageToBlock(block.id, item)
+                    imageSitePickerBlockIndex = null
                 },
-                onDismiss = { imageSitePickerBlockId = null },
+                onDismiss = { imageSitePickerBlockIndex = null },
             )
         } else {
-            imageSitePickerBlockId = null
+            imageSitePickerBlockIndex = null
         }
     }
 
