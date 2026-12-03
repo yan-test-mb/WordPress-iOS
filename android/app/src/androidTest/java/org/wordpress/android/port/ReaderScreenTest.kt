@@ -3,15 +3,28 @@ package org.wordpress.android.port
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -33,6 +46,43 @@ class ReaderScreenTest {
     @After
     fun closeReader() {
         if (::reader.isInitialized) reader.viewModelScope.cancel()
+    }
+
+    @Test
+    fun tagFieldLabelFitsOnOneLineOnANarrowScreenWithLargeText() {
+        launchReader(narrow = true) { """{"cards":[]}""" }
+        compose.onNodeWithText("Tags").performScrollTo().performClick()
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNode(hasText("Tag") or hasText("Tag (e.g. photography)"), useUnmergedTree = true)
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(1, layouts.single().lineCount)
+    }
+
+    @Test
+    fun savedStateReopensArticleWithAFreshReaderAndBackReturnsToItsFeed() {
+        val restoration = StateRestorationTester(compose)
+        val article = """{"ID":1,"site_ID":2,"title":"Example article","content":"Article body"}"""
+        launchReader(restoration = restoration, recreateReader = true) { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$article}]}"""
+                "/rest/v1.2/read/sites/2/posts/1/" -> article
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Example article")
+        compose.onNodeWithText("Example article").performClick()
+        compose.onNodeWithText("Discover").assertDoesNotExist()
+        val original = reader
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        compose.runOnIdle { check(reader !== original) }
+        waitFor("Example article")
+        compose.onNodeWithText("Discover").assertDoesNotExist()
+        compose.onNodeWithText("Back").performClick()
+        waitFor("Example article")
+        compose.onNodeWithText("Discover").assertIsSelected()
     }
 
     @Test
@@ -273,6 +323,8 @@ class ReaderScreenTest {
         token: String? = null,
         networkAvailable: () -> Boolean = { true },
         restoration: StateRestorationTester? = null,
+        narrow: Boolean = false,
+        recreateReader: Boolean = false,
         response: (String) -> String,
     ) {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -280,9 +332,27 @@ class ReaderScreenTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(response(request.url.encodedPath).toResponseBody()).build()
         }.build()
-        reader = ReaderViewModel(compose.activity.application, ReaderApi(client), networkAvailable)
+        val application = compose.activity.application
+        fun newReader() = ReaderViewModel(application, ReaderApi(client), networkAvailable)
+        if (recreateReader) {
+            checkNotNull(restoration).setContent {
+                val current = remember { newReader().also { reader = it } }
+                DisposableEffect(current) { onDispose { current.viewModelScope.cancel() } }
+                ReaderScreen(current, close = {})
+            }
+            return
+        }
+        reader = newReader()
         if (restoration == null) {
-            compose.setContent { ReaderScreen(reader, close = {}, accessToken = token?.let { { it } }) }
+            compose.setContent {
+                if (narrow) {
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                        Box(Modifier.width(320.dp)) { ReaderScreen(reader, close = {}) }
+                    }
+                } else {
+                    ReaderScreen(reader, close = {}, accessToken = token?.let { { it } })
+                }
+            }
         } else {
             restoration.setContent { ReaderScreen(reader, close = {}, accessToken = token?.let { { it } }) }
         }

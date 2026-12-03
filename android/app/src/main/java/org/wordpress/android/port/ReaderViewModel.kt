@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import android.app.Application
 import android.net.ConnectivityManager
+import android.os.Bundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 
 internal data class ReaderState(
     val feed: ReaderFeed = ReaderFeed.Discover,
@@ -74,16 +76,39 @@ internal class ReaderViewModel(
     var state by mutableStateOf(ReaderState(savedKeys = saved.map(ReaderPost::key).toSet()))
         private set
 
-    fun start(accessToken: String?) {
+    fun start(accessToken: String?, articleLocation: Bundle? = null) {
         val nextToken = accessToken?.takeIf(String::isNotBlank)
         if (initialized && token == nextToken) return
+        val restore = articleLocation?.takeUnless { initialized || it.getBoolean("signedIn") != (nextToken != null) }
         initialized = true
         token = nextToken
         actionJob?.cancel()
         tagsJob?.cancel()
         state = state.copy(updating = false, signedIn = token != null, accountKeys = null,
             followedTags = null, loadingTags = false, tagError = null)
-        select(state.feed)
+        select(restore?.getBundle("feed")?.readerFeed() ?: state.feed)
+        if (restore != null) {
+            val reference = restore.getString("post")?.let { ReaderPost.fromJson(JSONObject(it)) }
+            val localArticle = if (token == null) saved.firstOrNull { it.key == reference?.key } else null
+            (localArticle ?: reference?.takeIf { if (it.isExternal) it.feedId > 0 else it.siteId > 0 })?.let(::open)
+        }
+    }
+
+    fun saveArticleLocation(): Bundle? = state.article?.let { article ->
+        val reference = JSONObject()
+            .put("ID", article.id)
+            .put("site_ID", article.siteId)
+            .put("feed_ID", article.feedId)
+            .put("feed_item_ID", article.feedItemId)
+            .put("URL", article.url.takeIf { it.length <= 2048 })
+            .put("is_external", article.isExternal)
+            .put("site_is_private", article.isPrivate)
+            .put("use_excerpt", article.useExcerpt)
+        Bundle().apply {
+            putString("post", reference.toString())
+            putBundle("feed", state.feed.savedLocation())
+            putBoolean("signedIn", state.signedIn)
+        }
     }
 
     fun select(feed: ReaderFeed) {

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Bundle
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -49,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,6 +80,10 @@ import okhttp3.Request
 
 @Composable
 internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToken: (() -> String)? = null) {
+    val articleLocation = rememberSaveable(
+        reader,
+        saver = Saver(save = { reader.saveArticleLocation() ?: it.value }, restore = { mutableStateOf<Bundle?>(it) }),
+    ) { mutableStateOf<Bundle?>(null) }
     LaunchedEffect(reader, accessToken) {
         val token = accessToken?.let { readToken ->
             withContext(Dispatchers.IO) {
@@ -88,7 +94,8 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                 }
             }
         }
-        reader.start(token)
+        reader.start(token, articleLocation.value)
+        articleLocation.value = null
     }
     val state = reader.state
     var commentsPostKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -379,7 +386,7 @@ private fun ReaderFeedPicker(feed: ReaderFeed, followedTags: List<ReaderTag>, se
         ) {
             OutlinedTextField(
                 tag, { tag = it }, Modifier.weight(1f),
-                label = { Text("Tag (e.g. photography)") }, singleLine = true,
+                label = { Text("Tag") }, singleLine = true,
             )
             TextButton(
                 { select(ReaderFeed.Tag(tag.trim().lowercase().replace(Regex("\\s+"), "-"))) },
