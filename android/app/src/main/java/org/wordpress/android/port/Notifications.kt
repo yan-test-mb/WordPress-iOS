@@ -24,6 +24,7 @@ internal data class NotificationComment(
     val canReply: Boolean,
     val canTrash: Boolean = false,
     val canSpam: Boolean = false,
+    val moderation: CommentModeration? = null,
 )
 
 internal enum class CommentModeration(val status: String) {

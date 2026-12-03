@@ -49,11 +49,11 @@ internal class DemoNotifications : Notifications {
     }
 
     override fun setApproved(comment: NotificationComment, approved: Boolean) {
-        updateComment(comment) { copy(approved = approved) }
+        updateComment(comment) { copy(approved = approved, moderation = null) }
     }
 
     override fun moderate(comment: NotificationComment, moderation: CommentModeration) {
-        notes = notes.filterNot { it.comment?.siteId == comment.siteId && it.comment.commentId == comment.commentId }
+        updateComment(comment) { copy(approved = false, moderation = moderation) }
     }
 
     override fun reply(comment: NotificationComment, content: String) = Unit

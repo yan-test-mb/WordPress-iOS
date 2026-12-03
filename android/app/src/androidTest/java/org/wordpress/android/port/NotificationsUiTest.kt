@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -73,7 +75,9 @@ class NotificationsUiTest {
         val composer = compose.onNode(replyField)
         composer.performScrollTo().assertIsEnabled().performTextReplacement("First reply")
         composer.assertTextContains("First reply")
-        compose.onNodeWithText("Reply").performScrollTo().assertIsEnabled().performClick()
+        // Use the Compose action so the soft keyboard does not intercept the tap.
+        compose.onNodeWithText("Reply").performScrollTo().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
 
         compose.waitUntil("reply was sent and the composer reset", 5_000) {
             compose.onAllNodes(hasText("Reply sent.")).fetchSemanticsNodes().size == 1 &&
@@ -92,7 +96,7 @@ class NotificationsUiTest {
         compose.onNodeWithText("Today").assertIsDisplayed()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Yesterday"))
         compose.onNodeWithText("Yesterday").assertIsDisplayed()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Today"))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Refresh"))
         compose.onNode(hasScrollToNodeAction()).performTouchInput { swipeDown() }
         val refresh = hasText("Refresh")
         compose.waitUntil("pull starts refresh", 3_000) {
@@ -126,25 +130,37 @@ class NotificationsUiTest {
 
     @Test
     fun commentCanBeMovedToTrash() {
-        moderateComment("Move to Trash", "Comment moved to trash.")
+        moderateComment("Move to Trash") {
+            compose.onNodeWithText("In Trash").performScrollTo().assertIsDisplayed()
+        }
     }
 
     @Test
     fun commentCanBeMarkedAsSpam() {
-        moderateComment("Spam", "Comment marked as spam.")
+        moderateComment("Spam") {
+            compose.onNodeWithText("Spam").performScrollTo().assertIsSelected()
+        }
     }
 
-    private fun moderateComment(action: String, confirmation: String) {
+    private fun moderateComment(action: String, assertModerated: () -> Unit) {
         val subject = "Reyansh Pawar commented on My Top 10 Pastry Recipes"
         openDemoNotification(subject)
+        compose.onNodeWithText("STATUS").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(action).performScrollTo().assertIsEnabled().performClick()
         compose.waitUntil("moderation completes", 5_000) {
-            compose.onAllNodes(hasText(confirmation)).fetchSemanticsNodes().size == 1
+            compose.onAllNodes(hasText("Approved") and isEnabled()).fetchSemanticsNodes().size == 1
         }
-        compose.onNodeWithText(confirmation).performScrollTo().assertIsDisplayed()
+        assertModerated()
+        compose.onNodeWithText("Move to Trash").assertDoesNotExist()
         compose.onNodeWithText("Back to notifications").performClick()
-        compose.onNodeWithText("Comments").performClick()
-        compose.onNodeWithText("No notifications in this filter.").assertIsDisplayed()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(subject))
+        compose.onNodeWithText(subject).performClick()
+        assertModerated()
+        compose.onNodeWithText("Approved").performScrollTo().assertIsEnabled().performClick()
+        compose.waitUntil("comment is restored", 5_000) {
+            compose.onAllNodes(hasText("Move to Trash")).fetchSemanticsNodes().size == 1
+        }
+        compose.onNodeWithText("Approved").performScrollTo().assertIsSelected()
     }
 
     private fun openDemoNotification(subject: String) {

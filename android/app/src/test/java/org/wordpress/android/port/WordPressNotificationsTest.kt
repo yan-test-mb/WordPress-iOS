@@ -103,7 +103,7 @@ class WordPressNotificationsTest {
     }
 
     @Test
-    fun demoTrashAndSpamRemoveTheMatchingCommentOnReload() {
+    fun demoModerationKeepsTheCommentInTheInboxAndCanBeReversed() {
         for (moderation in CommentModeration.entries) {
             val demo = DemoNotifications()
             val original = demo.list()
@@ -111,8 +111,21 @@ class WordPressNotificationsTest {
             val comment = checkNotNull(note.comment)
             assertTrue(moderation.isAllowed(comment))
             demo.moderate(comment, moderation)
-            assertEquals(original - note, demo.list())
+            val updatedComment = comment.copy(approved = false, moderation = moderation)
+            assertEquals(original.map { if (it == note) note.copy(comment = updatedComment) else it }, demo.list())
+            demo.setApproved(updatedComment, true)
+            assertEquals(original, demo.list())
         }
+    }
+
+    @Test
+    fun recentlyReadNotesStayVisibleInUnreadUntilItsCacheClears() {
+        val note = DemoNotifications().list().first().copy(unread = false)
+        val state = NotificationsState(
+            notes = listOf(note), filter = NotificationFilter.Unread, recentlyReadIds = setOf(note.id),
+        )
+        assertEquals(listOf(note), state.visibleNotes)
+        assertTrue(state.copy(recentlyReadIds = emptySet()).visibleNotes.isEmpty())
     }
 
     @Test

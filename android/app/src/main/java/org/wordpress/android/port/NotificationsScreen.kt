@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -22,12 +23,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -83,30 +87,11 @@ private fun NotificationInbox(state: NotificationsState, viewModel: Notification
         Text(stringResource(R.string.notifications_sign_in), Modifier.padding(24.dp))
         return
     }
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        NotificationFilter.entries.forEach { filter ->
-            FilterChip(
-                selected = state.filter == filter,
-                onClick = { viewModel.filter(filter) },
-                label = { Text(stringResource(filter.label)) },
-            )
-        }
-    }
-    Row(Modifier.padding(horizontal = 12.dp)) {
-        TextButton(viewModel::refresh, enabled = !state.busy) { Text(stringResource(R.string.notifications_refresh)) }
-        TextButton(
-            viewModel::markAllRead,
-            enabled = !state.busy && state.notes.any { it.unread && it.id !in state.moderatedComments },
-        ) {
-            Text(stringResource(R.string.notifications_mark_all_read))
-        }
-    }
     val sections = NotificationDateSection.group(state.visibleNotes)
-    PullToRefreshBox(state.refreshing, viewModel::pullToRefresh, Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize()) {
+    val pull = rememberPullToRefreshState()
+    PullToRefreshBox(state.refreshing, viewModel::pullToRefresh, Modifier.fillMaxSize(), state = pull) {
+        LazyColumn(Modifier.fillMaxSize().padding(top = 64.dp * pull.distanceFraction.coerceIn(0f, 1f))) {
+            item(key = "filters") { NotificationInboxControls(state, viewModel) }
             if (!state.busy && state.error == null && sections.isEmpty()) {
                 item { Text(stringResource(R.string.notifications_empty), Modifier.padding(24.dp)) }
             }
@@ -128,6 +113,28 @@ private fun NotificationInbox(state: NotificationsState, viewModel: Notification
 }
 
 @Composable
+private fun NotificationInboxControls(state: NotificationsState, viewModel: NotificationsViewModel) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        NotificationFilter.entries.forEach { filter ->
+            FilterChip(
+                selected = state.filter == filter,
+                onClick = { viewModel.filter(filter) },
+                label = { Text(stringResource(filter.label)) },
+            )
+        }
+    }
+    Row(Modifier.padding(horizontal = 12.dp)) {
+        TextButton(viewModel::refresh, enabled = !state.busy) { Text(stringResource(R.string.notifications_refresh)) }
+        TextButton(viewModel::markAllRead, enabled = !state.busy && state.notes.any(InboxNotification::unread)) {
+            Text(stringResource(R.string.notifications_mark_all_read))
+        }
+    }
+}
+
+@Composable
 private fun NotificationRow(note: InboxNotification, enabled: Boolean, open: () -> Unit, toggleRead: () -> Unit) {
     val readLabel = stringResource(if (note.unread) R.string.notifications_swipe_read else R.string.notifications_swipe_unread)
     val onToggle by rememberUpdatedState(toggleRead)
@@ -142,11 +149,11 @@ private fun NotificationRow(note: InboxNotification, enabled: Boolean, open: () 
         gesturesEnabled = enabled,
         backgroundContent = {
             Box(
-                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.secondaryContainer)
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.onSurfaceVariant)
                     .padding(start = 24.dp).clearAndSetSemantics {},
                 contentAlignment = Alignment.CenterStart,
             ) {
-                Text(readLabel, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                Text(readLabel, color = MaterialTheme.colorScheme.surface)
             }
         },
     ) {
@@ -207,10 +214,6 @@ private fun NotificationDetail(note: InboxNotification, state: NotificationsStat
         TextButton(onClick = { viewModel.setRead(note.unread) }, enabled = !state.busy) {
             Text(stringResource(if (note.unread) R.string.notifications_mark_read else R.string.notifications_mark_unread))
         }
-        state.moderatedComments[note.id]?.let { moderation ->
-            Text(stringResource(moderation.confirmation))
-            return@Column
-        }
         note.comment?.let { comment ->
             HorizontalDivider()
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -218,16 +221,6 @@ private fun NotificationDetail(note: InboxNotification, state: NotificationsStat
                     TextButton(viewModel::toggleLike, enabled = !state.busy) {
                         Text(stringResource(if (liked) R.string.notifications_unlike else R.string.notifications_like))
                     }
-                }
-                comment.approved?.let { approved ->
-                    TextButton(viewModel::toggleApproval, enabled = !state.busy) {
-                        Text(stringResource(if (approved) R.string.notifications_unapprove else R.string.notifications_approve))
-                    }
-                }
-            }
-            CommentModeration.entries.filter { it.isAllowed(comment) }.forEach { moderation ->
-                TextButton(onClick = { viewModel.moderate(moderation) }, enabled = !state.busy) {
-                    Text(stringResource(moderation.label), color = MaterialTheme.colorScheme.error)
                 }
             }
             if (comment.canReply) {
@@ -246,6 +239,7 @@ private fun NotificationDetail(note: InboxNotification, state: NotificationsStat
                 }
                 if (state.replySent) Text(stringResource(R.string.notifications_reply_sent))
             }
+            CommentStatusControls(comment, !state.busy, viewModel)
         }
     }
 }
@@ -259,17 +253,53 @@ private val NotificationDateSection.label: Int
         NotificationDateSection.Months -> R.string.notifications_older_month
     }
 
-private val CommentModeration.label: Int
-    get() = when (this) {
-        CommentModeration.Trash -> R.string.notifications_trash
-        CommentModeration.Spam -> R.string.notifications_spam
+@Composable
+private fun CommentStatusControls(comment: NotificationComment, enabled: Boolean, viewModel: NotificationsViewModel) {
+    if (comment.approved == null && !comment.canSpam && !comment.canTrash) return
+    Text(
+        stringResource(R.string.notifications_comment_status),
+        Modifier.semantics { heading() },
+        style = MaterialTheme.typography.labelMedium,
+    )
+    comment.approved?.let { approved ->
+        CommentStatusRow(R.string.notifications_approved, approved && comment.moderation == null, enabled) {
+            viewModel.setApproval(true)
+        }
+        CommentStatusRow(R.string.notifications_pending, !approved && comment.moderation == null, enabled) {
+            viewModel.setApproval(false)
+        }
     }
+    if (comment.canSpam) {
+        CommentStatusRow(R.string.notifications_spam, comment.moderation == CommentModeration.Spam, enabled) {
+            viewModel.moderate(CommentModeration.Spam)
+        }
+    }
+    if (comment.moderation == CommentModeration.Trash) {
+        Text(stringResource(R.string.notifications_trashed_status), style = MaterialTheme.typography.bodyMedium)
+    } else if (comment.canTrash && comment.moderation == null) {
+        TextButton(
+            onClick = { viewModel.moderate(CommentModeration.Trash) },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = enabled,
+        ) {
+            Text(stringResource(R.string.notifications_trash), color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
 
-private val CommentModeration.confirmation: Int
-    get() = when (this) {
-        CommentModeration.Trash -> R.string.notifications_trashed
-        CommentModeration.Spam -> R.string.notifications_spammed
+@Composable
+private fun CommentStatusRow(@StringRes label: Int, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(label))
+        RadioButton(selected, onClick = null, enabled = enabled)
     }
+    HorizontalDivider()
+}
 
 @Composable
 private fun InboxNotification.displaySubject(): String = subject.ifBlank { stringResource(R.string.notifications_generic_detail) }
