@@ -49,7 +49,8 @@ class WordPressPostsTest {
             when (request.url.encodedPath) {
                 "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
                 "/wp-json/wp/v2/categories" -> if (request.url.queryParameter("page") == "1") {
-                    reply(request, 200, """[{"id":2,"name":"News"}]""", pages = "2")
+                    assertEquals("id,name,parent", request.url.queryParameter("_fields"))
+                    reply(request, 200, """[{"id":2,"name":"News"},{"id":8,"name":"Engineering","parent":2}]""", pages = "2")
                 } else {
                     assertEquals("2", request.url.queryParameter("page"))
                     reply(request, 200, """[{"id":5,"name":"Engineering"}]""", pages = "2")
@@ -79,7 +80,11 @@ class WordPressPostsTest {
             }
         }
         val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
-        assertEquals(listOf(PostChoice(2, "News"), PostChoice(5, "Engineering")), posts.organization.choices(PostChoiceKind.Categories))
+        val categories = posts.organization.choices(PostChoiceKind.Categories)
+        assertEquals(listOf(PostChoice(2, "News"), PostChoice(8, "Engineering", 2), PostChoice(5, "Engineering")), categories)
+        assertEquals(listOf(2L to 0, 8L to 1, 5L to 0), categories.categoryHierarchy().map { (choice, depth) ->
+            choice.id to depth
+        })
         assertEquals(PostChoice(6, "Parity"), posts.organization.add(PostChoiceKind.Tags, "Parity"))
         assertEquals(listOf(PostChoice(7, "Author")), posts.organization.choices(PostChoiceKind.Author))
 

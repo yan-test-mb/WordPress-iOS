@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
@@ -36,6 +37,7 @@ import org.json.JSONException
 import org.wordpress.android.port.PostChoice
 import org.wordpress.android.port.PostChoiceKind
 import org.wordpress.android.port.PostOrganization
+import org.wordpress.android.port.categoryHierarchy
 
 internal class PostChoiceCatalog(private val source: PostOrganization?) {
     val available = source != null
@@ -115,8 +117,21 @@ internal fun PostOrganizationPicker(
                         label = { Text("Search ${kind.label.lowercase()}") }, singleLine = true,
                     )
                     val matching = choices.filter { it.displayName().contains(query.trim(), ignoreCase = true) }
+                    val rows = if (kind == PostChoiceKind.Categories) {
+                        val byId = choices.associateBy(PostChoice::id)
+                        val visible = mutableSetOf<Long>()
+                        for (match in matching) {
+                            var choice: PostChoice? = match
+                            while (choice != null && visible.add(choice.id)) {
+                                choice = byId[choice.parentId]
+                            }
+                        }
+                        choices.categoryHierarchy().filter { (choice, _) -> choice.id in visible }
+                    } else {
+                        matching.map { it to 0 }
+                    }
                     LazyColumn(Modifier.heightIn(max = 240.dp)) {
-                        items(matching, key = PostChoice::id) { choice ->
+                        items(rows, key = { it.first.id }) { (choice, depth) ->
                             val checked = choice.id in selected
                             Row(
                                 Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
@@ -130,7 +145,7 @@ internal fun PostOrganizationPicker(
                                         },
                                     )
                                     if (single) dismiss()
-                                },
+                                }.padding(start = (16 * depth.coerceAtMost(6)).dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 if (single) RadioButton(checked, null) else Checkbox(checked, null)

@@ -147,7 +147,7 @@ class WordPressPosts private constructor(
                 val query = buildList {
                     add("per_page" to "100")
                     add("page" to page.toString())
-                    add("_fields" to "id,name")
+                    add("_fields" to if (kind == PostChoiceKind.Categories) "id,name,parent" else "id,name")
                     if (kind == PostChoiceKind.Author) add("who" to "authors")
                 }
                 val reply = request(kind.route, *query.toTypedArray())
@@ -163,7 +163,7 @@ class WordPressPosts private constructor(
         }
     }
 
-    private fun JSONObject.postChoice() = PostChoice(getLong("id"), getString("name"))
+    private fun JSONObject.postChoice() = PostChoice(getLong("id"), getString("name"), optLong("parent"))
 
     override fun list(page: Int, search: String): PostPage {
         val term = search.trim()
