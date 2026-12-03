@@ -55,14 +55,19 @@ class SelfHostedSessionUiTest {
     @Test
     @SdkSuppress(minSdkVersion = 29)
     fun scheduledPostShowsTheSiteTimeInListPreviewAndSettings() {
+        val siteTimeZone = AtomicReference("Australia/Sydney")
         val post = """{"id":42,"status":"future","date_gmt":"2099-06-01T16:30:00",
             "title":{"raw":"Site time example","rendered":"Site time example"},"content":{"raw":"","rendered":""}}"""
+        fun postFor(zone: String) = if (zone == "America/Los_Angeles") {
+            JSONObject(post).put("date", "2099-06-01T09:30:00").toString()
+        } else post
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
+            val zone = siteTimeZone.get()
             val body = when (request.url.encodedPath) {
-                "/wp-json/wp/v2/posts" -> "[$post]"
-                "/wp-json/wp/v2/posts/42" -> post
-                "/wp-json/wp/v2/settings" -> """{"title":"Sydney site","timezone":"Australia/Sydney"}"""
+                "/wp-json/wp/v2/posts" -> "[${postFor(zone)}]"
+                "/wp-json/wp/v2/posts/42" -> postFor(zone)
+                "/wp-json/wp/v2/settings" -> """{"title":"Sydney site","timezone":"$zone"}"""
                 "/wp-json/wp/v2/types" -> "{}"
                 "/wp-json/wp/v2/users/me" -> """{"id":1,"capabilities":{}}"""
                 else -> error("Unexpected route: ${request.url.encodedPath}")
@@ -74,18 +79,22 @@ class SelfHostedSessionUiTest {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val locale = context.resources.configuration.locales[0]
             val date = Date.from(Instant.parse("2099-06-01T16:30:00Z"))
-            val zone = TimeZone.getTimeZone("Australia/Sydney")
-            val time = android.text.format.DateFormat.getTimeFormat(context)
-                .apply { timeZone = zone }.format(date)
-            val day = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, locale)
-                .apply { timeZone = zone }.format(date)
-            val label = android.icu.text.RelativeDateTimeFormatter.getInstance(locale).combineDateAndTime(day, time)
+            fun labelFor(zoneId: String): String {
+                val zone = TimeZone.getTimeZone(zoneId)
+                val time = android.text.format.DateFormat.getTimeFormat(context)
+                    .apply { timeZone = zone }.format(date)
+                val day = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, locale)
+                    .apply { timeZone = zone }.format(date)
+                return android.icu.text.RelativeDateTimeFormatter.getInstance(locale).combineDateAndTime(day, time)
+            }
             fun String.withNormalizedSpaces() = map { if (it.isWhitespace()) ' ' else it }.joinToString("")
-            val scheduled = SemanticsMatcher("Scheduled label showing $label") { node ->
+            fun scheduledShowing(label: String) = SemanticsMatcher("Scheduled label showing $label") { node ->
                 node.config.getOrNull(SemanticsProperties.Text)?.any {
                     it.text.withNormalizedSpaces() == "Scheduled · $label".withNormalizedSpaces()
                 } == true
             }
+            val label = labelFor(siteTimeZone.get())
+            val scheduled = scheduledShowing(label)
 
             waitFor("My Site")
             compose.onNodeWithText("Posts").performClick()
@@ -103,8 +112,20 @@ class SelfHostedSessionUiTest {
             compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
             capturePostRegressionScreenshot("post-site-time-settings")
 
-            assertTrue("The post list should show the site time $time", listShowsSiteTime)
-            assertTrue("The preview should show the site time $time", previewShowsSiteTime)
+            assertTrue("The post list should show the site time $label", listShowsSiteTime)
+            assertTrue("The preview should show the site time $label", previewShowsSiteTime)
+
+            compose.onNodeWithText("Done").performClick()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithText("Back to posts").performClick()
+            siteTimeZone.set("America/Los_Angeles")
+            val refreshed = scheduledShowing(labelFor(siteTimeZone.get()))
+            compose.onNodeWithText("Refresh").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(refreshed).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(refreshed).assertIsDisplayed()
+            compose.onNodeWithText("Site time example").performClick()
+            waitFor("Edit post")
+            compose.onNode(refreshed).assertIsDisplayed()
         }
     }
 

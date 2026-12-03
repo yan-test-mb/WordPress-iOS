@@ -777,15 +777,23 @@ class PostingViewModel internal constructor(
                 val collection = verified.forCurrentType(type, filter)
                 val listed = offline.list(collection, page, cached)
                 val canCreatePost = listed.page.canCreatePost
-                if (type == null && more && canCreatePost != null && canCreatePost != session.summary.canCreatePost) {
-                    Triple(verified, 1, offline.list(collection, 1))
-                } else Triple(verified, page, listed)
+                val (loadedPage, loaded) = if (type == null && more && canCreatePost != null &&
+                    canCreatePost != session.summary.canCreatePost
+                ) {
+                    1 to offline.list(collection, 1)
+                } else page to listed
+                val zone = if (loadedPage == 1 && verified is WordPressPosts &&
+                    session.summary.wordpressComId == null && loaded.page.posts.any(Post::isScheduled)
+                ) verified.siteMetadata().timeZone else null
+                Triple(verified, loadedPage to loaded, zone)
             },
-            update = { (verified, loadedPage, firstPage) ->
+            update = { (verified, pageResult, zone) ->
+                val (loadedPage, firstPage) = pageResult
                 val (result, conflicts) = firstPage
-                val site = if (type == null && result.canCreatePost != null) {
-                    session.summary.copy(canCreatePost = result.canCreatePost)
-                } else session.summary
+                val site = session.summary.copy(
+                    canCreatePost = result.canCreatePost.takeIf { type == null } ?: session.summary.canCreatePost,
+                    timeZone = zone ?: session.summary.timeZone,
+                )
                 val createPermissions = when {
                     type == null || result.canCreatePost == null -> session.customTypesWithCreatePermission
                     result.canCreatePost -> session.customTypesWithCreatePermission + type.slug
