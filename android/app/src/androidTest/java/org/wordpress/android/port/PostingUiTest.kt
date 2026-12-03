@@ -8,12 +8,16 @@ import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -21,9 +25,12 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.text.TextRange
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -130,6 +137,60 @@ class PostingUiTest {
         node("Your first draft").assertIsDisplayed()
         device.pressBack()
         waitFor("Posts")
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun mediaEditsCanBeKeptSavedOrDiscardedWithEitherBackAction() {
+        openDemo()
+        click("Media library")
+        waitFor("Site photos")
+        click("Site photos")
+        val title = field("Title")
+        val caption = field("Caption")
+        val alt = field("Alt text")
+        node("Save").assertIsNotEnabled()
+        title.performScrollTo().performTextReplacement("Site image")
+        hideKeyboard()
+        caption.performScrollTo().performTextReplacement("Site notes")
+        caption.performTextInputSelection(TextRange(4))
+        caption.performTextInput(" media")
+        hideKeyboard()
+        alt.performScrollTo().performTextReplacement("Site logo")
+        hideKeyboard()
+        caption.assertTextContains("Site media notes")
+        node("Save").assertIsEnabled()
+
+        device.pressBack()
+        waitFor("Discard changes?")
+        click("Keep editing")
+        caption.assertTextContains("Site media notes")
+        click("Back to library")
+        waitFor("Discard changes?")
+        click("Keep editing")
+        title.assertTextContains("Site image")
+        alt.assertTextContains("Site logo")
+
+        click("Save", scroll = true)
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("Back to library") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        node("Save").assertIsNotEnabled()
+        click("Back to library")
+        waitFor("Media library")
+        click("Site image")
+        title.assertTextContains("Site image")
+        caption.assertTextContains("Site media notes")
+        alt.assertTextContains("Site logo")
+        caption.performScrollTo().performTextReplacement("Discard this")
+        hideKeyboard()
+        click("Back to library")
+        waitFor("Discard changes?")
+        click("Discard")
+        waitFor("Media library")
+        click("Site image")
+        caption.assertTextContains("Site media notes")
+        node("Save").assertIsNotEnabled()
     }
 
     @Test
