@@ -409,7 +409,7 @@ class WordPressPosts private constructor(
         private fun noRedirects(client: OkHttpClient): OkHttpClient =
             client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
-        private fun requireSiteUrl(site: String): HttpUrl {
+        internal fun requireSiteUrl(site: String): HttpUrl {
             val input = site.trim()
             val url = (if ("://" in input) input else "https://$input").toHttpUrlOrNull()
             require(url != null && url.isHttps && url.username.isEmpty() && url.password.isEmpty() && url.fragment == null) {
