@@ -158,6 +158,7 @@ internal fun PostOrganizationPicker(
                         TextButton(
                             enabled = !adding,
                             onClick = {
+                                addError = null
                                 adding = true
                                 scope.launch {
                                     try {
