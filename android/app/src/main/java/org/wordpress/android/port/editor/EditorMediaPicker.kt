@@ -184,7 +184,7 @@ internal fun FeaturedImageSection(
 ) {
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
-    var showSitePicker by remember { mutableStateOf(false) }
+    var showSitePicker by rememberSaveable { mutableStateOf(false) }
     var uploading by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
     var loadedItem by remember(featuredMediaId) { mutableStateOf<MediaItem?>(null) }
