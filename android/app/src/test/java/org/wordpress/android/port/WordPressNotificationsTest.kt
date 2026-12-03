@@ -213,6 +213,46 @@ class WordPressNotificationsTest {
     }
 
     @Test
+    fun refreshReadsTheCommentStatusAndRetainsTheLastConfirmedStatusOnlyIfUnavailable() {
+        val comment = NotificationComment(181977606, 2, false, true, true)
+        for (moderation in CommentModeration.entries) {
+            respond("""{"status":"${moderation.status}"}""")
+            assertEquals(
+                comment.copy(approved = false, moderation = moderation),
+                api.refreshCommentStatus(comment, moderation),
+            )
+            val request = server.takeRequest()
+            assertEquals("GET", request.method)
+            assertEquals("/rest/v1.1/sites/181977606/comments/2", request.requestUrl?.encodedPath)
+            assertEquals("edit", request.requestUrl?.queryParameter("context"))
+        }
+        respond("""{"status":"approved"}""")
+        assertEquals(comment, api.refreshCommentStatus(comment, CommentModeration.Trash))
+        respond("""{"status":"unapproved"}""")
+        assertEquals(comment.copy(approved = false), api.refreshCommentStatus(comment, CommentModeration.Trash))
+        server.enqueue(MockResponse().setResponseCode(403))
+        assertEquals(
+            comment.copy(approved = false, moderation = CommentModeration.Trash),
+            api.refreshCommentStatus(comment, CommentModeration.Trash),
+        )
+    }
+
+    @Test
+    fun notificationCommentUsesAnExplicitServerStatusBeforeItsApprovalFlag() {
+        respond(
+            """
+            {"notes":[{"id":1,"type":"comment","body":[
+              {"type":"comment","status":"spam","meta":{"ids":{"site":1,"comment":2}},
+               "actions":{"approve-comment":true,"spam-comment":false}}
+            ]}]}
+            """,
+        )
+        val comment = checkNotNull(api.list().single().comment)
+        assertEquals(CommentModeration.Spam, comment.moderation)
+        assertEquals(false, comment.approved)
+    }
+
+    @Test
     fun authenticationFailureIsNotAnEmptyInbox() {
         server.enqueue(MockResponse().setResponseCode(401))
         assertEquals(401, assertThrows(WordPressRequestException::class.java, api::list).status)

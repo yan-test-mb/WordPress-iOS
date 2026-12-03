@@ -74,6 +74,7 @@ internal enum class NotificationFilter {
 
 internal interface Notifications {
     fun list(): List<InboxNotification>
+    fun refreshCommentStatus(comment: NotificationComment, previous: CommentModeration): NotificationComment = comment
     fun setRead(ids: List<String>, read: Boolean)
     fun setLiked(comment: NotificationComment, liked: Boolean)
     fun setApproved(comment: NotificationComment, approved: Boolean)

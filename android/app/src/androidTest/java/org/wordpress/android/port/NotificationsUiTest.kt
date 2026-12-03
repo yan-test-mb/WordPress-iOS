@@ -25,6 +25,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeRight
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.util.concurrent.atomic.AtomicReference
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -170,17 +171,21 @@ class NotificationsUiTest {
     }
 
     @Test
-    fun refreshUsesServerStateWhenACommentIsRestoredElsewhere() {
+    fun refreshUsesConfirmedModerationAndDetectsWhenTheCommentIsRestoredElsewhere() {
         val approvedNote = """
             {"notes":[{"id":1,"type":"comment","unread":false,
               "body":[{"type":"comment","meta":{"ids":{"site":1,"comment":2}},
               "actions":{"approve-comment":true,"spam-comment":false}}]}]}
         """.trimIndent()
+        val serverStatus = AtomicReference("approved")
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val body = when (request.url.encodedPath) {
                 "/rest/v1.1/notifications/" -> approvedNote
-                "/rest/v1.1/sites/1/comments/2" -> """{"status":"spam"}"""
+                "/rest/v1.1/sites/1/comments/2" -> {
+                    if (request.method == "POST") serverStatus.set("spam")
+                    """{"status":"${serverStatus.get()}"}"""
+                }
                 else -> error("Unexpected request path: ${request.url.encodedPath}")
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
@@ -195,6 +200,11 @@ class NotificationsUiTest {
         }
         compose.waitUntil(5_000) { !inbox.state.busy && inbox.state.selected?.comment?.moderation == CommentModeration.Spam }
         compose.runOnIdle { inbox.back() }
+        compose.waitUntil(5_000) {
+            !inbox.state.busy && inbox.state.notes.single().comment?.moderation == CommentModeration.Spam
+        }
+        serverStatus.set("approved")
+        compose.runOnIdle { inbox.refresh() }
         compose.waitUntil(5_000) {
             !inbox.state.busy && inbox.state.notes.single().comment?.let { it.approved == true && it.moderation == null } == true
         }

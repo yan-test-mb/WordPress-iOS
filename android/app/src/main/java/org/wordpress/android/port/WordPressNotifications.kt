@@ -10,6 +10,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 internal class WordPressNotifications(
@@ -30,6 +31,19 @@ internal class WordPressNotifications(
             "fields" to "id,note_hash,type,unread,body,subject,timestamp,meta",
         ).getJSONArray("notes")
         return notes.objects().mapNotNull(::parseNotification).distinctBy(InboxNotification::id)
+    }
+
+    override fun refreshCommentStatus(comment: NotificationComment, previous: CommentModeration): NotificationComment {
+        val status = try {
+            request(comment.route, "context" to "edit").text("status")
+        } catch (_: IOException) {
+            null
+        } catch (_: JSONException) {
+            null
+        }
+        return comment.withServerStatus(status)
+            ?: if (comment.moderation != null) comment
+            else comment.copy(approved = comment.approved?.let { false }, moderation = previous)
     }
 
     override fun setRead(ids: List<String>, read: Boolean) {
@@ -126,12 +140,23 @@ private fun parseComment(note: JSONObject, block: JSONObject): NotificationComme
     val site = id("site") ?: return null
     val comment = id("comment") ?: return null
     val actions = block.optJSONObject("actions") ?: return null
-    return NotificationComment(
+    val parsed = NotificationComment(
         site, comment, actions.flag("like-comment"), actions.flag("approve-comment"),
         actions.flag("replyto-comment") == true,
         canTrash = actions.has("trash-comment"),
         canSpam = actions.has("spam-comment"),
     )
+    return parsed.withServerStatus(block.text("status")) ?: parsed
+}
+
+private fun NotificationComment.withServerStatus(status: String?): NotificationComment? {
+    val moderated = CommentModeration.entries.firstOrNull { it.status == status }
+    return when {
+        moderated != null -> copy(approved = approved?.let { false }, moderation = moderated)
+        status == "approved" -> copy(approved = approved?.let { true }, moderation = null)
+        status == "unapproved" || status == "pending" -> copy(approved = approved?.let { false }, moderation = null)
+        else -> null
+    }
 }
 
 private fun JSONArray?.objects(): List<JSONObject> =

@@ -64,12 +64,31 @@ internal class NotificationsViewModel(
         state = NotificationsState()
     }
 
-    fun refresh() = work(
-        if (state.refreshing) R.string.notifications_pull_error else R.string.notifications_load_error,
-        { list() },
-        clearRecentlyRead = true,
-    ) { notes ->
-        state = state.copy(notes = notes)
+    fun refresh() {
+        val previousStatuses = state.notes.mapNotNull { note ->
+            val comment = note.comment ?: return@mapNotNull null
+            val moderation = comment.moderation ?: return@mapNotNull null
+            (comment.siteId to comment.commentId) to moderation
+        }.toMap()
+        work(
+            if (state.refreshing) R.string.notifications_pull_error else R.string.notifications_load_error,
+            {
+                val refreshed = mutableMapOf<Pair<Long, Long>, NotificationComment>()
+                list().map { note ->
+                    val comment = note.comment ?: return@map note
+                    val key = comment.siteId to comment.commentId
+                    val previous = previousStatuses[key] ?: return@map note
+                    val status = refreshed.getOrPut(key) { refreshCommentStatus(comment, previous) }
+                    note.copy(comment = comment.copy(
+                        approved = comment.approved?.let { status.approved ?: it },
+                        moderation = status.moderation,
+                    ))
+                }
+            },
+            clearRecentlyRead = true,
+        ) { notes ->
+            state = state.copy(notes = notes)
+        }
     }
 
     fun pullToRefresh() {
@@ -156,7 +175,7 @@ internal class NotificationsViewModel(
         state = state.copy(notes = state.notes.map { note ->
             val comment = note.comment
             if (comment?.siteId == target.siteId && comment.commentId == target.commentId) {
-                note.copy(comment = comment.copy(approved = approved, moderation = moderation))
+                note.copy(comment = comment.copy(approved = comment.approved?.let { approved }, moderation = moderation))
             } else note
         })
         resyncAfterModeration = true
