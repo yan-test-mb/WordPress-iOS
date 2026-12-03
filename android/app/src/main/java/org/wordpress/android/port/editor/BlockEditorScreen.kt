@@ -136,8 +136,8 @@ internal fun BlockEditorScreen(
                 val updated = current.copy(
                     mediaId = item.id,
                     url = item.sourceUrl ?: item.thumbnail.orEmpty(),
-                    alt = item.metadata.altText.ifBlank { current.alt },
-                    caption = item.metadata.caption.ifBlank { current.caption },
+                    alt = item.metadata.altText,
+                    caption = item.metadata.caption,
                     originalRaw = null,
                 )
                 val next = blocks.toMutableList().apply { set(idx, updated) }
