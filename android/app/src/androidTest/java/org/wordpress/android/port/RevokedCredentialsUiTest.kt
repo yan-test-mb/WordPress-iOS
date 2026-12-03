@@ -42,6 +42,7 @@ class RevokedCredentialsUiTest {
         val oldPassword = request.header("Authorization") == Credentials.basic("writer", "oldpassword")
         val subscriber = request.header("Authorization") == Credentials.basic("subscriber", "test-password")
         val rejected = revoked.get() && oldPassword
+        val scheduled = request.url.queryParameter("status") == "future"
         val (status, body) = when (request.url.encodedPath) {
             "/wp-json/wp/v2/users/me" -> if (request.method == "POST") {
                 400 to """{"code":"rest_invalid_param","message":"Invalid parameter(s): email","data":{"params":{"email":"Invalid email address."}}}"""
@@ -60,6 +61,8 @@ class RevokedCredentialsUiTest {
                 }
             } else if (rejected) {
                 400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
+            } else if (scheduled) {
+                200 to "[]"
             } else {
                 val title = if (oldPassword) "Cached post" else "Fresh post"
                 200 to """[{"id":1,"status":"publish","title":{"rendered":"$title"},"content":{"rendered":"Hello"}}]"""
@@ -67,7 +70,8 @@ class RevokedCredentialsUiTest {
             else -> error("Unexpected route: ${request.url}")
         }
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
-            .code(status).message(status.toString()).header("X-WP-TotalPages", "2").body(body.toResponseBody()).build()
+            .code(status).message(status.toString()).header("X-WP-TotalPages", if (scheduled) "0" else "2")
+            .body(body.toResponseBody()).build()
     }.build()
 
     @After
@@ -296,6 +300,8 @@ class RevokedCredentialsUiTest {
                     201 to """{"id":9,"status":"draft","title":{"raw":"Pending draft","rendered":"Pending draft"},"content":{"raw":"Offline body","rendered":"Offline body"}}"""
                 } else if (revoked.get() && oldToken) {
                     400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
+                } else if (request.url.queryParameter("status") == "future") {
+                    200 to "[]"
                 } else {
                     val title = if (oldToken) "Cached OAuth post" else "Fresh OAuth post"
                     200 to """[{"id":1,"status":"publish","title":{"rendered":"$title"},"content":{"rendered":"Hello"}}]"""
@@ -444,6 +450,8 @@ class RevokedCredentialsUiTest {
     }
 
     private fun waitFor(text: String) {
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().size == 1 }
+        compose.waitUntil("exactly one node with text \"$text\"", 5_000) {
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().size == 1
+        }
     }
 }

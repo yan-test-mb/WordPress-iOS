@@ -39,6 +39,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +51,7 @@ import androidx.core.text.HtmlCompat
 import org.wordpress.android.port.Post
 import org.wordpress.android.port.PostEditDraft
 import org.wordpress.android.port.PostSaveOptions
+import org.wordpress.android.port.R
 import org.wordpress.android.port.postEditDraftSaver
 
 @Composable
@@ -79,7 +84,7 @@ internal fun BlockEditorScreen(
 
     var showMoreMenu by remember { mutableStateOf(false) }
     var showInserter by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
+    var showSettings by rememberSaveable(post?.id) { mutableStateOf(false) }
     var showPreview by remember { mutableStateOf(false) }
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
@@ -623,10 +628,10 @@ private fun BlockCard(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    OutlinedButton(onClick = { onInlineFormat("strong") }, enabled = !busy) { Text("B", fontWeight = FontWeight.Bold) }
-                    OutlinedButton(onClick = { onInlineFormat("em") }, enabled = !busy) { Text("I", fontStyle = FontStyle.Italic) }
-                    OutlinedButton(onClick = { onInlineFormat("s") }, enabled = !busy) { Text("S") }
-                    OutlinedButton(onClick = { onInlineFormat("code") }, enabled = !busy) { Text("</>") }
+                    InlineFormatButton("B", stringResource(R.string.editor_format_bold), !busy, { onInlineFormat("strong") }, fontWeight = FontWeight.Bold)
+                    InlineFormatButton("I", stringResource(R.string.editor_format_italic), !busy, { onInlineFormat("em") }, fontStyle = FontStyle.Italic)
+                    InlineFormatButton("S", stringResource(R.string.editor_format_strikethrough), !busy, { onInlineFormat("s") })
+                    InlineFormatButton("</>", stringResource(R.string.editor_format_code), !busy, { onInlineFormat("code") })
                     OutlinedButton(onClick = { onInlineFormat("a") }, enabled = !busy) { Text("Link") }
                 }
             }
@@ -856,6 +861,20 @@ private fun blockBadge(block: EditorBlock): String = when (block) {
     is EditorBlock.Separator -> "Separator"
     is EditorBlock.Image -> if (block.mediaId != null) "Image #${block.mediaId}" else "Image"
     is EditorBlock.Unsupported -> block.blockName
+}
+
+@Composable
+private fun InlineFormatButton(
+    glyph: String,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    fontWeight: FontWeight? = null,
+    fontStyle: FontStyle? = null,
+) {
+    OutlinedButton(onClick, Modifier.semantics { contentDescription = label }, enabled = enabled) {
+        Text(glyph, Modifier.clearAndSetSemantics {}, fontWeight = fontWeight, fontStyle = fontStyle)
+    }
 }
 
 private fun applyInlineFormatToBlock(block: EditorBlock, tag: String, href: String?): EditorBlock = when (block) {

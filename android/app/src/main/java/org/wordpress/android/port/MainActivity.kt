@@ -3,11 +3,16 @@ package org.wordpress.android.port
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.database.ContentObserver
 import android.graphics.Color as AndroidColor
 import android.icu.text.DateFormat
 import android.icu.text.DisplayContext
+import android.icu.text.RelativeDateTimeFormatter
 import android.icu.util.TimeZone
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -61,6 +66,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -68,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -182,6 +189,7 @@ internal fun WordPressApp(
     openWordPressComSignIn: () -> Unit,
 ) {
     val state = posting.state
+    val clockPreference = rememberClockPreference()
     var showNotifications by rememberSaveable { mutableStateOf(false) }
     val fromSites = state.screen == Screen.Sites
     val inNotifications = showNotifications && (state.screen == Screen.Posts || fromSites && state.signedInToWordPressCom)
@@ -249,14 +257,14 @@ internal fun WordPressApp(
                             Screen.Me -> MeScreen(state, posting)
                             Screen.AccountSettings -> AccountSettingsScreen(state, posting)
                             Screen.AppSettings -> AppSettingsScreen(posting.appearance, posting::changeAppearance)
-                            Screen.Posts -> PostsScreen(state, posting, openNotifications)
+                            Screen.Posts -> PostsScreen(state, posting, openNotifications, clockPreference)
                             Screen.Media -> MediaLibraryScreen(posting.mediaLibrary, posting::back)
                             Screen.Reconnect -> ReconnectScreen(state.reconnectWordPressCom) {
                                 posting.reconnect()
                                 if (state.reconnectWordPressCom) openWordPressComSignIn()
                             }
                             Screen.Stats -> StatsScreen(posting.statsSource, posting::back, posting::reconnectFromStats)
-                            Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
+                            Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit, clockPreference)
                             Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
                                 BlockEditorScreen(state.current, state.busy, posting::back, posting::save)
                             }
@@ -432,7 +440,12 @@ private fun ReconnectScreen(isWordPressCom: Boolean, reconnect: () -> Unit) {
 }
 
 @Composable
-private fun PostsScreen(state: PostingState, posting: PostingViewModel, openNotifications: () -> Unit) {
+private fun PostsScreen(
+    state: PostingState,
+    posting: PostingViewModel,
+    openNotifications: () -> Unit,
+    clockPreference: String?,
+) {
     val posts = remember(state.posts) { state.posts.withScheduledPostsInOrder() }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         item {
@@ -467,7 +480,7 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel, openNoti
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(post.titleForDisplay(), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(post.statusLabel(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(post.statusLabel(clockPreference), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     if (post.hasOfflineChanges && !conflicted) {
                         Text("Offline changes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     }
@@ -514,7 +527,7 @@ private fun PostSyncActions(post: Post, conflicted: Boolean, busy: Boolean, retr
 }
 
 @Composable
-private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
+private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit, clockPreference: String?) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -531,7 +544,7 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
                 Text("Read-only", style = MaterialTheme.typography.labelMedium)
             }
         }
-        Text(post.statusLabel(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text(post.statusLabel(clockPreference), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         if (post.hasOfflineChanges) {
             Text("Offline changes", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
@@ -565,25 +578,57 @@ private fun String.asText(): String = HtmlCompat.fromHtml(this, HtmlCompat.FROM_
 internal fun Post.titleForDisplay(): String = displayTitle.asText().ifBlank { "(Untitled)" }
 
 @Composable
-private fun Post.statusLabel(): String = when (status) {
+private fun Post.statusLabel(clockPreference: String?): String = when (status) {
     "publish" -> "Published"
     "draft" -> "Draft"
     "pending" -> "Pending review"
-    "future" -> scheduledDateLabel()?.let { "Scheduled · $it" } ?: "Scheduled"
+    "future" -> scheduledDateLabel(clockPreference)?.let { "Scheduled · $it" } ?: "Scheduled"
     "private" -> "Private"
     else -> status
 }
 
 @Composable
-private fun Post.scheduledDateLabel(): String? {
+private fun Post.scheduledDateLabel(clockPreference: String?): String? {
     val localAsUtc = siteDate?.toInstant(ZoneOffset.UTC)
     val date = dateGmt ?: localAsUtc ?: return null
     val offsetSeconds = localAsUtc?.let { it.epochSecond - date.epochSecond }
         ?.takeIf { it in -64_800L..64_800L } ?: 0
     val offset = ZoneOffset.ofTotalSeconds(offsetSeconds.toInt())
     val locale = LocalConfiguration.current.locales[0]
-    return DateFormat.getDateTimeInstance(DateFormat.RELATIVE_MEDIUM, DateFormat.SHORT, locale).apply {
-        timeZone = TimeZone.getTimeZone(if (offset == ZoneOffset.UTC) "GMT" else "GMT${offset.id}")
+    val zone = TimeZone.getTimeZone(if (offset == ZoneOffset.UTC) "GMT" else "GMT${offset.id}")
+    val value = Date.from(date)
+    val skeleton = when (clockPreference) {
+        "12" -> "hm"
+        "24" -> "Hm"
+        else -> null
+    }
+    val dateFormat = if (skeleton == null) {
+        DateFormat.getDateTimeInstance(DateFormat.RELATIVE_MEDIUM, DateFormat.SHORT, locale)
+    } else {
+        DateFormat.getDateInstance(DateFormat.RELATIVE_MEDIUM, locale)
+    }.apply {
+        timeZone = zone
         setContext(DisplayContext.CAPITALIZATION_FOR_BEGINNING_OF_SENTENCE)
-    }.format(Date.from(date))
+    }
+    val dateLabel = dateFormat.format(value)
+    if (skeleton == null) return dateLabel
+    val timeLabel = DateFormat.getInstanceForSkeleton(skeleton, locale).apply { timeZone = zone }.format(value)
+    return RelativeDateTimeFormatter.getInstance(locale).combineDateAndTime(dateLabel, timeLabel)
+}
+
+@Composable
+private fun rememberClockPreference(): String? {
+    val resolver = LocalContext.current.contentResolver
+    fun currentPreference() = Settings.System.getString(resolver, Settings.System.TIME_12_24)
+    val preference by produceState(currentPreference(), resolver) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                value = currentPreference()
+            }
+        }
+        resolver.registerContentObserver(Settings.System.getUriFor(Settings.System.TIME_12_24), false, observer)
+        value = currentPreference()
+        awaitDispose { resolver.unregisterContentObserver(observer) }
+    }
+    return preference
 }
