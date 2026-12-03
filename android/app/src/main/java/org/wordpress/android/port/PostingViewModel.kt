@@ -218,6 +218,8 @@ class PostingViewModel internal constructor(
         customPostDraft: CustomPostDraftLocation? = null,
         mediaDetail: MediaDetailLocation? = null,
         mediaSearch: Pair<String, String>? = null,
+        gateSite: String? = null,
+        statsGate: Boolean = false,
     ) {
         if (restoredConnections) return
         restoredConnections = true
@@ -228,7 +230,7 @@ class PostingViewModel internal constructor(
         viewModelScope.launch {
             startupWork?.join()
             if (selfHostedSession.hasCredentials()) {
-                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft, mediaSearch)
+                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft, mediaSearch, gateSite, statsGate)
                 activeWork?.join()
                 if (state.screen == Screen.SiteSettings) loadSiteSettings()
             }
@@ -449,6 +451,8 @@ class PostingViewModel internal constructor(
         settingsSite: String?,
         settingsDraft: SiteSettingsDraft,
         mediaSearch: Pair<String, String>?,
+        gateSite: String?,
+        statsGate: Boolean,
     ) = work(
         reconnectOnRejection = select,
         load = {
@@ -495,7 +499,21 @@ class PostingViewModel internal constructor(
                             return@work
                         }
                     }
-                    firstPage?.getOrThrow()
+                    val page = firstPage?.getOrThrow()
+                    if (session.summary.id == gateSite && page != null) {
+                        val summary = page.page.canCreatePost?.let { session.summary.copy(canCreatePost = it) }
+                            ?: session.summary
+                        sessions.put(session.copy(summary = summary))
+                        state = state.copy(
+                            screen = Screen.Posts,
+                            site = summary,
+                            sites = sessions.summaries,
+                            posts = page.page.posts,
+                            hasMore = page.page.hasMore,
+                            postConflicts = page.conflicts.associateBy { it.local.id },
+                        )
+                        if (statsGate) showStats(null)
+                    }
                 } else {
                     sessions.put(session)
                     state = state.copy(sites = sessions.summaries)

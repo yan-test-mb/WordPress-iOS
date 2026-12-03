@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -23,6 +24,35 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class StatsUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun restoringWithAFreshViewModelKeepsTheSelectedChartPoint() {
+        compose.onNodeWithText("Try demo").performScrollTo().performClick()
+        compose.onNodeWithText("Posts").performClick()
+        val stats = hasText("Stats") and isEnabled()
+        compose.waitUntil(5_000) { compose.onAllNodes(stats).fetchSemanticsNodes().size == 1 }
+        compose.onNode(stats).performClick()
+        compose.onNodeWithText("Month").performScrollTo().performClick()
+        compose.onNodeWithText("Previous period").performScrollTo().performClick()
+
+        val chartPoint = SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)
+        compose.waitUntil(5_000) { compose.onAllNodes(chartPoint).fetchSemanticsNodes().size == 1 }
+        val point = compose.onNode(chartPoint)
+        point.performScrollTo()
+        val latest = point.fetchSemanticsNode().config[SemanticsProperties.Text]
+        val previous = point.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            .single { it.label == "Previous chart point" }
+        compose.runOnIdle { assertTrue(previous.action()) }
+        val selected = point.fetchSemanticsNode().config[SemanticsProperties.Text]
+        assertNotEquals(latest, selected)
+
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { it.viewModelStore.clear() }
+        scenario.recreate()
+
+        compose.waitUntil(5_000) { compose.onAllNodes(chartPoint).fetchSemanticsNodes().size == 1 }
+        assertEquals(selected, point.fetchSemanticsNode().config[SemanticsProperties.Text])
+    }
 
     @Test
     fun trafficKeepsItsFiltersAndChartPointsCanBeSelectedWithAccessibilityActions() {

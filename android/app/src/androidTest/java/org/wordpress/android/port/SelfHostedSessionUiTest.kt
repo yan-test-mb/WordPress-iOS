@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -181,6 +182,42 @@ class SelfHostedSessionUiTest {
             }
         } finally {
             store.clear()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun restoringWithoutAViewModelReopensTheNotificationsGate() {
+        assertGateIsRestored("Notifications", "Sign in to WordPress.com to view account notifications.")
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun restoringWithoutAViewModelReopensTheStatsGate() {
+        assertGateIsRestored(
+            "Stats",
+            "Stats require a WordPress.com session and a site with Jetpack Stats. " +
+                "A self-hosted application password can’t access WordPress.com stats.",
+        )
+    }
+
+    private fun assertGateIsRestored(destination: String, message: String) {
+        withRestoredSession(customPostTransport(hasBooks = { false })) { scenario ->
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("All posts")
+            val gate = hasText(destination) and isEnabled()
+            compose.waitUntil(5_000) { compose.onAllNodes(gate).fetchSemanticsNodes().size == 1 }
+            compose.onNode(gate).performScrollTo().performClick()
+            compose.onNodeWithText(message).assertIsDisplayed()
+
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor(message)
+            compose.onNodeWithText(message).assertIsDisplayed()
+            compose.onNodeWithText("Back to posts").performClick()
+            compose.onNodeWithText("All posts").assertIsDisplayed()
         }
     }
 
