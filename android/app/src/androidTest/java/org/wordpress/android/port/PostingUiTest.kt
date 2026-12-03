@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.SystemClock
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -17,10 +18,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -29,6 +32,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -114,6 +118,43 @@ class PostingUiTest {
         node("Your first draft").assertIsDisplayed()
         device.pressBack()
         waitFor("Posts")
+    }
+
+    @Test
+    fun postPreviewActionsStayReadableAtLargeFontOnANarrowScreen() {
+        val previousSize = device.executeShellCommand("wm size").lineSequence()
+            .firstOrNull { it.startsWith("Override size: ") }
+            ?.substringAfter(": ") ?: "reset"
+        val previousFontScale = device.executeShellCommand("settings get system font_scale").trim()
+        try {
+            device.executeShellCommand("wm size 320dpx640dp")
+            device.executeShellCommand("settings put system font_scale 2.0")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp <= 320 && config.fontScale == 2f
+            }
+            openDemo()
+            node("Your first draft").performScrollTo().performTouchInput { click() }
+            waitFor("Edit post")
+
+            for (label in listOf("Back to posts", "Edit post")) {
+                val action = compose.onNodeWithText(label, useUnmergedTree = true)
+                val layout = mutableListOf<TextLayoutResult>()
+                action.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                    it(layout)
+                }
+                assertEquals(label, 1, layout.single().lineCount)
+            }
+            node("Edit post").performTouchInput { click() }
+            node("Title").assertExists()
+        } finally {
+            device.executeShellCommand("wm size $previousSize")
+            if (previousFontScale == "null") {
+                device.executeShellCommand("settings delete system font_scale")
+            } else {
+                device.executeShellCommand("settings put system font_scale $previousFontScale")
+            }
+        }
     }
 
     @Test
