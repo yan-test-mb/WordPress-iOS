@@ -239,19 +239,23 @@ private fun ReaderCommentsDialog(post: ReaderPost, reader: ReaderViewModel, dism
     val scope = rememberCoroutineScope()
     var comments by remember { mutableStateOf(emptyList<ReaderComment>()) }
     var page by remember { mutableIntStateOf(1) }
-    var found by remember { mutableIntStateOf(0) }
+    var hasMore by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var posting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var draft by rememberSaveable { mutableStateOf("") }
+    var replyTo by rememberSaveable { mutableStateOf<Long?>(null) }
+    var replyAuthor by rememberSaveable { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
     LaunchedEffect(post.key, page, refresh) {
         loading = true
         error = null
         try {
             val result = reader.comments(post, page)
-            comments = if (page == 1) result.items else comments + result.items
-            found = result.found
+            val previousIds = if (page == 1) emptySet() else comments.map(ReaderComment::id).filter { it > 0 }.toSet()
+            val added = result.items.filterNot { it.id in previousIds }
+            comments = if (page == 1) added else comments + added
+            hasMore = result.hasMore && added.isNotEmpty()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -271,17 +275,35 @@ private fun ReaderCommentsDialog(post: ReaderPost, reader: ReaderViewModel, dism
                     TextButton({ refresh++ }) { Text("Retry comments") }
                 }
                 if (!loading && error == null && comments.isEmpty()) Text("No comments yet.")
+                val depths = remember(comments) { comments.threadDepths() }
+                val canPost = post.commentsOpen && reader.state.signedIn
                 LazyColumn(Modifier.heightIn(max = 200.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(comments) { comment ->
-                        Text(readerText(comment.author).ifBlank { "Anonymous" }, fontWeight = FontWeight.Bold)
-                        Text(readerText(comment.html))
+                    items(comments.size) { index ->
+                        val comment = comments[index]
+                        val author = readerText(comment.author).ifBlank { "Anonymous" }
+                        Column(Modifier.padding(start = (depths[index].coerceAtMost(4) * 12).dp)) {
+                            Text(author, fontWeight = FontWeight.Bold)
+                            Text(readerText(comment.html))
+                            if (canPost && comment.id > 0) TextButton(
+                                onClick = {
+                                    replyTo = comment.id
+                                    replyAuthor = author
+                                },
+                                enabled = !posting,
+                            ) { Text("Reply to $author") }
+                        }
                     }
-                    if (!loading && error == null && comments.size < found) item {
+                    if (!loading && error == null && hasMore) item {
                         TextButton({ page++ }) { Text("Load more comments") }
                     }
                 }
-                if (post.commentsOpen && reader.state.signedIn) {
-                    OutlinedTextField(draft, { draft = it }, label = { Text("Write a comment") })
+                if (canPost) {
+                    if (replyTo != null) TextButton(
+                        onClick = { replyTo = null },
+                        enabled = !posting,
+                    ) { Text("Cancel reply to $replyAuthor") }
+                    OutlinedTextField(draft, { draft = it }, enabled = !posting,
+                        label = { Text(if (replyTo == null) "Write a comment" else "Reply to $replyAuthor") })
                 }
             }
         },
@@ -292,8 +314,9 @@ private fun ReaderCommentsDialog(post: ReaderPost, reader: ReaderViewModel, dism
                     error = null
                     scope.launch {
                         try {
-                            reader.addComment(post, draft.trim())
+                            reader.addComment(post, draft.trim(), replyTo)
                             draft = ""
+                            replyTo = null
                             page = 1
                             refresh++
                         } catch (cancelled: CancellationException) {
@@ -304,7 +327,7 @@ private fun ReaderCommentsDialog(post: ReaderPost, reader: ReaderViewModel, dism
                             posting = false
                         }
                     }
-                }) { Text("Post comment") }
+                }) { Text(if (replyTo == null) "Post comment" else "Post reply") }
             }
         },
         dismissButton = { TextButton(dismiss) { Text("Close") } },
@@ -479,6 +502,16 @@ private fun ReaderByline(post: ReaderPost, showTime: Boolean) {
 @Composable
 private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderViewModel, showComments: () -> Unit) {
     val context = LocalContext.current
+    val related by produceState(emptyList<ReaderRelatedPost>(), post.key, state.signedIn) {
+        value = emptyList()
+        try {
+            value = reader.relatedPosts(post)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            value = emptyList()
+        }
+    }
     val preferences = remember(context) { context.getSharedPreferences("reader_display", Context.MODE_PRIVATE) }
     var zoom by remember { mutableIntStateOf(preferences.getInt("zoom", 100).coerceIn(80, 180)) }
     var serif by remember { mutableStateOf(preferences.getBoolean("serif", true)) }
@@ -534,8 +567,11 @@ private fun ReaderArticle(post: ReaderPost, state: ReaderState, reader: ReaderVi
             Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         }
         val content = post.articleHtml
-        if (content.isNotBlank()) ReaderArticleBody(post, content, zoom, serif, dark, Modifier.fillMaxWidth().weight(1f))
-        else if (!state.loadingArticle) Text("No article content is available.", Modifier.padding(16.dp))
+        if (content.isNotBlank() || !state.loadingArticle) ReaderArticleBody(
+            post, content, related, zoom, serif, dark, Modifier.fillMaxWidth().weight(1f),
+            openTag = { reader.openStream(ReaderFeed.Tag(it)) },
+            openRelated = reader::openRelated,
+        )
     }
 }
 
@@ -575,13 +611,24 @@ private fun ReaderArticleMenu(
 }
 
 @Composable
-private fun ReaderArticleBody(post: ReaderPost, content: String, zoom: Int, serif: Boolean, dark: Boolean, modifier: Modifier) {
+private fun ReaderArticleBody(
+    post: ReaderPost,
+    content: String,
+    related: List<ReaderRelatedPost>,
+    zoom: Int,
+    serif: Boolean,
+    dark: Boolean,
+    modifier: Modifier,
+    openTag: (String) -> Unit,
+    openRelated: (ReaderPost) -> Unit,
+) {
     var savedScrollY by rememberSaveable(post.key) { mutableIntStateOf(0) }
+    val extras = remember(post.key, post.tags, related) { ReaderArticleExtras(post, related) }
     val font = if (serif) "serif" else "sans-serif"
     val background = if (dark) "#162332" else "#ffffff"
     val foreground = if (dark) "#f7f9fc" else "#162332"
     val link = if (dark) "#99caff" else "#145da0"
-    key(post.key, post.url, content, serif, dark) {
+    key(post.key, post.url, content, serif, dark, extras) {
         AndroidView(
             modifier = modifier,
             factory = { context ->
@@ -606,7 +653,16 @@ private fun ReaderArticleBody(post: ReaderPost, content: String, zoom: Int, seri
                         }
 
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                            if (request.isForMainFrame && request.hasGesture()) openReaderLink(context, request.url.toString())
+                            if (request.isForMainFrame && request.hasGesture()) {
+                                val target = request.url.toString()
+                                val tag = extras.tags[target]
+                                val relatedPost = extras.posts[target]
+                                when {
+                                    tag != null -> openTag(tag)
+                                    relatedPost != null -> openRelated(relatedPost)
+                                    else -> openReaderLink(context, target)
+                                }
+                            }
                             return true
                         }
                     }
@@ -616,8 +672,16 @@ private fun ReaderArticleBody(post: ReaderPost, content: String, zoom: Int, seri
                         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
                         <style>body { overflow-wrap: anywhere; margin: 16px; font: 18px/1.55 $font; color: $foreground; background: $background; }
                         img, video { max-width: 100%; height: auto; } figure { margin: 16px 0; }
-                        pre, table { max-width: 100%; overflow: auto; } a { color: $link; }</style>
-                        </head><body>${articleMarkupWithMediaLinks(content, post.url)}</body></html>""",
+                        pre, table { max-width: 100%; overflow: auto; } a { color: $link; }
+                        .reader-tag { border: 1px solid; border-radius: 1em; display: inline-block; margin: .2em; padding: .2em .6em; }
+                        .reader-tag-overflow { display: inline; }
+                        .reader-tag-overflow summary { cursor: pointer; }
+                        .reader-tag-hide, .reader-tag-overflow[open] .reader-tag-show { display: none; }
+                        .reader-tag-overflow[open] .reader-tag-hide { display: inline; }
+                        .reader-related { display: block; margin: 1em 0; } .reader-related img { max-height: 9em; display: block; }
+                        .reader-related p { margin: .25em 0; }</style>
+                        </head><body>${articleMarkupWithMediaLinks(content.ifBlank { "<p>No article content is available.</p>" }, post.url)}
+                        ${extras.html}</body></html>""",
                         "text/html", "UTF-8", null,
                     )
                 }

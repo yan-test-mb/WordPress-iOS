@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -25,6 +26,89 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ReaderViewModelTest {
+    @Test
+    fun openingTheActiveStreamFromARelatedArticleSkipsTheArticleHistory() = runBlocking {
+        val first = article(1)
+        val related = article(2)
+        val site = checkNotNull(first.readerSite)
+        val client = readerClient { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
+                else -> """{"posts":[${first.toJson()}]}"""
+            }
+        }
+        withReader(client) {
+            start(null)
+            for (stream in listOf(ReaderFeed.Tag("news"), ReaderFeed.Site(site))) {
+                openStream(stream)
+                val loaded = awaitState { !it.loading }
+                assertEquals(listOf(first.key), loaded.posts.map(ReaderPost::key))
+                open(loaded.posts.single())
+                openRelated(related)
+                openStream(if (stream is ReaderFeed.Site) ReaderFeed.Site(site.copy(title = "Renamed")) else stream)
+                assertEquals(stream, state.feed)
+                assertEquals(loaded.posts, state.posts)
+                assertEquals(null, state.article)
+                assertTrue(state.articleParents.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun relatedArticleFromTheSameSiteInheritsTheUpdatedFollowStatus() = runBlocking {
+        val first = article(1)
+        val staleRelated = article(2)
+        val lastFollowPath = AtomicReference<String>()
+        val client = readerClient { path ->
+            when {
+                path == "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
+                path == "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
+                "/follows/" in path -> {
+                    lastFollowPath.set(path)
+                    "{}"
+                }
+                else -> "{}"
+            }
+        }
+        withReader(client) {
+            start("test")
+            open(first)
+            awaitState { !it.loadingArticle }
+            toggleFollow(first)
+            assertTrue(checkNotNull(awaitState { !it.updating }.article).following)
+            assertEquals("/rest/v1.1/sites/2/follows/new", lastFollowPath.get())
+
+            openRelated(staleRelated)
+            val related = checkNotNull(state.article)
+            assertTrue(related.following)
+            toggleFollow(related)
+            assertFalse(checkNotNull(awaitState { !it.updating }.article).following)
+            assertEquals("/rest/v1.1/sites/2/follows/mine/delete", lastFollowPath.get())
+        }
+    }
+
+    private fun article(id: Long) = checkNotNull(ReaderPost.fromJson(JSONObject(
+        """{"ID":$id,"site_ID":2,"URL":"https://example.org/article/$id","content":"Article $id"}""",
+    )))
+
+    private fun readerClient(response: (String) -> String): OkHttpClient = OkHttpClient.Builder().addInterceptor { chain ->
+        val request = chain.request()
+        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            .body(response(request.url.encodedPath).toResponseBody()).build()
+    }.build()
+
+    private suspend fun withReader(client: OkHttpClient, test: suspend ReaderViewModel.() -> Unit) {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        withContext(Dispatchers.Main) {
+            val reader = ReaderViewModel(application, ReaderApi(client))
+            try {
+                reader.test()
+            } finally {
+                reader.viewModelScope.cancel()
+            }
+        }
+    }
+
     @Test
     fun openingAnArticleAfterSavedRefreshUsesTheSyncedBookmarkKey() = runBlocking {
         val synced = AtomicBoolean(false)

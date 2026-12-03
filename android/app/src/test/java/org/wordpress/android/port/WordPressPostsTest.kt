@@ -28,6 +28,171 @@ import org.junit.Test
 
 class WordPressPostsTest {
     @Test
+    fun discoversOnlyViewableCustomTypesWithUiAndEditorSupport() {
+        val eligible = JSONObject("""{"viewable":true,"visibility":{"show_ui":true},"supports":{"editor":true}}""")
+        fun entry(name: String) = JSONObject(eligible.toString()).put("name", name)
+        val types = JSONObject()
+            .put("attachment", entry("Media"))
+            .put("page", entry("Pages"))
+            .put("book", entry("Books").put("rest_base", "library").put("labels", JSONObject("""{"singular_name":"Book"}""")))
+            .put("album", entry("Albums").put("rest_namespace", "music/v1"))
+            .put("internal", entry("Internal").put("viewable", false))
+            .put("hidden", entry("Hidden").put("visibility", JSONObject("""{"show_ui":false}""")))
+            .put("title_only", entry("Title only").put("supports", JSONObject("""{"title":true}""")))
+            .put("invalid", entry("Invalid").put("rest_base", "../posts"))
+
+        val transport = transport { request ->
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
+                "/wp-json/wp/v2/types" -> {
+                    assertEquals("edit", request.url.queryParameter("context"))
+                    reply(request, 200, types.toString())
+                }
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+        val site = WordPressPosts.connect("example.org", "writer", "token", transport)
+
+        assertEquals(
+            listOf(
+                CustomPostType("album", "Albums", "album", "music/v1", setOf("editor")),
+                CustomPostType("book", "Books", "library", "wp/v2", setOf("editor"), singularName = "Book"),
+            ),
+            site.customPostTypes(),
+        )
+    }
+
+    @Test
+    fun discoversViewableCustomTypesFromWordPressBeforeVisibilityWasAdded() {
+        val types = JSONObject("""
+            {
+              "book":{"name":"Books","slug":"book","rest_base":"books","viewable":true,"supports":{"editor":true}},
+              "internal":{"name":"Internal","viewable":false,"supports":{"editor":true}}
+            }
+        """.trimIndent())
+        val book = types.customPostTypes().single()
+        assertEquals("book", book.slug)
+        assertEquals("books", book.restBase)
+        assertEquals("wp/v2", book.restNamespace)
+    }
+
+    @Test
+    fun customListsAndWritesUseTheRestBaseAndNamespaceEvenWithPlainPermalinks() {
+        val expectedQueries = listOf("any:date:desc", "publish,private:date:desc", "draft,pending:modified:desc", "future:date:asc", "trash:date:desc")
+        val queries = mutableListOf<String>()
+        val writes = mutableListOf<Pair<String, String>>()
+        val transport = transport { request ->
+            val url = request.url
+            val route = checkNotNull(url.queryParameter("rest_route"))
+            val body = when {
+                route == "/wp/v2/users/me" -> """{"id":1}"""
+                request.method == "POST" -> {
+                    val status = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).getString("status")
+                    writes += route to status
+                    JSONObject(draft).put("status", status).toString()
+                }
+                route == "/library/v1/titles/7" -> draft
+                route == "/library/v1/titles" -> {
+                    assertEquals("edit", url.queryParameter("context"))
+                    assertEquals("2", url.queryParameter("page"))
+                    queries += listOf("status", "orderby", "order").joinToString(":") { url.queryParameter(it).orEmpty() }
+                    "[$draft]"
+                }
+                else -> error("Unexpected request: $url")
+            }
+            reply(request, 200, body, pages = "3")
+        }
+        val site = WordPressPosts.connect("https://example.org/?rest_route=/", "writer", "token", transport)
+        val type = CustomPostType("book", "Books", "titles", "library/v1", setOf("title", "editor"))
+        for (filter in CustomPostFilter.entries) {
+            assertTrue(site.forType(type, filter).list(2).hasMore)
+        }
+        val books = site.forType(type, CustomPostFilter.All)
+        assertTrue(books.offlineEditsKey != site.offlineEditsKey)
+        assertEquals(books.offlineEditsKey, site.forType(type, CustomPostFilter.Drafts).offlineEditsKey)
+        val created = books.save(null, "A book", "Content", "draft")
+        assertEquals(created, books.open(created.id))
+        assertEquals("publish", books.save(created, created.title, created.body, "publish").status)
+        assertEquals(expectedQueries, queries)
+        assertEquals(listOf("/library/v1/titles" to "draft", "/library/v1/titles/7" to "publish"), writes)
+    }
+
+    @Test
+    fun titlelessCustomPostsCanBeListedOpenedAndSaved() {
+        val data = JSONObject(draft).apply { remove("title") }.toString()
+        val transport = transport { request ->
+            when {
+                request.url.encodedPath.endsWith("/users/me") -> reply(request, 200, """{"id":1}""")
+                request.method == "POST" -> {
+                    val payload = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+                    assertFalse(payload.has("title"))
+                    assertEquals("New body", payload.getString("content"))
+                    reply(request, 200, data)
+                }
+                request.url.encodedPath.endsWith("/notes") -> reply(request, 200, "[$data]")
+                request.url.encodedPath.endsWith("/notes/7") -> reply(request, 200, data)
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+        val site = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val notes = site.forType(CustomPostType("note", "Notes", "notes", "wp/v2", setOf("editor")), CustomPostFilter.All)
+        assertEquals("", notes.list(1).posts.single().displayTitle)
+        assertEquals("", notes.open(7).title)
+        assertEquals(7L, notes.save(null, "", "New body", "draft").id)
+    }
+
+    @Test
+    fun customPostWritesOnlySendSettingsSupportedByTheirType() {
+        val transport = transport { request ->
+            if (request.method == "GET") {
+                reply(request, 200, """{"id":1}""")
+            } else {
+                val payload = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+                assertEquals("book-slug", payload.getString("slug"))
+                if (request.url.encodedPath.endsWith("/articles")) {
+                    assertEquals("Excerpt", payload.getString("excerpt"))
+                    assertEquals(12L, payload.getLong("featured_media"))
+                } else {
+                    assertFalse(payload.has("excerpt"))
+                    assertFalse(payload.has("featured_media"))
+                }
+                for (key in listOf("sticky", "format", "comment_status", "ping_status")) assertFalse(payload.has(key))
+                reply(request, 200, draft)
+            }
+        }
+        val site = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val options = PostSaveOptions(
+            excerpt = "Excerpt", slug = "book-slug", sticky = true, format = "aside", commentStatus = "closed", pingStatus = "closed",
+            featuredMediaId = 12,
+        )
+        for ((slug, features) in mapOf("books" to emptySet(), "articles" to setOf("excerpt", "thumbnail"))) {
+            val type = CustomPostType(slug, slug, slug, "wp/v2", features + setOf("editor", "title"))
+            site.forType(type, CustomPostFilter.All).save(null, "Title", "Body", options)
+        }
+    }
+
+    @Test
+    fun customPostCreationUsesAuthenticatedCollectionAllowHeader() {
+        val transport = transport { request ->
+            when {
+                request.url.encodedPath.endsWith("/users/me") -> reply(request, 200, """{"id":1}""")
+                request.url.encodedPath.endsWith("/books") -> reply(request, 200, "[$draft]")
+                    .newBuilder().header("Allow", "GET, POST").build()
+                request.url.encodedPath.endsWith("/archives") -> reply(request, 200, "[$draft]")
+                    .newBuilder().header("Allow", "GET").build()
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+        val site = WordPressPosts.connect("example.org", "writer", "token", transport)
+        for ((slug, canCreate) in mapOf("books" to true, "archives" to false)) {
+            val type = CustomPostType(slug, slug, slug, "wp/v2", setOf("editor", "title"))
+            val page = site.forType(type, CustomPostFilter.All).list(1)
+            assertEquals(7L, page.posts.single().id)
+            assertEquals(canCreate, page.canCreatePost)
+        }
+    }
+
+    @Test
     fun retainsUtcAndSiteLocalScheduledDatesForListAndPreview() {
         val future = JSONObject(draft)
             .put("status", "future")
@@ -189,6 +354,30 @@ class WordPressPostsTest {
             it.url.isHttps && it.url.host == "example.org" &&
                 it.header("Authorization") == Credentials.basic("writer", "abcdefgh")
         })
+    }
+
+    @Test
+    fun sendsTrimmedSearchTermOnlyWhenSearching() {
+        val requests = mutableListOf<Request>()
+        val transport = transport { request ->
+            requests += request
+            if (request.url.encodedPath.endsWith("/users/me")) reply(request, 200, """{"id":1}""")
+            else reply(request, 200, "[]")
+        }
+        val posts = WordPressPosts.connect("https://example.org", "writer", "token", transport)
+
+        fun postRequestsDuring(block: () -> Unit): List<Request> {
+            val start = requests.size
+            block()
+            return requests.drop(start).filter { it.url.encodedPath.endsWith("/posts") }
+        }
+
+        assertTrue(postRequestsDuring { posts.list(1) }.all { it.url.queryParameter("search") == null })
+        val searched = postRequestsDuring { posts.list(2, "  café & co ") }.single()
+        assertEquals("café & co", searched.url.queryParameter("search"))
+        assertEquals("2", searched.url.queryParameter("page"))
+        assertEquals("any", searched.url.queryParameter("status"))
+        assertTrue(postRequestsDuring { posts.list(1, "   ") }.all { it.url.queryParameter("search") == null })
     }
 
     @Test

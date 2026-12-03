@@ -14,6 +14,7 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -22,6 +23,22 @@ import org.json.JSONException
 enum class Screen { Connect, Sites, Dashboard, SiteSettings, Me, AccountSettings, AppSettings, Posts, Preview, Edit, Stats, Reconnect, Media }
 
 private val DemoSite = SiteSummary("demo", "Demo site")
+
+const val SEARCH_MIN_LENGTH = 2
+private const val SEARCH_DELAY_MS = 400L
+
+data class PostSearch(
+    val query: String = "",
+    val results: List<Post> = emptyList(),
+    val page: Int = 1,
+    val hasMore: Boolean = false,
+    val loading: Boolean = false,
+    val searched: Boolean = false,
+    val error: String? = null,
+) {
+    val term: String get() = query.trim()
+    val active: Boolean get() = term.length >= SEARCH_MIN_LENGTH
+}
 
 data class PostingState(
     val screen: Screen = Screen.Connect,
@@ -43,11 +60,20 @@ data class PostingState(
     val page: Int = 1,
     val hasMore: Boolean = false,
     val busy: Boolean = false,
+    val refreshing: Boolean = false,
+    val search: PostSearch? = null,
     val error: String? = null,
     val conflict: PostConflict? = null,
     val postConflicts: Map<Long, PostConflict> = emptyMap(),
+    val customPostTypes: List<CustomPostType> = emptyList(),
+    val customPostType: CustomPostType? = null,
+    val customPostFilter: CustomPostFilter = CustomPostFilter.All,
+    val canCreateCustomPost: Boolean = false,
+    val customPostSaveNotice: Int? = null,
 ) {
     val isDemo: Boolean get() = site?.id == DemoSite.id
+    internal val canCreateInCurrentList: Boolean
+        get() = if (customPostType == null) site?.canCreatePost == true else canCreateCustomPost
 }
 
 class PostingViewModel internal constructor(
@@ -69,6 +95,7 @@ class PostingViewModel internal constructor(
     private val wordPressComSession = WordPressComSessionStore(application)
     private val sessions = SiteSessions()
     private val activeSession get() = sessions[state.site?.id]
+    private var searchJob: Job? = null
     private var hasLoadedWordPressComSites = false
     private var meParent = Screen.Connect
     private var sitesParent = Screen.Dashboard
@@ -97,6 +124,7 @@ class PostingViewModel internal constructor(
     private var savedSelfHostedId: String? = null
     private var restoredConnections = false
     private var activeWork: Job? = null
+    private var customTypeDiscovery: Job? = null
     internal val mediaLibrary = MediaLibraryViewModel(viewModelScope)
     internal var statsSource: StatsSource? = null
         private set
@@ -358,6 +386,7 @@ class PostingViewModel internal constructor(
     }
 
     private fun showDashboard(session: SiteSession?) {
+        searchJob?.cancel()
         statsSource = null
         state = PostingState(
             screen = when {
@@ -372,6 +401,25 @@ class PostingViewModel internal constructor(
             hasAccountSettings = session?.preferences != null,
             signedInToWordPressCom = state.signedInToWordPressCom,
         )
+        discoverCustomPostTypes()
+    }
+
+    private fun discoverCustomPostTypes() {
+        customTypeDiscovery?.cancel()
+        val connectionId = state.connectionId ?: return
+        val posts = activeSession?.posts as? WordPressPosts ?: return
+        customTypeDiscovery = viewModelScope.launch {
+            val types = withContext(Dispatchers.IO) {
+                try {
+                    posts.customPostTypes()
+                } catch (_: IOException) {
+                    null
+                } catch (_: JSONException) {
+                    null
+                }
+            }
+            if (state.connectionId == connectionId && types != null) state = state.copy(customPostTypes = types)
+        }
     }
 
     fun selectSite(id: String) {
@@ -477,6 +525,33 @@ class PostingViewModel internal constructor(
         loadPosts()
     }
 
+    internal fun openCustomPostType(type: CustomPostType) {
+        if (state.busy || state.screen != Screen.Dashboard || type !in state.customPostTypes) return
+        navigate(Screen.Posts)
+        changePostList(type, CustomPostFilter.All)
+    }
+
+    internal fun filterCustomPosts(filter: CustomPostFilter) {
+        val type = state.customPostType ?: return
+        if (state.busy || state.screen != Screen.Posts || state.customPostFilter == filter) return
+        changePostList(type, filter)
+    }
+
+    private fun changePostList(type: CustomPostType, filter: CustomPostFilter) {
+        state = state.copy(
+            customPostType = type, customPostFilter = filter, posts = emptyList(), page = 1,
+            canCreateCustomPost = activeSession?.customTypesWithCreatePermission?.contains(type.slug) == true,
+            hasMore = false, conflict = null, postConflicts = emptyMap(),
+            customPostSaveNotice = null,
+        )
+        loadPosts()
+    }
+
+    private fun Posts.forCurrentType(type: CustomPostType?, filter: CustomPostFilter): Posts =
+        if (type != null && this is WordPressPosts) forType(type, filter) else this
+
+    private fun currentPosts(): Posts? = activeSession?.posts?.forCurrentType(state.customPostType, state.customPostFilter)
+
     internal fun currentMediaRepository(): MediaRepository? = when (val posts = activeSession?.posts) {
         is WordPressPosts -> posts.mediaRepository()
         is DemoPosts -> demoMedia
@@ -533,11 +608,22 @@ class PostingViewModel internal constructor(
         }
     }
 
-    fun loadPosts(more: Boolean = false) {
+    fun refresh() {
+        if (state.busy || state.screen != Screen.Posts) return
+        val search = state.search
+        if (search?.active == true) runSearch(search.term, page = 1, delayMs = 0, pulled = true)
+        else loadPosts(pulled = true)
+    }
+
+    fun loadPosts(more: Boolean = false, pulled: Boolean = false) {
         val session = activeSession ?: return
+        if (state.busy) return
         val posts = session.posts
         val page = if (more) state.page + 1 else 1
-        val cached = PostPage(state.posts, state.hasMore)
+        state = state.copy(refreshing = pulled)
+        val type = state.customPostType
+        val filter = state.customPostFilter
+        val cached = PostPage(state.posts, state.hasMore, canCreatePost = state.canCreateCustomPost.takeIf { type != null })
         work(
             reconnectOnRejection = true,
             load = {
@@ -551,23 +637,36 @@ class PostingViewModel internal constructor(
                         selfHostedSession.read()?.verifyAccount(posts, selfHostedSession::save) ?: posts
                     else -> posts
                 }
-                val listed = offline.list(verified, page, cached)
+                val collection = verified.forCurrentType(type, filter)
+                val listed = offline.list(collection, page, cached)
                 val canCreatePost = listed.page.canCreatePost
-                if (more && canCreatePost != null && canCreatePost != session.summary.canCreatePost) {
-                    Triple(verified, 1, offline.list(verified, 1))
+                if (type == null && more && canCreatePost != null && canCreatePost != session.summary.canCreatePost) {
+                    Triple(verified, 1, offline.list(collection, 1))
                 } else Triple(verified, page, listed)
             },
             update = { (verified, loadedPage, firstPage) ->
                 val (result, conflicts) = firstPage
-                val site = result.canCreatePost?.let { session.summary.copy(canCreatePost = it) } ?: session.summary
-                sessions.put(session.copy(summary = site, posts = verified, preferences = verified as? SitePreferences ?: session.preferences))
-                val listed = if (loadedPage > 1) (state.posts + result.posts).distinctBy(Post::id) else result.posts
+                val site = if (type == null && result.canCreatePost != null) {
+                    session.summary.copy(canCreatePost = result.canCreatePost)
+                } else session.summary
+                val createPermissions = when {
+                    type == null || result.canCreatePost == null -> session.customTypesWithCreatePermission
+                    result.canCreatePost -> session.customTypesWithCreatePermission + type.slug
+                    else -> session.customTypesWithCreatePermission - type.slug
+                }
+                sessions.put(session.copy(
+                    summary = site, posts = verified, preferences = verified as? SitePreferences ?: session.preferences,
+                    customTypesWithCreatePermission = createPermissions,
+                ))
+                val filtered = result.posts.filter(filter::matches)
+                val listed = if (loadedPage > 1) (state.posts + filtered).distinctBy(Post::id) else filtered
                 state = state.copy(
                     site = site,
                     sites = sessions.summaries,
                     page = loadedPage,
                     posts = listed,
                     hasMore = result.hasMore,
+                    canCreateCustomPost = type != null && result.canCreatePost == true,
                     postConflicts = state.postConflicts.filterKeys { id ->
                         listed.any { it.id == id && it.hasOfflineChanges }
                     } + conflicts.associateBy { it.local.id },
@@ -576,10 +675,75 @@ class PostingViewModel internal constructor(
         )
     }
 
+    fun startSearch() {
+        if (state.screen == Screen.Posts && activeSession != null && state.search == null && state.customPostType == null) {
+            state = state.copy(search = PostSearch())
+        }
+    }
+
+    fun updateSearch(query: String) {
+        val search = state.search ?: return
+        if (query == search.query) return
+        val term = query.trim()
+        if (term == search.term) {
+            state = state.copy(search = search.copy(query = query))
+            return
+        }
+        searchJob?.cancel()
+        state = state.copy(search = PostSearch(query = query))
+        if (term.length >= SEARCH_MIN_LENGTH) runSearch(term, page = 1, delayMs = SEARCH_DELAY_MS)
+    }
+
+    fun loadMoreSearchResults() {
+        val search = state.search ?: return
+        if (search.active && search.hasMore && !search.loading) runSearch(search.term, search.page + 1, delayMs = 0)
+    }
+
+    fun cancelSearch() {
+        searchJob?.cancel()
+        searchJob = null
+        state = state.copy(search = null, refreshing = false)
+    }
+
+    private fun runSearch(term: String, page: Int, delayMs: Long, pulled: Boolean = false) {
+        val session = activeSession ?: return
+        val siteId = session.summary.id
+        fun current() = state.search?.takeIf { it.term == term && state.site?.id == siteId }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(delayMs)
+            current()?.let { state = state.copy(search = it.copy(loading = true, error = null), refreshing = pulled) }
+            try {
+                val result = withContext(Dispatchers.IO) { offline.search(session.posts, page, term) }
+                val search = current() ?: return@launch
+                state = state.copy(search = search.copy(
+                    results = if (page > 1) (search.results + result.posts).distinctBy(Post::id) else result.posts,
+                    page = page,
+                    hasMore = result.hasMore,
+                    loading = false,
+                    searched = true,
+                ))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val credentialsRejected = (error as? WordPressRequestException)?.credentialsRejected == true ||
+                    (error as? WordPressComAuthException)?.credentialsRejected == true
+                if (credentialsRejected && state.screen == Screen.Posts && current() != null) {
+                    state = state.copy(search = null)
+                    showReconnect(session.summary.wordpressComId != null)
+                    return@launch
+                }
+                current()?.let { state = state.copy(search = it.copy(loading = false, error = errorMessage(error))) }
+            } finally {
+                if (current() != null) state = state.copy(refreshing = false)
+            }
+        }
+    }
+
     fun open(id: Long) = open(id, openResolver = true)
 
     private fun open(id: Long, openResolver: Boolean) {
-        val posts = activeSession?.posts ?: return
+        val posts = currentPosts() ?: return
         work(
             load = { offline.open(posts, id) },
             update = { (post, conflict) ->
@@ -594,12 +758,13 @@ class PostingViewModel internal constructor(
     }
 
     fun create() {
-        if (!state.busy && state.screen == Screen.Posts && state.site?.canCreatePost == true) {
+        if (!state.busy && state.screen == Screen.Posts && state.canCreateInCurrentList) {
             state = state.copy(
                 screen = Screen.Edit,
                 current = null,
                 demoCreationToken = if (state.isDemo) UUID.randomUUID().toString() else null,
                 error = null,
+                customPostSaveNotice = null,
             )
         }
     }
@@ -621,10 +786,10 @@ class PostingViewModel internal constructor(
     }
 
     fun save(title: String, body: String, options: PostSaveOptions) {
-        val posts = activeSession?.posts ?: return
+        val posts = currentPosts() ?: return
         if (state.busy) return
         val previous = state.current
-        if (previous == null && state.site?.canCreatePost != true) return
+        if (previous == null && !state.canCreateInCurrentList) return
         val creationToken = state.demoCreationToken
         work(
             load = {
@@ -635,17 +800,40 @@ class PostingViewModel internal constructor(
                 }
             },
             update = { (saved, conflict) ->
-                showPost(saved, previous?.id ?: saved.id)
-                updateConflict(previous?.id ?: saved.id, saved, conflict, openResolver = false)
+                val previousId = previous?.id ?: saved.id
+                val notice = if (state.customPostType != null && conflict == null && !saved.hasOfflineChanges) {
+                    when (saved.status) {
+                        "draft" -> R.string.custom_posts_draft_saved
+                        "publish" -> if (previous?.status != "publish") R.string.custom_posts_published else null
+                        else -> null
+                    }
+                } else null
+                if (notice == null) {
+                    showPost(saved, previousId)
+                } else {
+                    val keepEditing = saved.status == "draft"
+                    state = state.copy(
+                        screen = if (keepEditing) Screen.Edit else Screen.Posts,
+                        current = saved.takeIf { keepEditing },
+                        posts = updatedPosts(saved, previousId),
+                        customPostSaveNotice = notice,
+                    )
+                }
+                updateConflict(previousId, saved, conflict, openResolver = false)
+                state.search?.takeIf(PostSearch::active)?.let { runSearch(it.term, page = 1, delayMs = 0) }
             },
         )
     }
 
     private fun showPost(post: Post, previousId: Long) {
-        state = state.copy(screen = Screen.Preview, current = post, posts = updatedPosts(post, previousId), demoCreationToken = null)
+        state = state.copy(
+            screen = Screen.Preview, current = post, posts = updatedPosts(post, previousId),
+            demoCreationToken = null, customPostSaveNotice = null,
+        )
     }
 
     private fun updatedPosts(post: Post, previousId: Long): List<Post> {
+        if (!state.customPostFilter.matches(post)) return state.posts.filterNot { it.id == previousId }
         return if (state.posts.any { it.id == previousId }) {
             state.posts.map { if (it.id == previousId) post else it }.distinctBy(Post::id)
         } else {
@@ -663,7 +851,7 @@ class PostingViewModel internal constructor(
     }
 
     fun retryPost(id: Long) {
-        val posts = activeSession?.posts ?: return
+        val posts = currentPosts() ?: return
         work(
             load = { offline.open(posts, id) },
             update = { (post, conflict) ->
@@ -678,7 +866,7 @@ class PostingViewModel internal constructor(
     }
 
     fun resolveConflict(keepLocal: Boolean) {
-        val posts = activeSession?.posts ?: return
+        val posts = currentPosts() ?: return
         val conflict = state.conflict ?: return
         work(
             load = { offline.resolve(posts, conflict, keepLocal) },
@@ -697,9 +885,15 @@ class PostingViewModel internal constructor(
 
     fun back() {
         if (state.busy) return
+        if (state.screen == Screen.Posts && state.search != null) {
+            cancelSearch()
+            return
+        }
         state = when (state.screen) {
             Screen.Edit -> state.copy(
-                screen = if (state.current == null) Screen.Posts else Screen.Preview,
+                screen = if (state.current == null || state.customPostSaveNotice != null) Screen.Posts else Screen.Preview,
+                current = state.current.takeIf { state.customPostSaveNotice == null },
+                customPostSaveNotice = null,
                 demoCreationToken = null,
                 error = null,
             )
@@ -730,6 +924,10 @@ class PostingViewModel internal constructor(
                 siteSettings = null,
                 siteSettingsDraft = SiteSettingsDraft(),
                 error = null,
+                customPostType = null,
+                customPostFilter = CustomPostFilter.All,
+                canCreateCustomPost = false,
+                customPostSaveNotice = null,
             )
             Screen.Reconnect -> if (state.sites.isNotEmpty()) PostingState(
                 screen = Screen.Sites,
@@ -792,21 +990,23 @@ class PostingViewModel internal constructor(
                     state = state.copy(accountEmailError = error.message)
                 } else {
                     onFailure()
-                    state = state.copy(error = when (error) {
-                        is IllegalArgumentException, is WordPressRequestException,
-                        is WordPressComAuthException, is SiteSignInException -> error.message
-                        is JSONException -> "The site returned an unexpected WordPress response."
-                        is IOException -> "Couldn't connect to the site. Check the address and connection."
-                        else -> "Something went wrong. Try again."
-                    })
+                    state = state.copy(error = errorMessage(error))
                 }
             } finally {
-                state = state.copy(busy = false)
+                state = state.copy(busy = false, refreshing = false)
                 if (retryWhenIdle) {
                     retryWhenIdle = false
                     retryOfflineChanges()
                 }
             }
         }
+    }
+
+    private fun errorMessage(error: Exception): String? = when (error) {
+        is IllegalArgumentException, is WordPressRequestException,
+        is WordPressComAuthException, is SiteSignInException -> error.message
+        is JSONException -> "The site returned an unexpected WordPress response."
+        is IOException -> "Couldn't connect to the site. Check the address and connection."
+        else -> "Something went wrong. Try again."
     }
 }

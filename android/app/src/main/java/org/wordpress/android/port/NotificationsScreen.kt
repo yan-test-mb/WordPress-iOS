@@ -1,16 +1,26 @@
 package org.wordpress.android.port
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -25,22 +35,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -49,8 +60,12 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun NotificationsScreen(viewModel: NotificationsViewModel, @StringRes backLabel: Int, back: () -> Unit) {
@@ -105,7 +120,10 @@ private fun NotificationInbox(state: NotificationsState, viewModel: Notification
                     )
                 }
                 items(notes, key = InboxNotification::id) { note ->
-                    NotificationRow(note, !state.busy, { viewModel.open(note) }, { viewModel.toggleRead(note.id) })
+                    NotificationRow(
+                        note, !state.busy, { viewModel.open(note) }, { viewModel.toggleRead(note.id) },
+                        { viewModel.toggleApproval(note.id) },
+                    )
                 }
             }
         }
@@ -134,39 +152,105 @@ private fun NotificationInboxControls(state: NotificationsState, viewModel: Noti
     }
 }
 
+private enum class NotificationSwipe { Resting, MarkRead, ShowApproval }
+
 @Composable
-private fun NotificationRow(note: InboxNotification, enabled: Boolean, open: () -> Unit, toggleRead: () -> Unit) {
+@OptIn(ExperimentalFoundationApi::class)
+private fun NotificationRow(
+    note: InboxNotification,
+    enabled: Boolean,
+    open: () -> Unit,
+    toggleRead: () -> Unit,
+    toggleApproval: () -> Unit,
+) {
     val readLabel = stringResource(if (note.unread) R.string.notifications_swipe_read else R.string.notifications_swipe_unread)
-    val onToggle by rememberUpdatedState(toggleRead)
-    val canToggle by rememberUpdatedState(enabled)
-    val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
-        if (value == SwipeToDismissBoxValue.StartToEnd && canToggle) onToggle()
-        value == SwipeToDismissBoxValue.Settled
+    val approved = note.comment?.approved?.takeIf { note.type == "comment" }
+    val approvalLabel = approved?.let {
+        stringResource(if (it) R.string.notifications_swipe_unapprove else R.string.notifications_swipe_approve)
+    }
+    val approvalWidth = 144.dp
+    val approvalOffset = with(LocalDensity.current) { approvalWidth.toPx() }
+    val readThreshold = with(LocalDensity.current) { 56.dp.toPx() }
+    val swipe = remember { AnchoredDraggableState(NotificationSwipe.Resting) }
+    val flingBehavior = AnchoredDraggableDefaults.flingBehavior(swipe, positionalThreshold = { distance ->
+        if (swipe.offset > 0f) readThreshold.coerceAtMost(distance) else distance / 2
     })
-    SwipeToDismissBox(
-        state = swipe,
-        enableDismissFromEndToStart = false,
-        gesturesEnabled = enabled,
-        backgroundContent = {
+    var rowWidth by remember { mutableStateOf(0) }
+    var previousSwipe by remember { mutableStateOf(NotificationSwipe.Resting) }
+    val scope = rememberCoroutineScope()
+    val revealed = swipe.settledValue == NotificationSwipe.ShowApproval
+    val applyApproval = {
+        scope.launch { swipe.animateTo(NotificationSwipe.Resting) }
+        toggleApproval()
+    }
+    LaunchedEffect(swipe.settledValue) {
+        val settled = swipe.settledValue
+        val closedApproval = previousSwipe == NotificationSwipe.ShowApproval
+        previousSwipe = settled
+        if (settled == NotificationSwipe.MarkRead) {
+            if (enabled && !closedApproval) toggleRead()
+            swipe.animateTo(NotificationSwipe.Resting)
+        }
+    }
+    LaunchedEffect(rowWidth, approvalLabel != null, approvalOffset) {
+        if (rowWidth > 0) {
+            swipe.updateAnchors(DraggableAnchors {
+                NotificationSwipe.Resting at 0f
+                NotificationSwipe.MarkRead at rowWidth.toFloat()
+                if (approvalLabel != null) NotificationSwipe.ShowApproval at -approvalOffset.coerceAtMost(rowWidth.toFloat())
+            })
+        }
+    }
+    Box(
+        Modifier.fillMaxWidth().clipToBounds().onSizeChanged { rowWidth = it.width }
+            .anchoredDraggable(swipe, Orientation.Horizontal, enabled = enabled, flingBehavior = flingBehavior),
+    ) {
+        if (!revealed && swipe.offset > 0f) {
             Box(
-                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.onSurfaceVariant)
+                Modifier.matchParentSize().background(MaterialTheme.colorScheme.onSurfaceVariant)
                     .padding(start = 24.dp).clearAndSetSemantics {},
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(readLabel, color = MaterialTheme.colorScheme.surface)
             }
-        },
-    ) {
-        Surface {
+        }
+        if (approvalLabel != null && swipe.offset < 0f) {
+            val colors = MaterialTheme.colorScheme
+            Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+                Box(
+                    Modifier.width(approvalWidth).fillMaxHeight()
+                        .background(if (approved == true) colors.onSurfaceVariant else colors.primary)
+                        .then(
+                            if (revealed) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = applyApproval)
+                            else Modifier.clearAndSetSemantics {},
+                        ).padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(approvalLabel, color = if (approved == true) colors.surface else colors.onPrimary, textAlign = TextAlign.Center)
+                }
+            }
+        }
+        Surface(Modifier.offset {
+            val offset = swipe.offset.takeIf(Float::isFinite) ?: 0f
+            IntOffset((if (revealed) offset.coerceAtMost(0f) else offset).roundToInt(), 0)
+        }) {
             Column {
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp))
                 Column(
-                    Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = open)
+                    Modifier.fillMaxWidth().clickable(enabled = enabled) {
+                        if (revealed) scope.launch { swipe.animateTo(NotificationSwipe.Resting) } else open()
+                    }
                         .semantics {
-                            if (enabled) customActions = listOf(CustomAccessibilityAction(readLabel) {
-                                toggleRead()
-                                true
-                            })
+                            if (enabled) customActions = buildList {
+                                add(CustomAccessibilityAction(readLabel) {
+                                    toggleRead()
+                                    true
+                                })
+                                if (approvalLabel != null && !revealed) add(CustomAccessibilityAction(approvalLabel) {
+                                    applyApproval()
+                                    true
+                                })
+                            }
                         }.padding(horizontal = 24.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
