@@ -89,7 +89,12 @@ class RevokedCredentialsUiTest {
         reconnectAfterOAuthRevocation(fromStats = true)
     }
 
-    private fun reconnectAfterOAuthRevocation(fromStats: Boolean) {
+    @Test
+    fun rejectedSiteRefreshCanReturnToAConnectedSelfHostedSite() {
+        reconnectAfterOAuthRevocation(fromStats = false, refreshFromMySites = true)
+    }
+
+    private fun reconnectAfterOAuthRevocation(fromStats: Boolean, refreshFromMySites: Boolean = false) {
         val activity = compose.activity
         val session = WordPressComSessionStore(activity)
         val redirectUri = "https://example.org/oauth2-callback"
@@ -99,7 +104,11 @@ class RevokedCredentialsUiTest {
             val (status, body) = when (request.url.encodedPath) {
                 "/oauth2/token" -> 200 to if (revoked.get()) """{"access_token":"new-token"}"""
                     else """{"access_token":"old-token"}"""
-                "/rest/v1.1/me/sites" -> 200 to
+                "/wp-json/wp/v2/users/me" -> 200 to """{"id":1}"""
+                "/wp-json/wp/v2/settings" -> 200 to """{"title":"Self-hosted site"}"""
+                "/wp-json/wp/v2/posts" -> 200 to
+                    """[{"id":1,"status":"publish","title":{"rendered":"Self-hosted post"},"content":{"rendered":"Hello"}}]"""
+                "/rest/v1.1/me/sites" -> if (revoked.get() && oldToken) 401 to """{"error":"invalid_token"}""" else 200 to
                     """{"sites":[{"ID":7,"name":"OAuth site","URL":"https://example.org","capabilities":{"edit_posts":true}}]}"""
                 "/wp/v2/sites/7/posts" -> if (revoked.get() && oldToken) {
                     400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
@@ -124,7 +133,9 @@ class RevokedCredentialsUiTest {
         try {
             val factory = viewModelFactory {
                 initializer {
-                    PostingViewModel(activity.application, WordPressComOAuth("test-id", "test-secret", redirectUri, transport))
+                    PostingViewModel(activity.application, WordPressComOAuth("test-id", "test-secret", redirectUri, transport)) {
+                        site, username, password -> WordPressPosts.connect(site, username, password, transport)
+                    }
                 }
             }
             val posting = compose.runOnUiThread { ViewModelProvider(activity, factory)[PostingViewModel::class] }
@@ -137,9 +148,28 @@ class RevokedCredentialsUiTest {
                 posting.finishWordPressCom("$redirectUri?code=test-code&state=$state")
             }
 
+            if (refreshFromMySites) {
+                connect("localpassword")
+                waitFor("Switch site")
+                compose.onNodeWithText("Switch site").performClick()
+                compose.onNodeWithText("Add a site").performClick()
+            }
             compose.onNodeWithText("Sign in to WordPress.com").performClick()
             finishSignIn()
             waitFor("OAuth site")
+            if (refreshFromMySites) {
+                revoked.set(true)
+                compose.onNodeWithText("Refresh WordPress.com sites").performClick()
+                waitFor("Reconnect your site")
+                check(!session.hasToken())
+                compose.onNodeWithText("Back").performClick()
+                compose.onNodeWithText("My Sites").assertIsDisplayed()
+                compose.onNodeWithText("OAuth site").assertDoesNotExist()
+                compose.onNodeWithText("Self-hosted site").performClick()
+                openPosts()
+                waitFor("Self-hosted post")
+                return
+            }
             compose.onNodeWithText("OAuth site").performClick()
             openPosts()
             waitFor("Cached OAuth post")

@@ -232,7 +232,8 @@ internal fun WordPressApp(
     val handlesBack = when (state.screen) {
         Screen.Connect -> state.sites.isNotEmpty() || state.busy || state.waitingForWordPressCom || state.signedInToWordPressCom
         Screen.Sites -> state.site != null || state.busy
-        Screen.Dashboard, Screen.Edit, Screen.Reconnect -> false
+        Screen.Reconnect -> state.sites.isNotEmpty()
+        Screen.Dashboard, Screen.Edit -> false
         else -> true
     }
     BackHandler(handlesBack || inNotifications) {
@@ -279,7 +280,10 @@ private fun AppHeader(state: PostingState, posting: PostingViewModel, notificati
             } else {
                 TextButton(posting::back, enabled = !state.busy) { Text("Back") }
             }
-            Screen.Preview, Screen.Edit, Screen.Stats, Screen.Reconnect -> Unit
+            Screen.Reconnect -> if (state.sites.isNotEmpty()) {
+                TextButton(posting::back, enabled = !state.busy) { Text("Back") }
+            }
+            Screen.Preview, Screen.Edit, Screen.Stats -> Unit
             else -> TextButton(posting::back, enabled = !state.busy) { Text("Back") }
         }
     }

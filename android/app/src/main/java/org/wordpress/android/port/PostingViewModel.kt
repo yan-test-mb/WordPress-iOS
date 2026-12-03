@@ -456,7 +456,11 @@ class PostingViewModel internal constructor(
                 siteSettings = null,
                 error = null,
             )
-            Screen.Reconnect -> state
+            Screen.Reconnect -> if (state.sites.isNotEmpty()) PostingState(
+                screen = Screen.Sites,
+                sites = state.sites,
+                signedInToWordPressCom = state.signedInToWordPressCom,
+            ) else state
         }
     }
 
