@@ -3,12 +3,14 @@ package org.wordpress.android.port
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -30,18 +32,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import java.text.NumberFormat
@@ -61,31 +69,9 @@ internal fun StatsScreen(source: StatsSource?, back: () -> Unit, onCredentialsRe
     var offset by rememberSaveable { mutableStateOf(0L) }
     var metric by rememberSaveable { mutableStateOf(StatsMetric.Views) }
     var refresh by remember { mutableStateOf(0) }
-    val stackedHeader = LocalDensity.current.fontScale >= 1.5f
     val scroll = key(insights) { rememberScrollState() }
     Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-        if (stackedHeader) {
-            StatsTitle(Modifier.padding(horizontal = 24.dp))
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = back, modifier = if (stackedHeader) Modifier.weight(1f) else Modifier) {
-                Text(stringResource(R.string.stats_back))
-            }
-            if (!stackedHeader) {
-                StatsTitle(Modifier.weight(1f).padding(horizontal = 12.dp))
-            }
-            if (source != null) {
-                TextButton(
-                    onClick = { refresh++ },
-                    modifier = if (stackedHeader) Modifier.weight(1f) else Modifier,
-                ) {
-                    Text(stringResource(R.string.stats_refresh))
-                }
-            }
-        }
+        StatsHeader(back, onRefresh = if (source != null) ({ refresh++ }) else null)
         if (source == null) {
             Text(stringResource(R.string.stats_unavailable), Modifier.padding(24.dp))
             return
@@ -125,12 +111,41 @@ internal fun StatsScreen(source: StatsSource?, back: () -> Unit, onCredentialsRe
 }
 
 @Composable
-private fun StatsTitle(modifier: Modifier) {
+private fun StatsHeader(back: () -> Unit, onRefresh: (() -> Unit)?) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = maxWidth < 360.dp || LocalDensity.current.fontScale >= 1.5f
+        Column {
+            if (stacked) {
+                StatsTitle(Modifier.fillMaxWidth().padding(horizontal = 16.dp), TextAlign.Center)
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = back, modifier = if (stacked) Modifier.weight(1f) else Modifier) {
+                    Text(stringResource(R.string.stats_back))
+                }
+                if (!stacked) {
+                    StatsTitle(Modifier.weight(1f).padding(horizontal = 12.dp))
+                }
+                if (onRefresh != null) {
+                    TextButton(onClick = onRefresh, modifier = if (stacked) Modifier.weight(1f) else Modifier) {
+                        Text(stringResource(R.string.stats_refresh))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsTitle(modifier: Modifier, alignment: TextAlign = TextAlign.Start) {
     Text(
         stringResource(R.string.stats_title),
-        modifier,
+        modifier.semantics { heading() },
         style = MaterialTheme.typography.headlineSmall,
         fontWeight = FontWeight.Bold,
+        textAlign = alignment,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
@@ -201,11 +216,12 @@ private fun Traffic(
                         if (rows.isEmpty()) {
                             Text(stringResource(R.string.stats_empty_ranking))
                         } else {
+                            val maxCount = rows.maxOf(StatsRow::count)
                             rows.forEach { row ->
                                 val label = remember(row.name) {
                                     HtmlCompat.fromHtml(row.name, HtmlCompat.FROM_HTML_MODE_COMPACT).toString()
                                 }
-                                StatsValue(label, row.count)
+                                RankingRow(label, row.count, maxCount)
                             }
                         }
                     }
@@ -318,8 +334,40 @@ private fun StatsCard(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun StatsValue(label: String, count: Long) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+private fun RankingRow(label: String, count: Long, maxCount: Long) {
+    val barColor = MaterialTheme.colorScheme.primary
+    val fraction = rankingBarFraction(count, maxCount)
+    StatsValue(
+        label,
+        count,
+        Modifier.fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .semantics(mergeDescendants = true) {}
+            .drawBehind {
+                val width = (size.width * fraction).coerceAtLeast(8.dp.toPx()).coerceAtMost(size.width)
+                val rtl = layoutDirection == LayoutDirection.Rtl
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(barColor.copy(alpha = 0.06f), barColor.copy(alpha = 0.12f)),
+                        startX = if (rtl) size.width else 0f,
+                        endX = if (rtl) 0f else size.width,
+                    ),
+                    topLeft = Offset(if (rtl) size.width - width else 0f, 0f),
+                    size = Size(width, size.height),
+                    cornerRadius = CornerRadius(12.dp.toPx()),
+                )
+            }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun StatsValue(label: String, count: Long, modifier: Modifier = Modifier.fillMaxWidth()) {
+    Row(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(label, Modifier.weight(1f))
         Text(formattedCount(count), fontWeight = FontWeight.SemiBold)
     }
