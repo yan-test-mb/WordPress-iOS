@@ -355,10 +355,11 @@ class PostingViewModel internal constructor(
 
     fun leavePosts() {
         if (state.busy) return
-        if (!state.isWordPressCom) {
-            disconnect()
+        if (state.isDemo) {
+            leaveSession()
             return
         }
+        if (!state.isWordPressCom) return
         repository = null
         selectedWordPressComSiteId = null
         state = PostingState(
