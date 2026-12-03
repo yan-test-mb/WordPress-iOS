@@ -6,12 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import kotlin.math.roundToInt
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -91,8 +85,7 @@ internal fun BlockEditorScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showInserter by remember { mutableStateOf(false) }
     var showSettings by rememberSaveable(post?.id) { mutableStateOf(false) }
-    var showPreview by rememberSaveable { mutableStateOf(false) }
-    var previewDevice by rememberSaveable { mutableStateOf(PreviewDevice.MOBILE) }
+    var showPreview by remember { mutableStateOf(false) }
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
     var publishOverrideStatus by rememberSaveable(post?.id) { mutableStateOf<String?>(null) }
@@ -453,16 +446,11 @@ internal fun BlockEditorScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    PreviewDeviceMenu(previewDevice) { previewDevice = it }
                     HorizontalDivider()
-                    Text(
-                        rendered.ifBlank { "This post has no content." },
-                        Modifier.testTag("previewContent").previewWidth(previewDevice.width),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    Text(rendered.ifBlank { "This post has no content." }, style = MaterialTheme.typography.bodyMedium)
                 }
             },
-            confirmButton = { TextButton(onClick = { showPreview = false }) { Text("Dismiss") } },
+            confirmButton = { TextButton(onClick = { showPreview = false }) { Text("Close") } },
         )
     }
 
@@ -903,42 +891,4 @@ private fun applyInlineFormatToBlock(block: EditorBlock, tag: String, href: Stri
         originalRaw = null,
     )
     else -> block
-}
-
-internal enum class PreviewDevice(val label: String, val width: Dp) {
-    MOBILE("Mobile", 400.dp),
-    TABLET("Tablet", 800.dp),
-    DESKTOP("Desktop", 1200.dp),
-}
-
-@Composable
-private fun PreviewDeviceMenu(selected: PreviewDevice, select: (PreviewDevice) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        TextButton(onClick = { expanded = true }) { Text("Preview Device: ${selected.label}") }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            PreviewDevice.entries.forEach { device ->
-                DropdownMenuItem(
-                    text = { Text(if (device == selected) "${device.label} ✓" else device.label) },
-                    onClick = {
-                        expanded = false
-                        select(device)
-                    },
-                )
-            }
-        }
-    }
-}
-
-private fun Modifier.previewWidth(width: Dp): Modifier = layout { measurable, constraints ->
-    val target = width.roundToPx()
-    val placeable = measurable.measure(Constraints(minWidth = target, maxWidth = target))
-    val scale = if (constraints.hasBoundedWidth) minOf(1f, constraints.maxWidth / target.toFloat()) else 1f
-    layout((target * scale).roundToInt(), (placeable.height * scale).roundToInt()) {
-        placeable.placeWithLayer(0, 0) {
-            scaleX = scale
-            scaleY = scale
-            transformOrigin = TransformOrigin(0f, 0f)
-        }
-    }
 }

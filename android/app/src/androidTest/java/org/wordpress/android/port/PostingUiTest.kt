@@ -70,7 +70,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
-import androidx.compose.ui.test.onNodeWithTag
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -772,85 +771,6 @@ class PostingUiTest {
         node("Orbit Preview").assertDoesNotExist()
         click("Cancel")
         node("Orbit Preview").assertIsDisplayed()
-    }
-
-    @Test
-    fun editorPreviewShowsUnsavedEditsAndClosingReturnsToTheEditor() {
-        openDemo()
-        click("Your first draft")
-        waitFor("Edit post")
-        click("Edit post")
-        field("Title").performTextReplacement("Previewed title")
-        field("Content").performTextReplacement("Previewed body")
-        openEditorPreview()
-        previewText("Previewed title").assertIsDisplayed()
-        previewText("Previewed body").assertIsDisplayed()
-
-        compose.activityRule.scenario.recreate()
-        waitFor("Dismiss")
-        previewText("Previewed title").assertIsDisplayed()
-        click("Dismiss")
-        compose.onNode(hasSetTextAction() and hasText("Previewed title")).assertExists()
-
-        openEditorPreview()
-        device.pressBack()
-        compose.waitForIdle()
-        if (compose.onAllNodesWithText("Dismiss").fetchSemanticsNodes().isNotEmpty()) device.pressBack()
-        waitUntilGone("Dismiss")
-        compose.onNode(hasSetTextAction() and hasText("Previewed title")).assertExists()
-        node("Discard unsaved changes?").assertDoesNotExist()
-
-        click("Cancel")
-        waitFor("Discard unsaved changes?")
-        click("Discard")
-        waitFor("Back to posts")
-        node("Your first draft").assertIsDisplayed()
-        click("Back to posts")
-
-        click("New post")
-        openEditorPreview()
-        node("(Untitled)").assertIsDisplayed()
-        node("This post has no content.").assertIsDisplayed()
-        click("Dismiss")
-        field("Title").assertExists()
-    }
-
-    private fun previewText(text: String) = compose.onNode(hasText(text, substring = true) and !hasSetTextAction())
-
-    @Test
-    fun editorPreviewSwitchesDeviceWidthAndKeepsItAcrossRecreation() {
-        openDemo()
-        click("Your first draft")
-        waitFor("Edit post")
-        click("Edit post")
-        field("Content").performTextReplacement("Width preview body")
-        openEditorPreview()
-        node("Preview Device: Mobile").assertIsDisplayed()
-        val mobileHeight = compose.onNodeWithTag("previewContent").fetchSemanticsNode().size.height
-
-        click("Preview Device: Mobile")
-        waitFor("Desktop")
-        click("Desktop")
-        waitFor("Preview Device: Desktop")
-        previewText("Width preview body").assertIsDisplayed()
-        val desktopHeight = compose.onNodeWithTag("previewContent").fetchSemanticsNode().size.height
-        assertTrue("Desktop preview is laid out wider and scaled down", desktopHeight < mobileHeight)
-
-        compose.activityRule.scenario.recreate()
-        waitFor("Preview Device: Desktop")
-        click("Dismiss")
-        compose.onNode(hasSetTextAction() and hasText("Width preview body")).assertExists()
-    }
-
-    private fun openEditorPreview() {
-        repeat(3) {
-            if (compose.onAllNodesWithText("Preview").fetchSemanticsNodes().isNotEmpty()) return@repeat
-            click("More")
-            runCatching { compose.waitUntil(3_000) { compose.onAllNodesWithText("Preview").fetchSemanticsNodes().isNotEmpty() } }
-        }
-        waitFor("Preview")
-        click("Preview")
-        waitFor("Dismiss")
     }
 
     private fun addDemoPostBehindTheApp(title: String) {
