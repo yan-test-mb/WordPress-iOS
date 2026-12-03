@@ -62,7 +62,8 @@ internal fun StatsScreen(source: StatsSource?, back: () -> Unit) {
     var metric by rememberSaveable { mutableStateOf(StatsMetric.Views) }
     var refresh by remember { mutableStateOf(0) }
     val stackedHeader = LocalDensity.current.fontScale >= 1.5f
-    Column(Modifier.fillMaxSize()) {
+    val scroll = key(insights) { rememberScrollState() }
+    Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
         if (stackedHeader) {
             StatsTitle(Modifier.padding(horizontal = 24.dp))
         }
@@ -149,7 +150,7 @@ private fun Traffic(
     val range = period.range(source.today(), offset)
     val traffic = statsResult(source, range, refresh, retry) { source.traffic(range) }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxWidth().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -219,7 +220,7 @@ private fun Insights(source: StatsSource, refresh: Int) {
     val overview = statsResult(source, refresh, overviewRetry) { source.overview() }
     val time = statsResult(source, refresh, timeRetry) { source.popularTime() }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxWidth().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         StatsCard(stringResource(R.string.stats_overview)) {
