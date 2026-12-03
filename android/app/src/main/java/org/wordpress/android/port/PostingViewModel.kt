@@ -631,7 +631,7 @@ class PostingViewModel internal constructor(
             delay(delayMs)
             current()?.let { state = state.copy(search = it.copy(loading = true, error = null), refreshing = pulled) }
             try {
-                val result = withContext(Dispatchers.IO) { session.posts.list(page, term) }
+                val result = withContext(Dispatchers.IO) { offline.search(session.posts, page, term) }
                 val search = current() ?: return@launch
                 state = state.copy(search = search.copy(
                     results = if (page > 1) (search.results + result.posts).distinctBy(Post::id) else result.posts,

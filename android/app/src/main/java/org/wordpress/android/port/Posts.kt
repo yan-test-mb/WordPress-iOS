@@ -108,7 +108,7 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
         }
     }
 
-    override fun list(page: Int, search: String): PostPage = PostPage(all().filter { it.matches(search) })
+    override fun list(page: Int, search: String): PostPage = PostPage(all().filter { it.matchesSearch(search) })
 
     override fun open(id: Long): Post = all().first { it.id == id }
 
@@ -177,7 +177,7 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
 
 private val HTML_TAG = Regex("<[^>]*>")
 
-private fun Post.matches(search: String): Boolean {
+internal fun Post.matchesSearch(search: String): Boolean {
     val term = search.trim()
     return term.isEmpty() || listOf(title, body).any { it.replace(HTML_TAG, " ").contains(term, ignoreCase = true) }
 }
