@@ -18,6 +18,7 @@ internal fun Post.offlineSettings() = PostSaveOptions(
 internal fun PostSaveOptions.changesFrom(previous: PostSaveOptions) = copy(
     status = status.takeUnless { it == previous.status },
     dateGmt = dateGmt.takeUnless { it == previous.dateGmt },
+    clearDateGmt = clearDateGmt && previous.dateGmt != null,
     excerpt = excerpt.takeUnless { it == previous.excerpt },
     slug = slug.takeUnless { it == previous.slug },
     sticky = sticky.takeUnless { it == previous.sticky },

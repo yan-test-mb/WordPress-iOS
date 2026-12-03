@@ -126,7 +126,27 @@ class LocalPostEditsTest {
         posts.server[7] = original.copy(sticky = false)
         posts.failure = null
         restarted.open(posts, 7)
-        assertEquals(options.copy(excerpt = "", sticky = null), posts.uploadedOptions)
+        assertEquals(options.copy(excerpt = null, sticky = null), posts.uploadedOptions)
+    }
+
+    @Test
+    fun revertedOfflineSettingsDoNotOverwriteRemoteChanges() {
+        val original = posts.open(7)
+        posts.failure = IOException()
+        val first = sync.save(
+            posts, original, original.title, "Local edit",
+            PostSaveOptions(status = "future", dateGmt = newer, slug = "changed"),
+        ).post
+        val restarted = OfflinePostSync(LocalPostEdits(storage))
+        restarted.save(
+            posts, first, first.title, first.body,
+            PostSaveOptions(status = original.status, clearDateGmt = true, slug = original.slug),
+        )
+        posts.server[7] = original.copy(status = "publish", dateGmt = newer, slug = "remote")
+        posts.failure = null
+
+        restarted.open(posts, 7)
+        assertEquals(PostSaveOptions(), posts.uploadedOptions)
     }
 
     @Test

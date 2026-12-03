@@ -32,6 +32,7 @@ internal data class LocalPostEdit(
     val status: String,
     val options: PostSaveOptions,
     val settings: PostSaveOptions,
+    val baseSettings: PostSaveOptions?,
     val baseTitle: String?,
     val baseBody: String?,
     val baseModifiedGmt: Instant?,
@@ -71,6 +72,7 @@ internal data class LocalPostEdit(
         .put("status", status)
         .put("options", options.encode())
         .put("settings", settings.encode())
+        .put("baseSettings", baseSettings?.encode())
         .put("baseTitle", baseTitle)
         .put("baseBody", baseBody)
         .put("baseModifiedGmt", baseModifiedGmt?.toString())
@@ -88,6 +90,7 @@ internal data class LocalPostEdit(
             data.optJSONObject("options")?.decodePostOptions()
                 ?: PostSaveOptions(status = data.optionalString("requestedStatus")),
             data.optJSONObject("settings")?.decodePostOptions() ?: PostSaveOptions(),
+            data.optJSONObject("baseSettings")?.decodePostOptions(),
             data.optionalString("baseTitle"),
             data.optionalString("baseBody"),
             data.optionalString("baseModifiedGmt")?.let(Instant::parse),
@@ -138,13 +141,20 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
         val key = posts.offlineEditsKey ?: return PostSyncResult(posts.save(previous, title, body, options))
         val stored = previous?.let { pending(posts, it.id) }
         val previousSettings = previous?.offlineSettings() ?: PostSaveOptions()
+        val baseSettings = if (stored == null) previousSettings else stored.baseSettings
+        val settings = (stored?.settings ?: previousSettings).overlay(options)
         val edit = LocalPostEdit(
             id = previous?.id ?: ((edits.list(key).minOfOrNull { it.id } ?: 0L).coerceAtMost(0L) - 1L),
             title = title,
             body = body,
             status = options.status ?: previous?.status ?: "draft",
-            options = (stored?.options ?: PostSaveOptions()).overlay(options.changesFrom(previousSettings)),
-            settings = previousSettings.overlay(options),
+            options = if (baseSettings != null) {
+                settings.changesFrom(baseSettings)
+            } else {
+                checkNotNull(stored).options.overlay(options.changesFrom(previousSettings))
+            },
+            settings = settings,
+            baseSettings = baseSettings,
             baseTitle = if (stored != null) stored.baseTitle else previous?.title,
             baseBody = if (stored != null) stored.baseBody else previous?.body,
             baseModifiedGmt = if (stored != null) stored.baseModifiedGmt else previous?.modifiedGmt,
