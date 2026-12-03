@@ -90,8 +90,16 @@ internal class WordPressComOAuth(
     fun posts(site: WordPressComSite, token: String): WordPressPosts =
         WordPressPosts.forWordPressCom(site, token, http)
 
+    fun stats(siteId: Long, token: String): StatsSource =
+        WordPressComStats(siteId, token, client = http)
+
     private fun execute(request: Request): JSONObject = http.newCall(request).execute().use { response ->
-        if (!response.isSuccessful) throw WordPressComAuthException(response.code)
+        if (!response.isSuccessful) {
+            throw WordPressComAuthException(
+                response.code,
+                response.code == 401 || rejectedWordPressComToken(response.wordPressErrorBody()),
+            )
+        }
         JSONObject(response.body?.string().orEmpty())
     }
 
@@ -111,10 +119,16 @@ internal class WordPressComOAuth(
     }
 }
 
-internal class WordPressComAuthException(val status: Int) : IOException(
-    when (status) {
-        401 -> "WordPress.com rejected the sign-in. Sign in again."
-        429 -> "WordPress.com is receiving too many requests. Try again shortly."
+internal fun rejectedWordPressComToken(error: JSONObject?): Boolean =
+    error?.optString("error") == "invalid_token" || error?.optString("code") == "oauth2_invalid_token"
+
+internal class WordPressComAuthException(
+    val status: Int,
+    val credentialsRejected: Boolean = status == 401,
+) : IOException(
+    when {
+        credentialsRejected -> "WordPress.com rejected the sign-in. Sign in again."
+        status == 429 -> "WordPress.com is receiving too many requests. Try again shortly."
         else -> "WordPress.com couldn't complete the request (HTTP $status)."
     },
 )
