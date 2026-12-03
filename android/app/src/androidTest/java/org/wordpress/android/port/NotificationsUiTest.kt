@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -156,6 +158,37 @@ class NotificationsUiTest {
         }
         row.performClick()
         compose.onNodeWithText("6 Likes").assertIsDisplayed()
+    }
+
+    @Test
+    fun trailingSwipeRevealsCommentApprovalButOnlyATapTogglesIt() {
+        openDemoInbox()
+        val comment = compose.onNodeWithText("Reyansh Pawar commented on My Top 10 Pastry Recipes")
+        val like = compose.onNodeWithText("Amechie Ajimobi and 5 others liked your post My Top 10 Pastry Recipes")
+        val approve = compose.onNodeWithText("Approve Comment")
+        val unapprove = compose.onNodeWithText("Unapprove Comment")
+        fun awaitInbox() = compose.waitUntil("inbox is ready", 5_000) {
+            compose.onAllNodes(hasText("Refresh") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        like.performTouchInput { swipeLeft() }
+        approve.assertDoesNotExist()
+        unapprove.assertDoesNotExist()
+
+        comment.performTouchInput { swipeLeft() }
+        unapprove.assertIsDisplayed()
+        approve.assertDoesNotExist()
+        unapprove.performTouchInput { click() }
+        awaitInbox()
+        unapprove.assertDoesNotExist()
+        comment.performTouchInput { swipeLeft() }
+        approve.assertIsDisplayed()
+        unapprove.assertDoesNotExist()
+        approve.performTouchInput { click() }
+        awaitInbox()
+        approve.assertDoesNotExist()
+        comment.performTouchInput { swipeLeft() }
+        unapprove.assertIsDisplayed()
+        compose.onNodeWithText("Notifications").assertIsDisplayed()
     }
 
     @Test

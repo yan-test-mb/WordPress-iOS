@@ -150,8 +150,18 @@ internal class NotificationsViewModel(
     }
 
     fun setApproval(approved: Boolean) {
-        val note = state.selected ?: return
+        val comment = state.selected?.comment ?: return
+        setApproval(comment, approved)
+    }
+
+    fun toggleApproval(id: String) {
+        val note = state.notes.firstOrNull { it.id == id && it.type == "comment" } ?: return
         val comment = note.comment ?: return
+        val approved = comment.approved ?: return
+        setApproval(comment, !approved)
+    }
+
+    private fun setApproval(comment: NotificationComment, approved: Boolean) {
         if (comment.approved == null) return
         work(R.string.notifications_action_error, { setApproved(comment, approved) }) {
             updateModeratedComment(comment, approved, null)

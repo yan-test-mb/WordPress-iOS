@@ -29,6 +29,8 @@
     <string name="notifications_mark_unread">Mark as unread</string>
     <string name="notifications_swipe_read">Mark Read</string>
     <string name="notifications_swipe_unread">Mark Unread</string>
+    <string name="notifications_swipe_approve">Approve Comment</string>
+    <string name="notifications_swipe_unapprove">Unapprove Comment</string>
     <string name="notifications_today">Today</string>
     <string name="notifications_yesterday">Yesterday</string>
     <string name="notifications_older_days">Older Than 2 Days</string>
