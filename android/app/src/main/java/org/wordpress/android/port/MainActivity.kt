@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         handleWordPressComCallback(intent)
-        posting.restoreWordPressCom()
+        posting.restoreSavedConnections()
         setContent {
             val dark = when (posting.appearance) {
                 AppAppearance.System -> isSystemInDarkTheme()

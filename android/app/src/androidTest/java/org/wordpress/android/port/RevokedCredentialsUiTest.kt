@@ -102,7 +102,16 @@ class RevokedCredentialsUiTest {
         reconnectAfterOAuthRevocation(fromStats = false, refreshFromMySites = true)
     }
 
-    private fun reconnectAfterOAuthRevocation(fromStats: Boolean, refreshFromMySites: Boolean = false) {
+    @Test
+    fun oauthCallbackOnColdStartCompletesWithASavedSelfHostedSite() {
+        reconnectAfterOAuthRevocation(fromStats = false, coldStart = true)
+    }
+
+    private fun reconnectAfterOAuthRevocation(
+        fromStats: Boolean,
+        refreshFromMySites: Boolean = false,
+        coldStart: Boolean = false,
+    ) {
         val activity = compose.activity
         val session = WordPressComSessionStore(activity)
         val redirectUri = "https://example.org/oauth2-callback"
@@ -139,6 +148,10 @@ class RevokedCredentialsUiTest {
         session.clearToken()
         session.clearPending()
         try {
+            if (coldStart) {
+                selfHostedSession.save(SelfHostedCredentials("https://127.0.0.1:1/wp-json/", "test-user", "test-password"))
+                session.startSignIn("pending-state")
+            }
             val factory = viewModelFactory {
                 initializer {
                     PostingViewModel(activity.application, WordPressComOAuth("test-id", "test-secret", redirectUri, transport)) {
@@ -149,6 +162,12 @@ class RevokedCredentialsUiTest {
             val posting = compose.runOnUiThread { ViewModelProvider(activity, factory)[PostingViewModel::class] }
             var authorization: HttpUrl? = null
             val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
+            if (coldStart) {
+                compose.runOnUiThread {
+                    posting.finishWordPressCom("$redirectUri?code=test-code&state=pending-state")
+                    posting.restoreSavedConnections()
+                }
+            }
             compose.setContent { WordPressApp(posting, notifications) { authorization = posting.startWordPressCom() } }
             fun finishSignIn() = compose.runOnIdle {
                 val state = checkNotNull(authorization?.queryParameter("state"))
@@ -162,9 +181,16 @@ class RevokedCredentialsUiTest {
                 compose.onNodeWithText("Switch site").performClick()
                 compose.onNodeWithText("Add a site").performClick()
             }
-            compose.onNodeWithText("Sign in to WordPress.com").performClick()
-            finishSignIn()
+            if (!coldStart) {
+                compose.onNodeWithText("Sign in to WordPress.com").performClick()
+                finishSignIn()
+            }
             waitFor("OAuth site")
+            if (coldStart) {
+                waitFor("127.0.0.1")
+                check(session.hasToken())
+                return
+            }
             if (refreshFromMySites) {
                 revoked.set(true)
                 compose.onNodeWithText("Refresh WordPress.com sites").performClick()

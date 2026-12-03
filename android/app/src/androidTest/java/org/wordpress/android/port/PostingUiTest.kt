@@ -277,15 +277,21 @@ class PostingUiTest {
         field("Content").performTextReplacement("Unsaved demo text")
 
         val scenario = compose.activityRule.scenario
-        scenario.onActivity { it.viewModelStore.clear() }
-        scenario.recreate()
+        val store = SelfHostedSessionStore(instrumentation.targetContext)
+        store.save(SelfHostedCredentials("https://127.0.0.1:1/wp-json/", "test-user", "test-password"))
+        try {
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
 
-        waitFor("New post")
-        compose.onNode(hasSetTextAction() and hasText("Unsaved demo title")).assertExists()
-        compose.onNode(hasSetTextAction() and hasText("Unsaved demo text")).assertExists()
-        click("Save draft", scroll = true)
-        waitFor("Back to posts")
-        node("Unsaved demo title").assertIsDisplayed()
+            waitFor("New post")
+            compose.onNode(hasSetTextAction() and hasText("Unsaved demo title")).assertExists()
+            compose.onNode(hasSetTextAction() and hasText("Unsaved demo text")).assertExists()
+            click("Save draft", scroll = true)
+            waitFor("Back to posts")
+            node("Unsaved demo title").assertIsDisplayed()
+        } finally {
+            store.clear()
+        }
     }
 
     @Test

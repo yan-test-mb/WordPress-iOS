@@ -10,6 +10,7 @@ import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -64,6 +65,8 @@ class PostingViewModel internal constructor(
     private var sitesParent = Screen.Dashboard
     private val selfHostedSession = SelfHostedSessionStore(application)
     private var savedSelfHostedId: String? = null
+    private var restoredConnections = false
+    private var activeWork: Job? = null
     internal var statsSource: StatsSource? = null
         private set
 
@@ -80,11 +83,22 @@ class PostingViewModel internal constructor(
     var appearance by mutableStateOf(AppAppearance.fromPreference(appPreferences.getString("appearance", null)))
         private set
 
-    init {
-        if (selfHostedSession.hasCredentials()) restoreSelfHosted()
+    internal fun restoreSavedConnections() {
+        if (restoredConnections) return
+        restoredConnections = true
+        val startupWork = activeWork
+        val selectSelfHosted = startupWork == null && !state.isDemo
+        viewModelScope.launch {
+            startupWork?.join()
+            if (selfHostedSession.hasCredentials()) {
+                restoreSelfHosted(selectSelfHosted)
+                activeWork?.join()
+            }
+            restoreWordPressCom()
+        }
     }
 
-    fun restoreWordPressCom() {
+    private fun restoreWordPressCom() {
         if (!state.busy && state.screen == Screen.Sites && !hasLoadedWordPressComSites) refreshWordPressComSites()
     }
 
@@ -187,20 +201,26 @@ class PostingViewModel internal constructor(
         )
     }
 
-    private fun restoreSelfHosted() = work(
-        reconnectOnRejection = true,
+    private fun restoreSelfHosted(select: Boolean) = work(
+        reconnectOnRejection = select,
         load = {
             selfHostedSession.read()?.let { credentials ->
                 val posts = WordPressPosts.restore(credentials)
-                selfHostedSite(posts) to runCatching { posts.list(1) }
+                val session = selfHostedSite(posts)
+                session to if (select) runCatching { posts.list(1) } else null
             }
         },
         update = { restored ->
             if (restored != null) {
                 val (session, firstPage) = restored
                 savedSelfHostedId = session.summary.id
-                addSite(session)
-                firstPage.getOrThrow()
+                if (select) {
+                    addSite(session)
+                    firstPage?.getOrThrow()
+                } else {
+                    sessions.put(session)
+                    state = state.copy(sites = sessions.summaries)
+                }
             }
         },
     )
@@ -541,7 +561,7 @@ class PostingViewModel internal constructor(
     ) {
         if (state.busy) return
         state = state.copy(busy = true, error = null)
-        viewModelScope.launch {
+        activeWork = viewModelScope.launch {
             try {
                 update(withContext(Dispatchers.IO) { load() })
             } catch (error: CancellationException) {
