@@ -115,8 +115,9 @@ class CustomPostTypesUiTest {
             }
         }
         val viewModel = ViewModelProvider(activity, factory)[PostingViewModel::class]
+        val reader = ViewModelProvider(activity)[ReaderViewModel::class]
         val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
-        compose.setContent { WordPressApp(viewModel, notifications) {} }
+        compose.setContent { WordPressApp(viewModel, reader, notifications) {} }
         compose.runOnIdle { viewModel.connect("books.example", "writer", "test-app-password") }
 
         waitFor("Books")
