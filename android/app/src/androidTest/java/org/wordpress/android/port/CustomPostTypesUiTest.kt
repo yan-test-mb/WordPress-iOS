@@ -51,9 +51,12 @@ class CustomPostTypesUiTest {
                 "/wp-json/wp/v2/settings" -> """{"title":"Bookstore"}"""
                 "/wp-json/wp/v2/types" -> """
                     {"book":{"name":"Books","slug":"book","rest_base":"books","rest_namespace":"wp/v2",
-                    "viewable":true,"visibility":{"show_ui":true},"supports":{"title":true,"editor":true}}}
+                    "viewable":true,"visibility":{"show_ui":true},"supports":{"title":true,"editor":true}},
+                    "archive":{"name":"Archives","rest_base":"archives","viewable":true,
+                    "visibility":{"show_ui":true},"supports":{"title":true,"editor":true}}}
                 """.trimIndent()
                 "/wp-json/wp/v2/posts" -> if (status == "future") "[]" else "[${post(1, "Regular post", "publish")}]"
+                "/wp-json/wp/v2/archives" -> "[${post(5, "An archived book", "publish")}]"
                 "/wp-json/wp/v2/books" -> if (request.method == "POST") {
                     val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
                     assertEquals("draft", body.getString("status"))
@@ -72,6 +75,7 @@ class CustomPostTypesUiTest {
                 else -> error("Unexpected request: ${request.url}")
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .header("Allow", if (request.url.encodedPath.endsWith("/archives")) "GET" else "GET, POST")
                 .code(200).message("OK").body(response.toResponseBody()).build()
         }.build()
 
@@ -92,6 +96,11 @@ class CustomPostTypesUiTest {
         node("Posts").performClick()
         waitFor("Regular post")
         node("Regular post").assertIsDisplayed()
+        node("My Site").performClick()
+        waitFor("Books")
+        node("Archives").performClick()
+        waitFor("An archived book")
+        node("Add new").assertDoesNotExist()
         node("My Site").performClick()
         waitFor("Books")
         node("Books").performClick()

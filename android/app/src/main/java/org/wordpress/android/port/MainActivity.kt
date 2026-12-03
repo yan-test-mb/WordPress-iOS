@@ -456,7 +456,7 @@ private fun PostsScreen(
             Spacer(Modifier.height(24.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(type?.name ?: "Posts", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                if (state.site?.canCreatePost == true || type != null) {
+                if (state.canCreateInCurrentList) {
                     Button(posting::create, enabled = !state.busy) {
                         Text(if (type == null) "New post" else stringResource(R.string.custom_posts_add_new))
                     }

@@ -48,8 +48,11 @@ data class PostingState(
     val customPostTypes: List<CustomPostType> = emptyList(),
     val customPostType: CustomPostType? = null,
     val customPostFilter: CustomPostFilter = CustomPostFilter.All,
+    val canCreateCustomPost: Boolean = false,
 ) {
     val isDemo: Boolean get() = site?.id == DemoSite.id
+    internal val canCreateInCurrentList: Boolean
+        get() = if (customPostType == null) site?.canCreatePost == true else canCreateCustomPost
 }
 
 class PostingViewModel internal constructor(
@@ -502,6 +505,7 @@ class PostingViewModel internal constructor(
     private fun changePostList(type: CustomPostType, filter: CustomPostFilter) {
         state = state.copy(
             customPostType = type, customPostFilter = filter, posts = emptyList(), page = 1,
+            canCreateCustomPost = state.customPostType == type && state.canCreateCustomPost,
             hasMore = false, conflict = null, postConflicts = emptyMap(),
         )
         loadPosts()
@@ -570,9 +574,9 @@ class PostingViewModel internal constructor(
         val session = activeSession ?: return
         val posts = session.posts
         val page = if (more) state.page + 1 else 1
-        val cached = PostPage(state.posts, state.hasMore)
         val type = state.customPostType
         val filter = state.customPostFilter
+        val cached = PostPage(state.posts, state.hasMore, canCreatePost = state.canCreateCustomPost.takeIf { type != null })
         work(
             reconnectOnRejection = true,
             load = {
@@ -589,13 +593,15 @@ class PostingViewModel internal constructor(
                 val collection = verified.forCurrentType(type, filter)
                 val listed = offline.list(collection, page, cached)
                 val canCreatePost = listed.page.canCreatePost
-                if (more && canCreatePost != null && canCreatePost != session.summary.canCreatePost) {
+                if (type == null && more && canCreatePost != null && canCreatePost != session.summary.canCreatePost) {
                     Triple(verified, 1, offline.list(collection, 1))
                 } else Triple(verified, page, listed)
             },
             update = { (verified, loadedPage, firstPage) ->
                 val (result, conflicts) = firstPage
-                val site = result.canCreatePost?.let { session.summary.copy(canCreatePost = it) } ?: session.summary
+                val site = if (type == null && result.canCreatePost != null) {
+                    session.summary.copy(canCreatePost = result.canCreatePost)
+                } else session.summary
                 sessions.put(session.copy(summary = site, posts = verified, preferences = verified as? SitePreferences ?: session.preferences))
                 val filtered = result.posts.filter(filter::matches)
                 val listed = if (loadedPage > 1) (state.posts + filtered).distinctBy(Post::id) else filtered
@@ -605,6 +611,7 @@ class PostingViewModel internal constructor(
                     page = loadedPage,
                     posts = listed,
                     hasMore = result.hasMore,
+                    canCreateCustomPost = type != null && result.canCreatePost == true,
                     conflict = conflicts.firstOrNull(),
                     postConflicts = state.postConflicts.filterKeys { id ->
                         listed.any { it.id == id && it.hasOfflineChanges }
@@ -626,7 +633,7 @@ class PostingViewModel internal constructor(
     }
 
     fun create() {
-        if (!state.busy && state.screen == Screen.Posts && (state.site?.canCreatePost == true || state.customPostType != null)) {
+        if (!state.busy && state.screen == Screen.Posts && state.canCreateInCurrentList) {
             state = state.copy(
                 screen = Screen.Edit,
                 current = null,
@@ -656,7 +663,7 @@ class PostingViewModel internal constructor(
         val posts = currentPosts() ?: return
         if (state.busy) return
         val previous = state.current
-        if (previous == null && state.site?.canCreatePost != true && state.customPostType == null) return
+        if (previous == null && !state.canCreateInCurrentList) return
         val creationToken = state.demoCreationToken
         work(
             load = {
@@ -758,6 +765,7 @@ class PostingViewModel internal constructor(
                 error = null,
                 customPostType = null,
                 customPostFilter = CustomPostFilter.All,
+                canCreateCustomPost = false,
             )
             Screen.Reconnect -> if (state.sites.isNotEmpty()) PostingState(
                 screen = Screen.Sites,

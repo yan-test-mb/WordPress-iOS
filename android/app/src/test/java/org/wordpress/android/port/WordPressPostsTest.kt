@@ -169,6 +169,27 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun customPostCreationUsesAuthenticatedCollectionAllowHeader() {
+        val transport = transport { request ->
+            when {
+                request.url.encodedPath.endsWith("/users/me") -> reply(request, 200, """{"id":1}""")
+                request.url.encodedPath.endsWith("/books") -> reply(request, 200, "[$draft]")
+                    .newBuilder().header("Allow", "GET, POST").build()
+                request.url.encodedPath.endsWith("/archives") -> reply(request, 200, "[$draft]")
+                    .newBuilder().header("Allow", "GET").build()
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+        val site = WordPressPosts.connect("example.org", "writer", "token", transport)
+        for ((slug, canCreate) in mapOf("books" to true, "archives" to false)) {
+            val type = CustomPostType(slug, slug, slug, "wp/v2", setOf("editor", "title"))
+            val page = site.forType(type, CustomPostFilter.All).list(1)
+            assertEquals(7L, page.posts.single().id)
+            assertEquals(canCreate, page.canCreatePost)
+        }
+    }
+
+    @Test
     fun retainsUtcAndSiteLocalScheduledDatesForListAndPreview() {
         val future = JSONObject(draft)
             .put("status", "future")

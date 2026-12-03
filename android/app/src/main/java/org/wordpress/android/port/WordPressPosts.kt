@@ -141,7 +141,7 @@ class WordPressPosts private constructor(
                 customFilter.statuses, page,
                 if (customFilter == CustomPostFilter.Scheduled) "asc" else "desc",
             )
-            return PostPage(listed.posts, page < listed.totalPages)
+            return PostPage(listed.posts, page < listed.totalPages, canCreatePost = listed.allowsCreate)
         }
         var status = listStatus
         val mixed = try {
@@ -203,10 +203,11 @@ class WordPressPosts private constructor(
         return ListedPosts(
             List(data.length()) { index -> parsePost(data.getJSONObject(index), hasTitle, isEditable = false) },
             response.totalPages,
+            response.allowsCreate,
         )
     }
 
-    private data class ListedPosts(val posts: List<Post>, val totalPages: Int)
+    private data class ListedPosts(val posts: List<Post>, val totalPages: Int, val allowsCreate: Boolean)
 
     private fun currentUserRejectsCredentials(): Boolean = try {
         request("users/me", "context" to "edit")
@@ -323,11 +324,14 @@ class WordPressPosts private constructor(
                     restCode = error?.optString("code").orEmpty(),
                 )
             }
-            return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
+            return Reply(
+                response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1,
+                response.headers("Allow").any { methods -> methods.split(',').any { it.trim().equals("POST", ignoreCase = true) } },
+            )
         }
     }
 
-    private data class Reply(val body: String, val totalPages: Int)
+    private data class Reply(val body: String, val totalPages: Int, val allowsCreate: Boolean = false)
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
