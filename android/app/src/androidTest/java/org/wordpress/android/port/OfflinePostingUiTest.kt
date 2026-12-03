@@ -2,21 +2,25 @@ package org.wordpress.android.port
 
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.click
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.printToString
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -63,7 +67,8 @@ class OfflinePostingUiTest {
         node("Offline changes").assertIsDisplayed()
         posts.offline = false
         click("Refresh")
-        waitForUpload(10_000)
+        compose.waitUntil(10_000) { posts.server.body == localBody }
+        waitForPostsReady()
         node("Offline changes").assertDoesNotExist()
         click(localTitle)
         waitFor(localBody)
@@ -85,9 +90,12 @@ class OfflinePostingUiTest {
         }
         posts.offline = false
         reconnect()
-        if (fromDashboard) compose.waitUntil(25_000) { posts.server.body == localBody }
-        else waitForUpload(25_000)
-        if (fromDashboard) node("Posts").assertIsDisplayed()
+        compose.waitUntil(25_000) { posts.server.body == localBody }
+        if (fromDashboard) {
+            node("Posts").assertIsDisplayed()
+        } else {
+            waitForPostsReady()
+        }
         node("Offline changes").assertDoesNotExist()
     }
 
@@ -219,20 +227,16 @@ class OfflinePostingUiTest {
         node("The Internet connection appears to be offline.").assertIsDisplayed()
         screenshot("09-offline-retry-menu")
         click("Retry")
+        waitForPostsReady()
         node("Offline changes").assertIsDisplayed()
         assertEquals(0, posts.uploads)
 
         posts.offline = false
         openPostMenu()
         click("Retry")
-        waitForUpload(10_000)
+        compose.waitUntil(10_000) { posts.server.body == localBody }
+        waitForPostsReady()
         node("Offline changes").assertDoesNotExist()
-    }
-
-    private fun waitForUpload(timeoutMillis: Long) {
-        compose.waitUntil(timeoutMillis) {
-            posts.server.body == localBody && compose.onAllNodesWithText("Offline changes").fetchSemanticsNodes().isEmpty()
-        }
     }
 
     private fun openPostMenu() {
@@ -245,7 +249,7 @@ class OfflinePostingUiTest {
         }
         waitFor("My Site")
         click("Posts")
-        waitFor("New post")
+        waitForPostsReady()
     }
 
     private fun saveOffline() {
@@ -256,10 +260,12 @@ class OfflinePostingUiTest {
         hideKeyboard()
         click("More")
         click("Code Editor")
-        compose.onNode(hasSetTextAction() and hasText("Content")).performScrollTo().performTextReplacement(localBody)
+        val content = compose.onNode(hasSetTextAction() and hasText("Content"))
+        content.performScrollTo().performTextReplacement(localBody)
+        content.assertTextContains(localBody)
         posts.offline = true
         hideKeyboard()
-        node("Save draft").performScrollTo().assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
+        node("Save draft").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         waitFor("Offline changes")
         node(localTitle).assertIsDisplayed()
         node(localBody).assertIsDisplayed()
@@ -324,7 +330,19 @@ class OfflinePostingUiTest {
     }
 
     private fun waitFor(text: String) {
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        waitForNode(text, hasText(text))
+    }
+
+    private fun waitForPostsReady() {
+        waitForNode("enabled Refresh", hasText("Refresh") and hasClickAction() and isEnabled())
+    }
+
+    private fun waitForNode(description: String, matcher: SemanticsMatcher) {
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+        } catch (failure: ComposeTimeoutException) {
+            throw AssertionError("Timed out waiting for \"$description\".\n${compose.onRoot().printToString(maxDepth = 4)}", failure)
+        }
     }
 
     private fun screenshot(name: String) {
@@ -340,7 +358,7 @@ class OfflinePostingUiTest {
         @Volatile var uploads = 0
         @Volatile var server = Post(7, "Original title", "Original body", modifiedGmt = Instant.parse("2025-06-01T09:00:00Z"))
 
-        override fun list(page: Int) = PostPage(listOf(online { server }))
+        override fun list(page: Int, search: String) = PostPage(listOf(online { server }))
         override fun open(id: Long) = online { server.also { check(it.id == id) } }
         override fun save(previous: Post?, title: String, body: String, status: String?) = online {
             uploads++
