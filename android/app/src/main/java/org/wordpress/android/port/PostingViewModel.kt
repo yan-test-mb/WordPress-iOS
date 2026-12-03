@@ -81,15 +81,18 @@ data class PostingState(
 
 internal data class SelfHostedPostDraftLocation(
     val restRoot: String,
-    val userId: Long,
+    val userId: Long?,
     val token: String,
     val typeSlug: String?,
     val filter: CustomPostFilter,
     val queuedEditorId: Long? = null,
+    val legacyLogin: String? = null,
 ) {
     fun belongsTo(session: SiteSession?): Boolean {
         val posts = session?.posts as? WordPressPosts ?: return false
-        return posts.selfHostedRestRoot == restRoot && posts.userId == userId
+        if (posts.selfHostedRestRoot != restRoot) return false
+        return if (userId != null) posts.userId == userId
+        else legacyLogin != null && legacyLogin.equals(posts.selfHostedUsername, ignoreCase = true)
     }
 }
 
@@ -247,11 +250,12 @@ class PostingViewModel internal constructor(
         val posts = activeSession?.posts as? WordPressPosts
         val restRoot = posts?.selfHostedRestRoot
         val userId = posts?.userId
+        val legacyLogin = posts?.selfHostedUsername?.takeIf { userId == null }
         if (state.screen == Screen.Edit && (state.current == null || state.queuedDraftEditorId != null) &&
-            restRoot != null && userId != null && token != null
+            restRoot != null && (userId != null || legacyLogin != null) && token != null
         ) {
             return SelfHostedPostDraftLocation(
-                restRoot, userId, token, type, state.customPostFilter, state.queuedDraftEditorId,
+                restRoot, userId, token, type, state.customPostFilter, state.queuedDraftEditorId, legacyLogin,
             )
         }
         return pendingSelfHostedPostDraft?.takeIf {

@@ -159,13 +159,16 @@ class MainActivity : ComponentActivity() {
             tagline = savedInstanceState?.getString(SITE_SETTINGS_TAGLINE),
         )
         val selfHostedPostDraft = savedInstanceState?.getStringArrayList(CUSTOM_POST_DRAFT)
-            ?.takeIf { it.size in 5..6 }
+            ?.takeIf { it.size in 5..7 }
             ?.let { fields ->
                 val (restRoot, account, token, type, filterName) = fields
-                val userId = account.toLongOrNull() ?: return@let null
+                val userId = account.toLongOrNull()
+                val legacyLogin = fields.getOrNull(6)?.takeIf { account.isEmpty() && it.isNotBlank() }
+                if (userId == null && legacyLogin == null) return@let null
                 val filter = CustomPostFilter.entries.firstOrNull { it.name == filterName } ?: return@let null
                 SelfHostedPostDraftLocation(
                     restRoot, userId, token, type.ifEmpty { null }, filter, fields.getOrNull(5)?.toLongOrNull(),
+                    legacyLogin,
                 )
             }
         val mediaSearch = savedInstanceState?.getString(SELF_HOSTED_MEDIA_SITE)?.let {
@@ -246,9 +249,9 @@ class MainActivity : ComponentActivity() {
             outState.putStringArrayList(
                 CUSTOM_POST_DRAFT,
                 arrayListOf(
-                    draft.restRoot, draft.userId.toString(), draft.token, draft.typeSlug.orEmpty(),
+                    draft.restRoot, draft.userId?.toString().orEmpty(), draft.token, draft.typeSlug.orEmpty(),
                     draft.filter.name, draft.queuedEditorId?.toString().orEmpty(),
-                ),
+                ).apply { draft.legacyLogin?.let { add(it) } },
             )
         }
         posting.selfHostedMediaSearch()?.let { (site, query) ->

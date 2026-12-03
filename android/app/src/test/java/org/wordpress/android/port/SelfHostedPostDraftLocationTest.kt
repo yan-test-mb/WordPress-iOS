@@ -42,6 +42,19 @@ class SelfHostedPostDraftLocationTest {
         }
     }
 
+    @Test
+    fun legacyLoginMatchesBeforeAndAfterVerificationButNeverOnAnotherRestRoot() {
+        val legacy = draft.copy(userId = null, typeSlug = null, legacyLogin = "READER")
+        val other = session("https://example.org/sub/index.php?rest_route=/")
+
+        assertEquals(session(root).summary.id, other.summary.id)
+        assertTrue(legacy.belongsTo(session(root, userId = null)))
+        assertTrue(legacy.belongsTo(session(root)))
+        assertFalse(legacy.belongsTo(other))
+        assertFalse(legacy.copy(legacyLogin = "other").belongsTo(session(root)))
+        assertFalse(draft.copy(legacyLogin = "reader").belongsTo(session(root, userId = 7L)))
+    }
+
     private fun session(root: String, password: String = "original-credential", userId: Long? = 42L): SiteSession {
         val posts = WordPressPosts.restore(SelfHostedCredentials(root, "reader", password, userId))
         return SiteSession(SiteSummary(posts.siteAddress, posts.siteLabel), posts)
