@@ -135,9 +135,18 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
                 PostSyncResult(edit.asPost())
             }
         }
+        val updated = synced.map { it.post }
+        val remaining = updated.filter(Post::hasOfflineChanges)
+        val conflicts = synced.mapNotNull { it.conflict }
+        val refreshed = if (remaining.size == updated.size) listed else try {
+            posts.list(1)
+        } catch (error: IOException) {
+            if (!error.isConnectionFailure()) throw error
+            return OfflinePostPage(listed.copy(posts = merge(listed.posts, updated), hasMore = false), conflicts)
+        }
         return OfflinePostPage(
-            listed.copy(posts = merge(listed.posts, synced.map { it.post })),
-            synced.mapNotNull { it.conflict },
+            refreshed.copy(posts = merge(refreshed.posts, remaining)),
+            conflicts,
         )
     }
 

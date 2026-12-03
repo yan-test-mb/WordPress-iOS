@@ -4,6 +4,9 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
+import android.icu.text.DateFormat
+import android.icu.text.DisplayContext
+import android.icu.util.TimeZone
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -62,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -73,8 +77,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
+import java.time.ZoneOffset
+import java.util.Date
 import org.wordpress.android.port.editor.BlockEditorScreen
-import org.wordpress.android.port.editor.PostSettingsDraft
 
 private const val DEMO_SCREEN = "demoScreen"
 private const val DEMO_POST_ID = "demoPostId"
@@ -398,6 +403,7 @@ internal fun WordPressComSitesScreen(state: PostingState, posting: PostingViewMo
 
 @Composable
 private fun PostsScreen(state: PostingState, posting: PostingViewModel, openNotifications: () -> Unit) {
+    val posts = remember(state.posts) { state.posts.withScheduledPostsInOrder() }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         item {
             Spacer(Modifier.height(24.dp))
@@ -429,7 +435,7 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel, openNoti
                 Text("No posts yet. Create a post to get started.", Modifier.padding(vertical = 18.dp))
             }
         }
-        items(state.posts, key = Post::id) { post ->
+        items(posts, key = Post::id) { post ->
             HorizontalDivider()
             val conflicted = post.id in state.postConflicts
             Row(
@@ -513,9 +519,6 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
         val metaParts = buildList {
             if (post.sticky) add("Sticky")
             if (post.password.isNotBlank()) add("Password protected")
-            if (post.status == "future" && post.dateGmt != null) {
-                add("Scheduled: ${PostSettingsDraft.formatUtc(post.dateGmt)} UTC")
-            }
             if (post.slug.isNotBlank()) add("/${post.slug}")
         }
         if (metaParts.isNotEmpty()) {
@@ -541,11 +544,26 @@ private fun String.asText(): String = HtmlCompat.fromHtml(this, HtmlCompat.FROM_
 
 internal fun Post.titleForDisplay(): String = displayTitle.asText().ifBlank { "(Untitled)" }
 
+@Composable
 private fun Post.statusLabel(): String = when (status) {
     "publish" -> "Published"
     "draft" -> "Draft"
     "pending" -> "Pending review"
-    "future" -> "Scheduled"
+    "future" -> scheduledDateLabel()?.let { "Scheduled · $it" } ?: "Scheduled"
     "private" -> "Private"
     else -> status
+}
+
+@Composable
+private fun Post.scheduledDateLabel(): String? {
+    val localAsUtc = siteDate?.toInstant(ZoneOffset.UTC)
+    val date = dateGmt ?: localAsUtc ?: return null
+    val offsetSeconds = localAsUtc?.let { it.epochSecond - date.epochSecond }
+        ?.takeIf { it in -64_800L..64_800L } ?: 0
+    val offset = ZoneOffset.ofTotalSeconds(offsetSeconds.toInt())
+    val locale = LocalConfiguration.current.locales[0]
+    return DateFormat.getDateTimeInstance(DateFormat.RELATIVE_MEDIUM, DateFormat.SHORT, locale).apply {
+        timeZone = TimeZone.getTimeZone(if (offset == ZoneOffset.UTC) "GMT" else "GMT${offset.id}")
+        setContext(DisplayContext.CAPITALIZATION_FOR_BEGINNING_OF_SENTENCE)
+    }.format(Date.from(date))
 }

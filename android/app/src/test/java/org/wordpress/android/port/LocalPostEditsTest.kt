@@ -8,6 +8,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -86,6 +87,80 @@ class LocalPostEditsTest {
         assertTrue(uploaded.none(Post::hasOfflineChanges))
         assertEquals(uploaded.toSet(), restarted.list(posts, 1).page.posts.toSet())
         assertEquals(2, posts.uploads)
+        assertTrue(edits.list(posts.offlineEditsKey).isEmpty())
+    }
+
+    @Test
+    fun publishingQueuedEditRefreshesScheduledPagesWithoutSkippingTheTwentyFirstPost() {
+        val start = Instant.parse("2099-01-01T00:00:00Z")
+        val server = (1L..22L).associateWith { id ->
+            JSONObject()
+                .put("id", id)
+                .put("title", JSONObject().put("raw", "Post $id").put("rendered", "Post $id"))
+                .put("content", JSONObject().put("raw", "Body").put("rendered", "Body"))
+                .put("status", if (id == 22L) "draft" else "future")
+                .put("date_gmt", start.plusSeconds(if (id == 22L) 0 else id).toString())
+        }
+        var offline = false
+        val listedPages = mutableListOf<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            if (offline) throw IOException("Offline")
+            val request = chain.request()
+            var totalPages = 1
+            val body = if (request.url.encodedPath.endsWith("/posts/1")) {
+                val post = server.getValue(1)
+                if (request.method == "POST") post.put("status", "publish")
+                post.toString()
+            } else {
+                check(request.url.encodedPath.endsWith("/posts"))
+                val status = request.url.queryParameter("status")
+                val page = checkNotNull(request.url.queryParameter("page")).toInt()
+                listedPages += "$status:$page"
+                val ordered = when (status) {
+                    "future" -> server.values.filter { it.getString("status") == "future" }
+                    "any" -> server.values.sortedByDescending { it.getString("date_gmt") }
+                    else -> error("Unexpected status: $status")
+                }
+                totalPages = (ordered.size + 19) / 20
+                ordered.drop((page - 1) * 20).take(20).joinToString(",", "[", "]")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .header("X-WP-TotalPages", totalPages.toString()).body(body.toResponseBody()).build()
+        }.build()
+        val repository = WordPressPosts.restore(
+            SelfHostedCredentials("https://example.org/wp-json/", "writer", "password", 42), client,
+        )
+        val base = repository.open(1)
+        offline = true
+        assertTrue(sync.save(repository, base, base.title, base.body, PostSaveOptions(status = "publish")).post.hasOfflineChanges)
+        offline = false
+
+        val first = sync.list(repository, 1).page
+        assertTrue(first.hasMore)
+        assertEquals((2L..21L).toList(), first.posts.map(Post::id))
+        assertEquals(listOf(1L, 22L), sync.list(repository, 2).page.posts.map(Post::id))
+        assertEquals(listOf("any:1", "future:1", "any:1", "future:1", "any:2"), listedPages)
+        assertTrue(edits.list(checkNotNull(repository.offlineEditsKey)).isEmpty())
+    }
+
+    @Test
+    fun listsPageOnceWhenThereAreNoQueuedEdits() {
+        assertEquals(listOf(7L), sync.list(posts, 1).page.posts.map(Post::id))
+        assertEquals(1, posts.listCalls)
+    }
+
+    @Test
+    fun lostConnectionAfterUploadKeepsTheSavedPostWithoutUsingStalePagination() {
+        posts.failure = IOException()
+        sync.save(posts, null, "Pending", "Body", draft)
+        posts.failure = null
+        posts.failListAfterUpload = true
+
+        val page = sync.list(posts, 1).page
+
+        assertEquals(listOf("Pending", "Original"), page.posts.map(Post::title))
+        assertTrue(page.posts.none(Post::hasOfflineChanges))
+        assertFalse(page.hasMore)
         assertTrue(edits.list(posts.offlineEditsKey).isEmpty())
     }
 
@@ -295,10 +370,16 @@ class LocalPostEditsTest {
         val server = mutableMapOf(7L to Post(7, "Original", "Original body", modifiedGmt = Instant.EPOCH))
         var failure: IOException? = null
         var saveFailure: IOException? = null
+        var failListAfterUpload = false
+        var listCalls = 0
         var uploads = 0
         var uploadedOptions: PostSaveOptions? = null
 
-        override fun list(page: Int) = online { PostPage(server.values.toList()) }
+        override fun list(page: Int) = online {
+            listCalls++
+            if (failListAfterUpload && uploads > 0) throw IOException("Offline")
+            PostPage(server.values.toList(), hasMore = failListAfterUpload)
+        }
         override fun open(id: Long) = online { server.getValue(id) }
         override fun save(previous: Post?, title: String, body: String, options: PostSaveOptions): Post = online {
             uploadedOptions = options

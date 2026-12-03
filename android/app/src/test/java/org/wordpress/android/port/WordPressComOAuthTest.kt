@@ -132,7 +132,7 @@ class WordPressComOAuthTest {
 
         val sites = oauth.sites("preview-token")
         val pages = sites.map { oauth.posts(it, "preview-token").list(1) }
-        assertEquals(listOf("any", "publish", "publish"), requests.drop(1).map { it.url.queryParameter("status") })
+        assertEquals(listOf("any", "future", "publish", "publish"), requests.drop(1).map { it.url.queryParameter("status") })
         assertEquals("Public post", pages[1].posts.single().displayTitle)
         assertFalse(pages[1].posts.single().isEditable)
     }
