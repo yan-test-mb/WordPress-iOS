@@ -131,7 +131,8 @@ internal fun BlockEditorScreen(
             commentStatus = if (settings.allowComments) "open" else "closed",
             pingStatus = if (settings.allowPings) "open" else "closed",
             password = if (effectiveStatus == "private") "" else settings.password,
-            explicitlySticksWithPassword = settings.explicitlySticksWithPassword,
+            explicitlySticksWithPassword = settings.sticky && settings.password.isNotBlank() &&
+                initialSettings.sticky && initialSettings.password.isBlank() && effectiveStatus != "private",
         )
     }
 
@@ -425,6 +426,7 @@ internal fun BlockEditorScreen(
     if (showSettings) {
         PostSettingsDialog(
             initial = draft.settings,
+            savedSettings = initialSettings,
             onApply = { updated ->
                 draft = draft.copy(settings = updated)
                 showSettings = false

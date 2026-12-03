@@ -45,7 +45,7 @@ internal val postSettingsDraftSaver = listSaver<PostSettingsDraft, Any>(
 )
 
 private fun PostSettingsDraft.savedFields(): List<Any> =
-    listOf(status, scheduledDateGmt, excerpt, slug, sticky, format, allowComments, allowPings, password, explicitlySticksWithPassword)
+    listOf(status, scheduledDateGmt, excerpt, slug, sticky, format, allowComments, allowPings, password)
 
 private fun restoreSettings(fields: List<Any>) = PostSettingsDraft(
     status = fields.getOrNull(0) as? String ?: "draft",
@@ -57,5 +57,4 @@ private fun restoreSettings(fields: List<Any>) = PostSettingsDraft(
     allowComments = fields.getOrNull(6) as? Boolean ?: true,
     allowPings = fields.getOrNull(7) as? Boolean ?: true,
     password = fields.getOrNull(8) as? String ?: "",
-    explicitlySticksWithPassword = fields.getOrNull(9) as? Boolean ?: false,
 )

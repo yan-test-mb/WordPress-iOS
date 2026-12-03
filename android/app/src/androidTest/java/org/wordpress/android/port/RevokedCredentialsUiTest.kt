@@ -41,6 +41,7 @@ class RevokedCredentialsUiTest {
     private val canListAllPosts = AtomicBoolean()
     private val startsPasswordProtected = AtomicBoolean()
     private val explicitlyResticks = AtomicBoolean()
+    private val replacesPassword = AtomicBoolean()
     private val transport = OkHttpClient.Builder().addInterceptor { chain ->
         if (offline.get()) throw IOException("Test connection is offline")
         val request = chain.request()
@@ -78,7 +79,8 @@ class RevokedCredentialsUiTest {
                     check(payload.getBoolean("sticky") && !payload.has("password"))
                     400 to """{"code":"rest_invalid_field","message":"Sorry, you cannot stick a private post.","data":{"status":400}}"""
                 } else if (explicitlyResticks.get()) {
-                    check(payload.getBoolean("sticky") && payload.getString("password") == "post-password")
+                    val password = if (replacesPassword.get()) "replacement" else "post-password"
+                    check(payload.getBoolean("sticky") && payload.getString("password") == password)
                     400 to """{"code":"rest_invalid_field","message":"Sorry, you cannot stick a private post.","data":{"status":400}}"""
                 } else {
                     check(!payload.getBoolean("sticky") && payload.getString("password") == "post-password")
@@ -253,6 +255,24 @@ class RevokedCredentialsUiTest {
         openPendingPostSettings("Pending review · Public")
         field("Post password (optional)").performTextReplacement("post-password")
         compose.onNodeWithText("Stick to the top of the blog").performScrollTo().performClick()
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Update pending post").performScrollTo().performClick()
+        waitFor("Sorry, you cannot stick a private post.")
+    }
+
+    @Test
+    fun replacingAnUnpublishedPasswordDoesNotDropTheCheckedStickySetting() {
+        explicitlyResticks.set(true)
+        replacesPassword.set(true)
+        openPendingPostSettings("Pending review · Public")
+        field("Post password (optional)").performTextReplacement("post-password")
+        compose.onNodeWithText("Done").performClick()
+
+        compose.onNodeWithText("Pending review · Password protected").performClick()
+        compose.onNodeWithText("Stick to the top of the blog").performScrollTo().performClick()
+        field("Post password (optional)").performTextReplacement("")
+        field("Post password (optional)").performTextReplacement("replacement")
+        compose.onNodeWithText("Stick to the top of the blog").performScrollTo().assertIsOn()
         compose.onNodeWithText("Done").performClick()
         compose.onNodeWithText("Update pending post").performScrollTo().performClick()
         waitFor("Sorry, you cannot stick a private post.")

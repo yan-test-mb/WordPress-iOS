@@ -40,15 +40,18 @@ import org.wordpress.android.port.postSettingsDraftSaver
 @Composable
 internal fun PostSettingsDialog(
     initial: PostSettingsDraft,
+    savedSettings: PostSettingsDraft,
     onApply: (PostSettingsDraft) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var draft by rememberSaveable(initial, stateSaver = postSettingsDraftSaver) { mutableStateOf(initial) }
     var confirmDiscard by rememberSaveable(initial) { mutableStateOf(false) }
-    val addsPassword = initial.password.isBlank() && draft.password.isNotBlank()
-    val sticky = draft.sticky && (!addsPassword || draft.explicitlySticksWithPassword)
+    var stickyOverride by rememberSaveable(initial) { mutableStateOf<Boolean?>(null) }
+    val unpinForNewPassword = savedSettings.sticky && savedSettings.password.isBlank() &&
+        initial.password.isBlank() && draft.password.isNotBlank()
+    val sticky = stickyOverride ?: (draft.sticky && !unpinForNewPassword)
     val validationError = draft.validate()
-    val hasChanges = draft != initial
+    val hasChanges = draft.copy(sticky = sticky) != initial
     val requestDismiss = {
         if (hasChanges) confirmDiscard = true else onDismiss()
     }
@@ -82,7 +85,6 @@ internal fun PostSettingsDialog(
                                 draft = draft.copy(
                                     status = option.apiValue,
                                     password = nextPassword,
-                                    explicitlySticksWithPassword = draft.explicitlySticksWithPassword && nextPassword.isNotBlank(),
                                     scheduledDateGmt = nextDate,
                                 )
                             },
@@ -161,12 +163,7 @@ internal fun PostSettingsDialog(
                 if (draft.status != "private") {
                     OutlinedTextField(
                         value = draft.password,
-                        onValueChange = {
-                            draft = draft.copy(
-                                password = it,
-                                explicitlySticksWithPassword = draft.explicitlySticksWithPassword && it.isNotBlank(),
-                            )
-                        },
+                        onValueChange = { draft = draft.copy(password = it) },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Post password (optional)") },
                         singleLine = true,
@@ -192,12 +189,7 @@ internal fun PostSettingsDialog(
                 SettingToggleRow(
                     title = "Stick to the top of the blog",
                     checked = sticky,
-                    onCheckedChange = {
-                        draft = draft.copy(
-                            sticky = it,
-                            explicitlySticksWithPassword = it && (addsPassword || initial.explicitlySticksWithPassword),
-                        )
-                    },
+                    onCheckedChange = { stickyOverride = it },
                 )
                 SettingToggleRow(
                     title = "Allow comments",
