@@ -22,6 +22,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -96,28 +97,8 @@ class SelfHostedSessionUiTest {
     @Test
     @SdkSuppress(minSdkVersion = 29)
     fun restoringWithoutAViewModelKeepsAnUnsavedCustomPost() {
-        val transport = OkHttpClient.Builder().addInterceptor { chain ->
-            val request = chain.request()
-            val body = when (request.url.encodedPath) {
-                "/wp-json/wp/v2/posts", "/wp-json/wp/v2/books" -> "[]"
-                "/wp-json/wp/v2/settings" -> """{"title":"Bookstore"}"""
-                "/wp-json/wp/v2/types" -> """
-                    {"book":{"name":"Books","rest_base":"books","viewable":true,
-                    "supports":{"title":true,"editor":true}}}
-                """.trimIndent()
-                else -> error("Unexpected route: ${request.url.encodedPath}")
-            }
-            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
-                .header("Allow", "GET, POST").code(200).message("OK").body(body.toResponseBody()).build()
-        }.build()
-        withRestoredSession(transport) { scenario ->
-            waitFor("Books")
-            compose.onNodeWithText("Books").performClick()
-            waitFor("Add new")
-            compose.onNodeWithText("Add new").performClick()
-            waitFor("New item in Books")
-            compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Unsaved manuscript")
-
+        withRestoredSession(customPostTransport()) { scenario ->
+            openNewBook()
             scenario.onActivity { it.viewModelStore.clear() }
             scenario.recreate()
 
@@ -125,6 +106,50 @@ class SelfHostedSessionUiTest {
             compose.onNodeWithText("Unsaved manuscript").assertIsDisplayed()
             compose.onNodeWithText("Save draft").performScrollTo().assertIsDisplayed()
         }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun removingCustomPostTypeDoesNotMoveItsDraftIntoANewPost() {
+        val hasBooks = AtomicBoolean(true)
+        withRestoredSession(customPostTransport(hasBooks::get)) { scenario ->
+            openNewBook()
+            hasBooks.set(false)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            compose.onNode(hasText("Title") and hasSetTextAction()).assertIsDisplayed()
+            compose.onNodeWithText("Unsaved manuscript").assertDoesNotExist()
+        }
+    }
+
+    private fun customPostTransport(hasBooks: () -> Boolean = { true }) =
+        OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = when (request.url.encodedPath) {
+                "/wp-json/wp/v2/posts", "/wp-json/wp/v2/books" -> "[]"
+                "/wp-json/wp/v2/settings" -> """{"title":"Bookstore"}"""
+                "/wp-json/wp/v2/types" -> if (hasBooks()) """
+                    {"book":{"name":"Books","rest_base":"books","viewable":true,
+                    "supports":{"title":true,"editor":true}}}
+                """.trimIndent() else "{}"
+                else -> error("Unexpected route: ${request.url.encodedPath}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .header("Allow", "GET, POST").code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+
+    private fun openNewBook() {
+        waitFor("Books")
+        compose.onNodeWithText("Books").performClick()
+        waitFor("Add new")
+        compose.onNodeWithText("Add new").performClick()
+        waitFor("New item in Books")
+        compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Unsaved manuscript")
     }
 
     @Test

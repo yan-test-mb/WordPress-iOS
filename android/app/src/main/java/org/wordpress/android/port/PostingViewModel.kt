@@ -57,6 +57,7 @@ data class PostingState(
     val posts: List<Post> = emptyList(),
     val current: Post? = null,
     val demoCreationToken: String? = null,
+    internal val customPostDraftToken: String? = null,
     val page: Int = 1,
     val hasMore: Boolean = false,
     val busy: Boolean = false,
@@ -78,7 +79,7 @@ data class PostingState(
 
 internal data class CustomPostDraftLocation(
     val siteId: String,
-    val connectionId: String,
+    val token: String,
     val typeSlug: String,
     val filter: CustomPostFilter,
 )
@@ -202,17 +203,17 @@ class PostingViewModel internal constructor(
         viewModelScope.launch {
             startupWork?.join()
             if (selfHostedSession.hasCredentials()) {
-                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft, customPostDraft)
+                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft)
                 activeWork?.join()
                 if (state.screen == Screen.SiteSettings) loadSiteSettings()
-                if (customPostDraft != null && state.connectionId == customPostDraft.connectionId) {
+                if (selectSelfHosted && customPostDraft != null && state.site?.id == customPostDraft.siteId) {
                     customTypeDiscovery?.join()
                     val type = state.customPostTypes.firstOrNull { it.slug == customPostDraft.typeSlug }
                     if (type != null && state.screen == Screen.Dashboard && !state.busy) {
                         navigate(Screen.Posts)
                         changePostList(type, customPostDraft.filter)
                         activeWork?.join()
-                        create()
+                        create(customPostDraft.token)
                     }
                 }
             }
@@ -363,12 +364,7 @@ class PostingViewModel internal constructor(
         )
     }
 
-    private fun restoreSelfHosted(
-        select: Boolean,
-        settingsSite: String?,
-        settingsDraft: SiteSettingsDraft,
-        customPostDraft: CustomPostDraftLocation?,
-    ) = work(
+    private fun restoreSelfHosted(select: Boolean, settingsSite: String?, settingsDraft: SiteSettingsDraft) = work(
         reconnectOnRejection = select,
         load = {
             selfHostedSession.read()?.let { credentials ->
@@ -386,8 +382,7 @@ class PostingViewModel internal constructor(
                 val (session, firstPage) = restored
                 savedSelfHostedId = session.summary.id
                 if (select) {
-                    val location = customPostDraft?.takeIf { it.siteId == session.summary.id }
-                    addSite(if (location == null) session else session.copy(connectionId = location.connectionId))
+                    addSite(session)
                     if (session.summary.id == settingsSite && session.canManageSite) {
                         state = state.copy(screen = Screen.SiteSettings, siteSettingsDraft = settingsDraft)
                     }
@@ -821,12 +816,17 @@ class PostingViewModel internal constructor(
         )
     }
 
-    fun create() {
+    fun create() = create(null)
+
+    private fun create(restoredToken: String?) {
         if (!state.busy && state.screen == Screen.Posts && state.canCreateInCurrentList) {
             state = state.copy(
                 screen = Screen.Edit,
                 current = null,
                 demoCreationToken = if (state.isDemo) UUID.randomUUID().toString() else null,
+                customPostDraftToken = if (state.customPostType != null && state.site?.wordpressComId == null) {
+                    restoredToken ?: UUID.randomUUID().toString()
+                } else null,
                 error = null,
                 customPostSaveNotice = null,
             )
@@ -976,6 +976,7 @@ class PostingViewModel internal constructor(
                     current = state.current.takeUnless { returnToList },
                     customPostSaveNotice = null,
                     demoCreationToken = null,
+                    customPostDraftToken = null,
                     error = null,
                 )
             }

@@ -137,8 +137,8 @@ class MainActivity : ComponentActivity() {
         )
         val customPostDraft = savedInstanceState?.getStringArrayList(CUSTOM_POST_DRAFT)
             ?.takeIf { it.size == 4 }
-            ?.let { (site, connection, type, filter) ->
-                CustomPostDraftLocation(site, connection, type, CustomPostFilter.valueOf(filter))
+            ?.let { (site, token, type, filter) ->
+                CustomPostDraftLocation(site, token, type, CustomPostFilter.valueOf(filter))
             }
         posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft)
         setContent {
@@ -199,10 +199,10 @@ class MainActivity : ComponentActivity() {
         }
         if (state.screen == Screen.Edit && state.current == null && state.site?.wordpressComId == null) {
             val site = state.site?.id
-            val connection = state.connectionId
+            val token = state.customPostDraftToken
             val type = state.customPostType?.slug
-            if (site != null && connection != null && type != null) {
-                outState.putStringArrayList(CUSTOM_POST_DRAFT, arrayListOf(site, connection, type, state.customPostFilter.name))
+            if (site != null && token != null && type != null) {
+                outState.putStringArrayList(CUSTOM_POST_DRAFT, arrayListOf(site, token, type, state.customPostFilter.name))
             }
         }
     }
@@ -386,7 +386,7 @@ internal fun WordPressApp(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    key(state.connectionId) {
+                    key(state.customPostDraftToken.takeIf { state.screen == Screen.Edit } ?: state.connectionId) {
                         when (state.screen) {
                             Screen.Connect -> ConnectScreen(
                                 checkNotNull(connectionForm), state, posting.wordPressComConfigured, openWordPressComSignIn,
