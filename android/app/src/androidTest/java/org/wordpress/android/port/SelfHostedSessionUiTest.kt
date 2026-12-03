@@ -35,6 +35,7 @@ import java.io.IOException
 import java.time.Instant
 import java.util.Date
 import java.util.TimeZone
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -529,6 +530,47 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun coldSyncUpdatesTheRecordedPostIfTheQueueWasNotCleared() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val queued = LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
+        val creations = context.getSharedPreferences("custom-post-creations", 0)
+        val credentials = SelfHostedCredentials("https://example.org/wp-json/", "test-user", "test-app-password", 1)
+        val offlinePosts = WordPressPosts.restore(credentials, customPostTransport(online = { false }))
+        val token = UUID.randomUUID().toString()
+        val pending = OfflinePostSync(queued)
+            .save(offlinePosts, null, "Queued article", "", PostSaveOptions(status = "draft"), token).post
+        check(creations.edit().putLong(token, 42L).commit())
+        val creates = AtomicInteger()
+        val updates = AtomicInteger()
+        val transport = customPostTransport(postRequest = { method, path ->
+            when {
+                method == "POST" && path.endsWith("/posts") -> {
+                    creates.incrementAndGet()
+                    bookResponse
+                }
+                method == "POST" && path.endsWith("/posts/42") -> {
+                    updates.incrementAndGet()
+                    bookResponse
+                }
+                path.endsWith("/posts/42") -> bookResponse
+                else -> "[]"
+            }
+        })
+        try {
+            withRestoredSession(transport) {
+                waitFor("My Site")
+                compose.waitUntil(10_000) { creates.get() + updates.get() > 0 }
+                assertEquals(0, creates.get())
+                assertEquals(1, updates.get())
+            }
+        } finally {
+            queued.remove(checkNotNull(offlinePosts.offlineEditsKey), pending.id)
+            creations.edit().remove(token).commit()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun reopeningAnOfflineDraftTwiceKeepsNewerUnsavedEdits() {
         val snapshot = AtomicReference<Bundle>()
         val firstSaveStarted = CountDownLatch(1)
@@ -559,16 +601,23 @@ class SelfHostedSessionUiTest {
                 releaseFirstSave.countDown()
             }
             compose.waitUntil(10_000) { posting.state.current?.hasOfflineChanges == true && !posting.state.busy }
-            offline.set(true)
-            scenario.onActivity { it.viewModelStore.clear() }
-            scenario.recreate()
-            waitFor("Save draft")
-            compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Newer unsaved title")
-            scenario.onActivity { it.viewModelStore.clear() }
-            scenario.recreate()
+            val pendingId = checkNotNull(posting.state.current).id
+            try {
+                offline.set(true)
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+                waitFor("Save draft")
+                compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Newer unsaved title")
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
 
-            waitFor("Newer unsaved title")
-            compose.onNodeWithText("Newer unsaved title").assertIsDisplayed()
+                waitFor("Newer unsaved title")
+                compose.onNodeWithText("Newer unsaved title").assertIsDisplayed()
+            } finally {
+                val context = InstrumentationRegistry.getInstrumentation().targetContext
+                LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
+                    .remove("https://example.org/wp-json/:user:1", pendingId)
+            }
         }
     }
 

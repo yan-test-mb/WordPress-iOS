@@ -132,6 +132,7 @@ internal data class OfflinePostPage(
 
 internal class OfflinePostSync(
     private val edits: LocalPostEdits,
+    private val recordedCreation: (String) -> Long? = { null },
     private val recordCreation: (String, Long) -> Unit = { _, _ -> },
 ) {
     fun hasPending(posts: Posts): Boolean = posts.offlineEditsKey?.let { edits.list(it).isNotEmpty() } == true
@@ -250,14 +251,15 @@ internal class OfflinePostSync(
     private fun sync(posts: Posts, edit: LocalPostEdit): PostSyncResult {
         edit.validationError?.let { return PostSyncResult(edit.asPost(), validationError = it) }
         return try {
+            val remoteId = if (edit.id < 0) edit.creationToken?.let(recordedCreation) else edit.id
             val remote = try {
-                if (edit.id < 0) null else posts.open(edit.id)
+                remoteId?.let(posts::open)
             } catch (error: WordPressRequestException) {
                 if (error.status != 404 && error.status != 410) throw error
                 return PostSyncResult(edit.asPost())
             }
             if (remote?.isEditable == false) throw WordPressRequestException(403)
-            if (remote != null && edit.conflictsWith(remote)) {
+            if (edit.id >= 0 && remote != null && edit.conflictsWith(remote)) {
                 val local = edit.asPost()
                 return PostSyncResult(local, PostConflict(local, remote))
             }
@@ -268,7 +270,7 @@ internal class OfflinePostSync(
                 edits.put(checkNotNull(posts.offlineEditsKey), edit.copy(validationError = message))
                 return PostSyncResult(edit.asPost(), validationError = message)
             }
-            edit.creationToken?.let { recordCreation(it, saved.id) }
+            if (remoteId == null) edit.creationToken?.let { recordCreation(it, saved.id) }
             edits.remove(checkNotNull(posts.offlineEditsKey), edit.id)
             PostSyncResult(saved)
         } catch (error: IOException) {

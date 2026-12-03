@@ -129,9 +129,11 @@ class PostingViewModel internal constructor(
     private var meParent = Screen.Connect
     private var sitesParent = Screen.Dashboard
     private val selfHostedSession = SelfHostedSessionStore(application)
-    private val offline = OfflinePostSync(LocalPostEdits(application.getSharedPreferences("offline-post-edits", 0))) { token, id ->
-        customPostCreations.edit().putLong(token, id).commit()
-    }
+    private val offline = OfflinePostSync(
+        LocalPostEdits(application.getSharedPreferences("offline-post-edits", 0)),
+        recordedCreation = { customPostCreations.getLong(it, 0L).takeIf { id -> id > 0 } },
+        recordCreation = { token, id -> customPostCreations.edit().putLong(token, id).commit() },
+    )
     private val connectivity = checkNotNull(application.getSystemService(ConnectivityManager::class.java))
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         private var validatedNetwork: Network? = null
