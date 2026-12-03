@@ -17,6 +17,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -40,12 +42,15 @@ class CustomPostTypesUiTest {
     @Test
     fun listsFiltersCreatesAndPublishesBooksWithoutChangingPosts() {
         session.clear()
+        check(compose.activity.getSharedPreferences("offline-post-edits", 0).edit().clear().commit())
         val created = AtomicReference<JSONObject?>()
+        val offline = AtomicBoolean()
         val draft = post(2, "Unfinished manuscript", "draft")
         val published = post(3, "Published novel", "publish")
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val status = request.url.queryParameter("status")
+            if (offline.get() && request.url.encodedPath == "/wp-json/wp/v2/books") throw IOException("Offline")
             val response = when (request.url.encodedPath) {
                 "/wp-json/wp/v2/users/me" -> """{"id":1}"""
                 "/wp-json/wp/v2/settings" -> """{"title":"Bookstore"}"""
@@ -164,6 +169,17 @@ class CustomPostTypesUiTest {
         node("Posts").performClick()
         waitFor("Regular post")
         node("A new book").assertDoesNotExist()
+
+        node("My Site").performClick()
+        offline.set(true)
+        node("Books").performClick()
+        waitFor("Couldn't connect to the site. Check the address and connection.")
+        node("Add new").performClick()
+        compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Offline book")
+        node("Save draft").performScrollTo().performClick()
+        waitFor("Offline changes")
+        node("Back to Books").performClick()
+        waitFor("Offline book")
     }
 
     private fun post(id: Int, title: String, status: String) = JSONObject()

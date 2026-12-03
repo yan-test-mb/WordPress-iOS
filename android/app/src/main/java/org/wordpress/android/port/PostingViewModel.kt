@@ -506,7 +506,7 @@ class PostingViewModel internal constructor(
     private fun changePostList(type: CustomPostType, filter: CustomPostFilter) {
         state = state.copy(
             customPostType = type, customPostFilter = filter, posts = emptyList(), page = 1,
-            canCreateCustomPost = state.customPostType == type && state.canCreateCustomPost,
+            canCreateCustomPost = activeSession?.customTypesWithCreatePermission?.contains(type.slug) == true,
             hasMore = false, conflict = null, postConflicts = emptyMap(),
             customPostSaveNotice = null,
         )
@@ -604,7 +604,15 @@ class PostingViewModel internal constructor(
                 val site = if (type == null && result.canCreatePost != null) {
                     session.summary.copy(canCreatePost = result.canCreatePost)
                 } else session.summary
-                sessions.put(session.copy(summary = site, posts = verified, preferences = verified as? SitePreferences ?: session.preferences))
+                val createPermissions = when {
+                    type == null || result.canCreatePost == null -> session.customTypesWithCreatePermission
+                    result.canCreatePost -> session.customTypesWithCreatePermission + type.slug
+                    else -> session.customTypesWithCreatePermission - type.slug
+                }
+                sessions.put(session.copy(
+                    summary = site, posts = verified, preferences = verified as? SitePreferences ?: session.preferences,
+                    customTypesWithCreatePermission = createPermissions,
+                ))
                 val filtered = result.posts.filter(filter::matches)
                 val listed = if (loadedPage > 1) (state.posts + filtered).distinctBy(Post::id) else filtered
                 state = state.copy(

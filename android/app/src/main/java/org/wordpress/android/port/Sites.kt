@@ -34,6 +34,7 @@ internal data class SiteSession(
     val preferences: SitePreferences? = null,
     val canManageSite: Boolean = false,
     val connectionId: String = UUID.randomUUID().toString(),
+    val customTypesWithCreatePermission: Set<String> = emptySet(),
 )
 
 internal class SiteSessions {
