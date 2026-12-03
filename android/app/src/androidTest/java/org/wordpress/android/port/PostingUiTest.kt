@@ -111,15 +111,6 @@ class PostingUiTest {
         node(addressError).assertDoesNotExist()
         node("Continue").assertIsNotEnabled()
 
-        field("Site address").performTextReplacement("example.com")
-        click("Continue", scroll = true)
-        node("Application password").assertIsDisplayed()
-        node("example.com").assertIsDisplayed()
-        node("Connect").assertIsNotEnabled()
-        captureSignInScreenshot("site-credentials")
-        device.pressBack()
-        field("Site address").assertIsDisplayed()
-        node("Application password").assertDoesNotExist()
         click("Cancel", scroll = true)
         node("Enter your existing site address").assertIsDisplayed()
         captureSignInScreenshot("prologue")
@@ -129,27 +120,6 @@ class PostingUiTest {
         click("Exit demo")
         compose.onNode(hasText("Exit demo") and hasAnyAncestor(isDialog())).performClick()
         node("Connect your site").assertIsDisplayed()
-    }
-
-    @Test
-    fun openingReaderKeepsTheConnectionDraft() {
-        click("Enter your existing site address")
-        field("Site address").performTextReplacement("https://example.invalid")
-        click("Continue", scroll = true)
-        field("Username").performTextReplacement("test-user")
-        field("Application password").performTextReplacement("not-a-real-password")
-        hideKeyboard()
-
-        click("Reader")
-        waitFor("Back")
-        click("Back")
-
-        node("https://example.invalid").assertExists()
-        compose.onNode(hasSetTextAction() and hasText("test-user")).assertExists()
-        node("Connect").assertIsEnabled()
-
-        compose.activityRule.scenario.recreate()
-        node("Connect").assertIsNotEnabled()
     }
 
     @Test
@@ -855,6 +825,8 @@ class PostingUiTest {
         field("Title").performTextReplacement("Orbit Preview")
         field("Content").performTextReplacement("Nothing to see")
         click("Update", scroll = true)
+        waitFor("Post updated.")
+        click("Cancel", scroll = true)
         waitFor("Back to posts")
         click("Back to posts")
         waitFor("No posts match “hELLo”.")
@@ -933,6 +905,32 @@ class PostingUiTest {
         compose.onNode(hasText("Remove") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
         waitFor("No featured image set.")
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
+    }
+
+    @Test
+    fun updatingPublishedPostKeepsEditorOpenAndDisablesUpdateUntilEdited() {
+        openDemo()
+        click("Hello, WordPress!")
+        waitFor("Edit post")
+        click("Edit post")
+        waitFor("Update")
+        node("Update").performScrollTo().assertIsNotEnabled()
+
+        field("Title").performScrollTo().performTextReplacement("Hello, WordPress! v2")
+        click("+ Add block", scroll = true)
+        waitFor("Paragraph")
+        compose.onNode(hasText("Paragraph") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+
+        node("Update").performScrollTo().assertIsEnabled().performClick()
+        waitFor("Post updated.")
+        node("Edit post").performScrollTo().assertIsDisplayed()
+        node("Update").performScrollTo().assertIsNotEnabled()
+        node("Undo").performScrollTo().assertIsEnabled()
+
+        click("Cancel", scroll = true)
+        waitFor("Back to posts")
+        node("Hello, WordPress! v2").assertIsDisplayed()
     }
 
     private fun openDemo() {

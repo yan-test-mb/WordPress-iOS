@@ -73,6 +73,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -86,6 +87,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -102,6 +104,7 @@ import androidx.core.text.HtmlCompat
 import androidx.core.view.WindowCompat
 import java.time.ZoneOffset
 import java.util.Date
+import kotlinx.coroutines.launch
 import org.wordpress.android.port.editor.BlockEditorScreen
 
 private const val DEMO_SCREEN = "demoScreen"
@@ -218,6 +221,12 @@ internal fun WordPressApp(
 ) {
     val state = posting.state
     var showReader by rememberSaveable { mutableStateOf(false) }
+    var reblogPostKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var reblogDraft by rememberSaveable(stateSaver = readerReblogDraftSaver) { mutableStateOf<ReaderReblogDraft?>(null) }
+    val savedReblogId = posting.savedReaderReblogId
+    LaunchedEffect(savedReblogId) {
+        if (savedReblogId != null && reblogDraft?.id == savedReblogId) reblogDraft = null
+    }
     SideEffect { onConnectVisibilityChanged(state.screen == Screen.Connect && !showReader) }
     val connectionForm = if (state.screen == Screen.Connect) {
         key(state.connectionId) { rememberSaveable(saver = connectionFormSaver) { ConnectionForm() } }
@@ -274,11 +283,63 @@ internal fun WordPressApp(
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
                     if (showReader) {
+                        val draft = reblogDraft?.takeUnless { it.id == savedReblogId }
+                        if (draft != null) {
+                            LaunchedEffect(draft.siteId, state.busy, state.error, state.signedInToWordPressCom) {
+                                if (state.signedInToWordPressCom && !state.busy && state.error == null) {
+                                    posting.prepareReaderReblogSites()
+                                }
+                            }
+                            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            state.error?.let {
+                                Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+                                if (!posting.readerReblogSitesLoaded && state.signedInToWordPressCom) {
+                                    TextButton(posting::refreshWordPressComSites, enabled = !state.busy) { Text("Try again") }
+                                }
+                            }
+                            BlockEditorScreen(
+                                post = null,
+                                busy = state.busy,
+                                back = {
+                                    posting.closeReaderReblog()
+                                    reblogDraft = null
+                                },
+                                save = { title, body, options ->
+                                    posting.saveReaderReblog(draft, title, body, options)
+                                },
+                                mediaRepository = remember(draft.siteId, state.sites, state.signedInToWordPressCom) {
+                                    posting.readerReblogMediaRepository(draft.siteId)
+                                },
+                                initialTitle = draft.title,
+                                initialBody = draft.body,
+                            )
+                            return@Column
+                        }
                         ReaderScreen(
                             reader,
                             close = { showReader = false },
                             accessToken = if (state.signedInToWordPressCom) posting::readWordPressComToken else null,
+                            onReblog = { reblogPostKey = it.key },
                         )
+                        val post = reblogPostKey?.let { key ->
+                            reader.state.article?.takeIf { it.key == key } ?: reader.state.posts.firstOrNull { it.key == key }
+                        }
+                        if (post != null && state.signedInToWordPressCom) {
+                            ReaderReblogPicker(
+                                post,
+                                posting,
+                                openDraft = {
+                                    reblogDraft = it
+                                    reblogPostKey = null
+                                },
+                                dismiss = { reblogPostKey = null },
+                                manageSites = {
+                                    reblogPostKey = null
+                                    showReader = false
+                                    posting.showSites()
+                                },
+                            )
+                        }
                         return@Column
                     }
                     val canOpenReader = !inNotifications && !state.busy &&
@@ -315,7 +376,8 @@ internal fun WordPressApp(
                         when (state.screen) {
                             Screen.Connect -> ConnectScreen(
                                 checkNotNull(connectionForm), state, posting.wordPressComConfigured, openWordPressComSignIn,
-                                { posting.cancelWordPressCom() }, posting::connect, posting::clearConnectError, posting::openDemo,
+                                { posting.cancelWordPressCom() }, posting::discoverSite, posting::connect,
+                                posting::clearConnectError, posting::openDemo,
                             )
                             Screen.Sites -> SitesScreen(state, posting, openNotifications)
                             Screen.Dashboard -> DashboardScreen(state, posting)
@@ -432,17 +494,21 @@ private class ConnectionForm(
     username: String = "",
     step: SelfHostedSignInStep = SelfHostedSignInStep.Prologue,
     addressError: String? = null,
+    restRoot: String = "",
 ) {
     var site by mutableStateOf(site)
     var username by mutableStateOf(username)
     var step by mutableStateOf(step)
     var addressError by mutableStateOf(addressError)
+    var restRoot by mutableStateOf(restRoot)
     var password by mutableStateOf("")
 }
 
 private val connectionFormSaver = listSaver<ConnectionForm, Any?>(
-    save = { listOf(it.site, it.username, it.step.name, it.addressError) },
-    restore = { ConnectionForm(it[0] as String, it[1] as String, SelfHostedSignInStep.valueOf(it[2] as String), it[3] as String?) },
+    save = { listOf(it.site, it.username, it.step.name, it.addressError, it.restRoot) },
+    restore = {
+        ConnectionForm(it[0] as String, it[1] as String, SelfHostedSignInStep.valueOf(it[2] as String), it[3] as String?, it[4] as String)
+    },
 )
 
 @Composable
@@ -452,6 +518,7 @@ private fun ConnectScreen(
     wordPressComConfigured: Boolean,
     openWordPressCom: () -> Unit,
     cancelWordPressCom: () -> Unit,
+    discoverSite: suspend (String) -> String,
     connect: (String, String, String) -> Unit,
     clearError: () -> Unit,
     openDemo: () -> Unit,
@@ -462,9 +529,14 @@ private fun ConnectScreen(
     var addressError by form::addressError
     var username by form::username
     var password by form::password
+    var restRoot by form::restRoot
+    var checkingAddress by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
     val updateSite = { value: String ->
         if (site != value) username = ""
         site = value
+        restRoot = ""
         addressError = null
         clearError()
     }
@@ -480,7 +552,9 @@ private fun ConnectScreen(
             }
         }
     }
-    BackHandler(step != SelfHostedSignInStep.Prologue && !busy, onBack = goBack)
+    BackHandler(step != SelfHostedSignInStep.Prologue && !busy) {
+        if (!checkingAddress) goBack()
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(key(step) { rememberScrollState() }).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -494,19 +568,28 @@ private fun ConnectScreen(
                 },
             )
             SelfHostedSignInStep.Address -> SiteAddressStep(
-                site, addressError, updateSite, goBack,
+                site, addressError, checkingAddress, updateSite, goBack,
                 onContinue = {
-                    try {
-                        WordPressPosts.requireSiteUrl(site)
-                        step = SelfHostedSignInStep.Credentials
-                    } catch (error: IllegalArgumentException) {
-                        addressError = error.message
+                    focus.clearFocus()
+                    addressError = null
+                    checkingAddress = true
+                    scope.launch {
+                        try {
+                            restRoot = discoverSite(site)
+                            step = SelfHostedSignInStep.Credentials
+                        } catch (error: IllegalArgumentException) {
+                            addressError = error.message
+                        } catch (error: SiteSignInException) {
+                            addressError = error.message
+                        } finally {
+                            checkingAddress = false
+                        }
                     }
                 },
             )
             SelfHostedSignInStep.Credentials -> SiteCredentialsStep(
                 site, username, password, busy, { username = it }, { password = it }, goBack,
-                connect = { connect(site, username, password) },
+                connect = { connect(restRoot, username, password) },
             )
         }
     }
@@ -549,6 +632,7 @@ private fun SignInPrologue(
 private fun SiteAddressStep(
     site: String,
     error: String?,
+    checking: Boolean,
     updateSite: (String) -> Unit,
     cancel: () -> Unit,
     onContinue: () -> Unit,
@@ -557,11 +641,13 @@ private fun SiteAddressStep(
     Text(stringResource(R.string.sign_in_enter_wordpress_address))
     OutlinedTextField(
         site, updateSite, Modifier.fillMaxWidth(),
+        enabled = !checking,
+        isError = error != null,
         label = { Text("Site address") },
         placeholder = { Text("example.com") },
         trailingIcon = if (site.isNotEmpty()) {
             {
-                IconButton(onClick = { updateSite("") }) {
+                IconButton(onClick = { updateSite("") }, enabled = !checking) {
                     Icon(painterResource(R.drawable.ic_clear), stringResource(R.string.clear_site_address))
                 }
             }
@@ -570,10 +656,10 @@ private fun SiteAddressStep(
         singleLine = true,
     )
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    Button(onContinue, Modifier.fillMaxWidth(), enabled = site.isNotBlank()) {
-        Text(stringResource(R.string.sign_in_continue))
+    Button(onContinue, Modifier.fillMaxWidth(), enabled = site.isNotBlank() && !checking) {
+        Text(stringResource(if (checking) R.string.sign_in_checking_address else R.string.sign_in_continue))
     }
-    TextButton(cancel) { Text(stringResource(R.string.sign_in_cancel)) }
+    TextButton(cancel, enabled = !checking) { Text(stringResource(R.string.sign_in_cancel)) }
 }
 
 @Composable

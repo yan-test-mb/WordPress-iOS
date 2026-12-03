@@ -7,6 +7,7 @@
     <string name="custom_posts_edit_item">Edit item</string>
     <string name="custom_posts_draft_saved">Draft saved.</string>
     <string name="custom_posts_published">Post published.</string>
+    <string name="post_updated_notice">Post updated.</string>
     <string name="custom_posts_item">item</string>
     <string name="custom_posts_publish_confirmation">Publish this %1$s?</string>
     <string name="custom_posts_empty">No items in this filter.</string>
@@ -25,6 +26,7 @@
     <string name="sign_in_add_self_hosted_site">Add Self-Hosted Site</string>
     <string name="sign_in_enter_wordpress_address">Enter the address of the WordPress site you’d like to connect.</string>
     <string name="sign_in_continue">Continue</string>
+    <string name="sign_in_checking_address">Checking site…</string>
     <string name="sign_in_cancel">Cancel</string>
     <string name="sign_in_edit_address">Edit site address</string>
     <string name="notifications_title">Notifications</string>

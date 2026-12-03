@@ -11,7 +11,11 @@
     <string name="media_filter_documents">Documents</string>
     <string name="media_empty">No media yet. Add a file to get started.</string>
     <string name="media_filter_empty">No media matches this filter.</string>
-    <string name="media_load_more">Load more media</string>
+    <string name="media_filter_menu">Filter: %1$s</string>
+    <string name="media_search_filename">Search media</string>
+    <string name="media_search_empty">No Results for “%1$s”</string>
+    <string name="media_search_suggestion">Check the spelling or try a new search.</string>
+    <string name="media_clear_search">Clear</string>
     <string name="media_uploading">Uploading media…</string>
     <string name="media_uploaded_status">Uploaded %1$s</string>
     <string name="media_untitled">Untitled media</string>

@@ -79,6 +79,7 @@ data class PostingState(
 class PostingViewModel internal constructor(
     application: Application,
     private val wordPressCom: WordPressComOAuth,
+    private val discoverSelfHosted: (String) -> String = { WordPressPosts.discoverSite(it) },
     private val restoreSite: (SelfHostedCredentials) -> WordPressPosts = { WordPressPosts.restore(it) },
     private val connectToSite: (String, String, String) -> WordPressPosts = { site, username, password ->
         WordPressPosts.connect(site, username, password)
@@ -145,6 +146,42 @@ class PostingViewModel internal constructor(
 
     var appearance by mutableStateOf(AppAppearance.fromPreference(appPreferences.getString("appearance", null)))
         private set
+
+    internal val readerReblogSites: List<SiteSummary>
+        get() = state.sites.filter { it.wordpressComId != null && it.canCreatePost }
+
+    internal val readerReblogSitesLoaded: Boolean get() = hasLoadedWordPressComSites
+
+    internal fun prepareReaderReblogSites() {
+        if (!hasLoadedWordPressComSites) refreshWordPressComSites()
+    }
+
+    internal fun prepareReaderReblogDraft(post: ReaderPost, siteId: String): ReaderReblogDraft? {
+        if (state.busy || !state.signedInToWordPressCom || post.isPrivate) return null
+        if (readerReblogSites.none { it.id == siteId }) return null
+        state = state.copy(error = null)
+        return ReaderReblogDraft.from(post, siteId)
+    }
+
+    internal fun closeReaderReblog() {
+        state = state.copy(error = null)
+    }
+
+    internal fun readerReblogMediaRepository(siteId: String): MediaRepository? =
+        (sessions[siteId]?.posts as? WordPressPosts)?.mediaRepository()
+
+    internal var savedReaderReblogId by mutableStateOf<String?>(null)
+        private set
+
+    internal fun saveReaderReblog(draft: ReaderReblogDraft, title: String, body: String, options: PostSaveOptions) {
+        if (state.busy || savedReaderReblogId == draft.id) return
+        val posts = sessions[draft.siteId]?.posts
+        if (!state.signedInToWordPressCom || readerReblogSites.none { it.id == draft.siteId } || posts == null) {
+            state = state.copy(error = "The selected site is unavailable. Your changes haven’t been saved.")
+            return
+        }
+        work(load = { offline.save(posts, null, title, body, options) }) { savedReaderReblogId = draft.id }
+    }
 
     internal fun restoreSavedConnections(
         settingsSite: String? = null,
@@ -277,6 +314,8 @@ class PostingViewModel internal constructor(
         state = state.copy(signedInToWordPressCom = false, sites = sessions.summaries)
         if (state.site?.wordpressComId != null || state.site == null) showDashboard(null)
     }
+
+    internal suspend fun discoverSite(site: String): String = withContext(Dispatchers.IO) { discoverSelfHosted(site) }
 
     fun connect(site: String, username: String, password: String) = work(
         load = {
@@ -771,7 +810,7 @@ class PostingViewModel internal constructor(
 
     fun edit() {
         if (!state.busy && state.current?.isEditable == true) {
-            state = state.copy(screen = Screen.Edit, error = null)
+            state = state.copy(screen = Screen.Edit, error = null, customPostSaveNotice = null)
         }
     }
 
@@ -801,23 +840,34 @@ class PostingViewModel internal constructor(
             },
             update = { (saved, conflict) ->
                 val previousId = previous?.id ?: saved.id
-                val notice = if (state.customPostType != null && conflict == null && !saved.hasOfflineChanges) {
-                    when (saved.status) {
-                        "draft" -> R.string.custom_posts_draft_saved
-                        "publish" -> if (previous?.status != "publish") R.string.custom_posts_published else null
+                val isUpdatingPublished = previous?.status == "publish" && saved.status == "publish"
+                val keepEditorOpen = conflict == null && !saved.hasOfflineChanges && (
+                    isUpdatingPublished || (state.customPostType != null && saved.status == "draft")
+                )
+                val notice = if (conflict == null && !saved.hasOfflineChanges) {
+                    when {
+                        isUpdatingPublished -> R.string.post_updated_notice
+                        state.customPostType != null && saved.status == "draft" -> R.string.custom_posts_draft_saved
+                        state.customPostType != null && saved.status == "publish" -> R.string.custom_posts_published
                         else -> null
                     }
                 } else null
-                if (notice == null) {
-                    showPost(saved, previousId)
-                } else {
-                    val keepEditing = saved.status == "draft"
-                    state = state.copy(
-                        screen = if (keepEditing) Screen.Edit else Screen.Posts,
-                        current = saved.takeIf { keepEditing },
+                when {
+                    keepEditorOpen -> state = state.copy(
+                        screen = Screen.Edit,
+                        current = saved,
                         posts = updatedPosts(saved, previousId),
+                        demoCreationToken = null,
                         customPostSaveNotice = notice,
                     )
+                    notice != null -> state = state.copy(
+                        screen = Screen.Posts,
+                        current = null,
+                        posts = updatedPosts(saved, previousId),
+                        demoCreationToken = null,
+                        customPostSaveNotice = notice,
+                    )
+                    else -> showPost(saved, previousId)
                 }
                 updateConflict(previousId, saved, conflict, openResolver = false)
                 state.search?.takeIf(PostSearch::active)?.let { runSearch(it.term, page = 1, delayMs = 0) }
@@ -890,13 +940,16 @@ class PostingViewModel internal constructor(
             return
         }
         state = when (state.screen) {
-            Screen.Edit -> state.copy(
-                screen = if (state.current == null || state.customPostSaveNotice != null) Screen.Posts else Screen.Preview,
-                current = state.current.takeIf { state.customPostSaveNotice == null },
-                customPostSaveNotice = null,
-                demoCreationToken = null,
-                error = null,
-            )
+            Screen.Edit -> {
+                val returnToList = state.current == null || state.customPostSaveNotice == R.string.custom_posts_draft_saved
+                state.copy(
+                    screen = if (returnToList) Screen.Posts else Screen.Preview,
+                    current = state.current.takeUnless { returnToList },
+                    customPostSaveNotice = null,
+                    demoCreationToken = null,
+                    error = null,
+                )
+            }
             Screen.Preview -> state.copy(screen = Screen.Posts, current = null, error = null)
             Screen.Media -> {
                 if (mediaLibrary.back()) state else {
