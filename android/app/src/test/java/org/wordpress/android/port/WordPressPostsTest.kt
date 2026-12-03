@@ -22,11 +22,15 @@ class WordPressPostsTest {
     @Test
     fun verifiesSessionAndLoadsPageAndRawPost() {
         val requests = mutableListOf<Request>()
+        val listedDraft = JSONObject(draft).apply {
+            getJSONObject("title").remove("raw")
+            getJSONObject("content").remove("raw")
+        }
         val transport = transport { request ->
             requests += request
             when (request.url.encodedPath) {
                 "/blog/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
-                "/blog/wp-json/wp/v2/posts" -> reply(request, 200, "[$draft]", pages = "3")
+                "/blog/wp-json/wp/v2/posts" -> reply(request, 200, "[$listedDraft]", pages = "3")
                 "/blog/wp-json/wp/v2/posts/7" -> reply(request, 200, draft)
                 else -> error("Unexpected route: ${request.url}")
             }
@@ -38,11 +42,12 @@ class WordPressPostsTest {
         assertEquals(listOf(7L), page.posts.map(Post::id))
         assertEquals("2", requests[1].url.queryParameter("page"))
         assertEquals("any", requests[1].url.queryParameter("status"))
+        assertEquals("view", requests[1].url.queryParameter("context"))
         val opened = posts.open(7)
         assertEquals("Draft & preview", opened.title)
         assertTrue(opened.isEditable)
         assertEquals("Draft &amp; preview", page.posts.single().displayTitle)
-        assertEquals("<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->", page.posts.single().body)
+        assertEquals("<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->", opened.body)
         assertEquals("<p>Hello</p>", page.posts.single().preview)
         assertTrue(requests.all {
             it.url.isHttps && it.url.host == "example.org" &&

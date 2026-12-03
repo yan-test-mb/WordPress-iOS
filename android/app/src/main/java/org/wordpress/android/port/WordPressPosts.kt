@@ -20,9 +20,12 @@ class WordPressPosts private constructor(
     val siteLabel: String get() = root.host
 
     override fun list(page: Int): PostPage {
-        val response = request("posts", "context" to "edit", "status" to "any", "per_page" to "20", "page" to page.toString())
+        val response = request("posts", "context" to "view", "status" to "any", "per_page" to "20", "page" to page.toString())
         val data = JSONArray(response.body)
-        return PostPage(List(data.length()) { index -> parsePost(data.getJSONObject(index)) }, page < response.totalPages)
+        return PostPage(
+            List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
+            page < response.totalPages,
+        )
     }
 
     override fun open(id: Long): Post {
