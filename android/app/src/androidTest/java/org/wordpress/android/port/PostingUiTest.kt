@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import android.app.Activity
 import android.app.Application
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.icu.text.DateFormat
 import android.icu.util.TimeZone
@@ -10,22 +11,31 @@ import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.text.TextRange
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -34,6 +44,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import java.io.File
 import java.time.Instant
 import java.util.Date
 import org.junit.Assert.assertEquals
@@ -103,6 +114,32 @@ class PostingUiTest {
     }
 
     @Test
+    fun phoneSignInStaysPortraitWhenDeviceRotationChanges() {
+        assumeTrue(compose.activity.resources.configuration.smallestScreenWidthDp < 600)
+        try {
+            device.setOrientationLeft()
+            compose.activityRule.scenario.onActivity { activity ->
+                assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, activity.requestedOrientation)
+                assertEquals(Configuration.ORIENTATION_PORTRAIT, activity.resources.configuration.orientation)
+            }
+            node("Connect your site").assertIsDisplayed()
+            captureSignInScreenshot("A12-portrait-with-landscape-rotation")
+
+            openDemo()
+            compose.waitUntil(5_000) {
+                compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            }
+            node("Posts").assertIsDisplayed()
+            compose.activityRule.scenario.onActivity { activity ->
+                assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, activity.requestedOrientation)
+            }
+        } finally {
+            device.setOrientationNatural()
+            device.unfreezeRotation()
+        }
+    }
+
+    @Test
     fun unconfiguredWordPressComSignInLeavesDemoAvailable() {
         assumeTrue(BuildConfig.WPCOM_CLIENT_ID.isEmpty())
         node("Sign in to WordPress.com").assertIsDisplayed().assertIsNotEnabled()
@@ -169,10 +206,65 @@ class PostingUiTest {
         waitFor("Posts")
     }
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun mediaEditsCanBeKeptSavedOrDiscardedWithEitherBackAction() {
+        openDemo()
+        click("Media library")
+        waitFor("Site photos")
+        click("Site photos")
+        val title = field("Title")
+        val caption = field("Caption")
+        val alt = field("Alt text")
+        node("Save").assertIsNotEnabled()
+        title.performScrollTo().performTextReplacement("Site image")
+        hideKeyboard()
+        caption.performScrollTo().performTextReplacement("Site notes")
+        caption.performTextInputSelection(TextRange(4))
+        caption.performTextInput(" media")
+        hideKeyboard()
+        alt.performScrollTo().performTextReplacement("Site logo")
+        hideKeyboard()
+        caption.assertTextContains("Site media notes")
+        node("Save").assertIsEnabled()
+
+        device.pressBack()
+        waitFor("Discard changes?")
+        click("Keep editing")
+        caption.assertTextContains("Site media notes")
+        click("Back to library")
+        waitFor("Discard changes?")
+        click("Keep editing")
+        title.assertTextContains("Site image")
+        alt.assertTextContains("Site logo")
+
+        click("Save", scroll = true)
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("Back to library") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        node("Save").assertIsNotEnabled()
+        click("Back to library")
+        waitFor("Media library")
+        click("Site image")
+        title.assertTextContains("Site image")
+        caption.assertTextContains("Site media notes")
+        alt.assertTextContains("Site logo")
+        caption.performScrollTo().performTextReplacement("Discard this")
+        hideKeyboard()
+        click("Back to library")
+        waitFor("Discard changes?")
+        click("Discard")
+        waitFor("Media library")
+        click("Site image")
+        caption.assertTextContains("Site media notes")
+        node("Save").assertIsNotEnabled()
+    }
+
     @Test
     fun postPreviewActionsStayReadableAtLargeFontOnANarrowScreen() {
         withNarrowLargeFontDisplay {
             openDemo()
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Your first draft"))
             node("Your first draft").performScrollTo().performTouchInput { click() }
             waitFor("Edit post")
 
@@ -190,6 +282,7 @@ class PostingUiTest {
             assertSingleLine("WordPress")
             openDemo()
             assertSingleLine("WordPress")
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Your first draft"))
             node("Your first draft").performScrollTo().performTouchInput { click() }
             waitFor("Edit post")
             assertSingleLine("WordPress")
@@ -429,4 +522,11 @@ class PostingUiTest {
             throw AssertionError("Timed out waiting for \"$text\".\n${compose.onRoot().printToString(maxDepth = 4)}", failure)
         }
     }
+}
+
+internal fun captureSignInScreenshot(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("captureSignInScreenshots") != "true") return
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+    check(UiDevice.getInstance(instrumentation).takeScreenshot(File(directory, "$name.png")))
 }

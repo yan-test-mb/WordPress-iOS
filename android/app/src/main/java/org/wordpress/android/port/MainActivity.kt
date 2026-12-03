@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
 import android.icu.text.DateFormat
 import android.icu.text.DisplayContext
@@ -41,6 +42,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -50,6 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -90,7 +95,18 @@ class MainActivity : ComponentActivity() {
             }
         }
         handleWordPressComCallback(intent)
-        setContent { WordPressApp(posting, notifications, ::openWordPressComSignIn) }
+        setContent {
+            val screen = posting.state.screen
+            SideEffect {
+                val orientation = if (screen == Screen.Connect && resources.configuration.smallestScreenWidthDp < 600) {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+                if (requestedOrientation != orientation) requestedOrientation = orientation
+            }
+            WordPressApp(posting, notifications, ::openWordPressComSignIn)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -183,7 +199,7 @@ internal fun WordPressApp(
                     when (state.screen) {
                         Screen.Connect -> ConnectScreen(
                             state, posting.wordPressComConfigured, openWordPressComSignIn,
-                            { posting.cancelWordPressCom() }, posting::connect, posting::openDemo,
+                            { posting.cancelWordPressCom() }, posting::connect, posting::clearConnectError, posting::openDemo,
                         )
                         Screen.WordPressComSites -> WordPressComSitesScreen(state, posting, openNotifications)
                         Screen.Reconnect -> ReconnectScreen(state.isWordPressCom) {
@@ -196,14 +212,19 @@ internal fun WordPressApp(
                         Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
                             BlockEditorScreen(state.current, state.busy, posting::back, posting::save)
                         }
+                        Screen.Media -> MediaLibraryScreen(posting.mediaLibrary, posting::back)
                     }
                 }
             }
         }
     }
     BackHandler(
-        inNotifications || state.screen == Screen.Posts || state.screen == Screen.Preview ||
-            state.screen == Screen.Stats || state.busy && state.screen != Screen.Edit,
+        inNotifications || when (state.screen) {
+            Screen.Posts -> state.isDemo || state.isWordPressCom
+            Screen.Preview, Screen.Stats -> true
+            Screen.Edit -> false
+            else -> state.busy
+        },
     ) {
         if (inNotifications) backFromNotifications() else posting.back()
     }
@@ -257,10 +278,15 @@ private fun ConnectScreen(
     signIn: () -> Unit,
     cancelSignIn: () -> Unit,
     connect: (String, String, String) -> Unit,
+    clearError: () -> Unit,
     openDemo: () -> Unit,
 ) {
     val busy = state.busy || state.waitingForWordPressCom
     var site by rememberSaveable { mutableStateOf("") }
+    val updateSite = { value: String ->
+        site = value
+        clearError()
+    }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     Column(
@@ -280,9 +306,16 @@ private fun ConnectScreen(
         HorizontalDivider(Modifier.padding(vertical = 5.dp))
         Text("Manage posts on a self-hosted WordPress site that uses HTTPS.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
-            site, { site = it }, Modifier.fillMaxWidth(),
+            site, updateSite, Modifier.fillMaxWidth(),
             label = { Text("Site address") },
             placeholder = { Text("https://example.com") },
+            trailingIcon = if (site.isNotEmpty()) {
+                {
+                    IconButton(onClick = { updateSite("") }, enabled = !busy) {
+                        Icon(painterResource(R.drawable.ic_clear), stringResource(R.string.clear_site_address))
+                    }
+                }
+            } else null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             singleLine = true,
             enabled = !busy,
@@ -376,6 +409,7 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel, openNoti
             FlowRow(Modifier.fillMaxWidth()) {
                 TextButton({ posting.openStats() }, enabled = !state.busy) { Text(stringResource(R.string.stats_title)) }
                 TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
+                TextButton(posting::openMedia, enabled = !state.busy) { Text(stringResource(R.string.media_library)) }
                 if (state.isWordPressCom) {
                     TextButton(posting::leavePosts, enabled = !state.busy) { Text("Sites") }
                 }
@@ -450,7 +484,7 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
             )
         }
         HorizontalDivider()
-        Text(post.preview.asText().ifBlank { "This post has no content." }, style = MaterialTheme.typography.bodyLarge)
+        PostContent(post.preview)
     }
 }
 

@@ -1,7 +1,11 @@
 package org.wordpress.android.port
 
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.Instant
 import java.time.LocalDateTime
+import javax.net.ssl.SSLHandshakeException
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -443,6 +447,65 @@ class WordPressPostsTest {
 
         assertFalse(posts.list(1).hasMore)
         assertEquals(listOf(null, "/wp/v2/users/me", "/wp/v2/posts", "/wp/v2/posts"), routes)
+    }
+
+    @Test
+    fun distinguishesDisabledRestFromWordPressPermissionErrors() {
+        val disabled = transport { request -> reply(request, 403, """{"code":"rest_disabled"}""") }
+        assertEquals(
+            "This site's WordPress REST API is disabled. Enable it to connect; XML-RPC-only sites aren't supported.",
+            assertThrows(SiteSignInException::class.java) {
+                WordPressPosts.connect("https://example.org", "writer", "token", disabled)
+            }.message,
+        )
+
+        for ((status, code) in listOf(401 to "incorrect_password", 403 to "rest_forbidden_context")) {
+            val rejected = transport { request -> reply(request, status, """{"code":"$code"}""") }
+            assertEquals(status, assertThrows(WordPressRequestException::class.java) {
+                WordPressPosts.connect("https://example.org", "writer", "token", rejected)
+            }.status)
+        }
+    }
+
+    @Test
+    fun distinguishesMissingWordPressRestFromMissingSignInRoute() {
+        for (status in listOf(200, 404)) {
+            val nonWordPress = transport { request -> reply(request, status, "<html>A regular website</html>") }
+            assertEquals(
+                "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled.",
+                assertThrows(SiteSignInException::class.java) {
+                    WordPressPosts.connect("https://example.org", "writer", "token", nonWordPress)
+                }.message,
+            )
+        }
+        val noSignInRoute = transport { request ->
+            val body = if (request.url.queryParameter("rest_route") == null) {
+                """{"code":"rest_no_route"}"""
+            } else {
+                "<html>Not found</html>"
+            }
+            reply(request, 404, body)
+        }
+        assertEquals(
+            "The site's WordPress REST API does not provide the sign-in endpoint.",
+            assertThrows(SiteSignInException::class.java) {
+                WordPressPosts.connect("https://example.org", "writer", "token", noSignInRoute)
+            }.message,
+        )
+    }
+
+    @Test
+    fun distinguishesDnsTimeoutConnectionAndTlsFailures() {
+        for ((failure, message) in listOf(
+            UnknownHostException() to "The site's hostname could not be found. Check the site address.",
+            SocketTimeoutException() to "The connection to the site timed out. Try again.",
+            ConnectException() to "Couldn't reach the site. Check the address and your connection.",
+            SSLHandshakeException("test") to "Couldn't establish a secure connection to the site. Check its HTTPS certificate.",
+        )) {
+            assertEquals(message, assertThrows(SiteSignInException::class.java) {
+                WordPressPosts.connect("https://example.org", "writer", "token", transport { throw failure })
+            }.message)
+        }
     }
 
     @Test

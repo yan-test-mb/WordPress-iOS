@@ -1,11 +1,16 @@
 package org.wordpress.android.port
 
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import javax.net.ssl.SSLException
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -28,6 +33,9 @@ class WordPressPosts private constructor(
     val siteLabel: String get() = root.host
     internal val siteRoot: String get() = root.toString()
     private var scheduledCursor: ScheduledCursor? = null
+
+    internal fun mediaRepository(): MediaRepository =
+        WordPressMedia(client, authorization, wordpressComId != null, ::siteEndpoint)
 
     override fun list(page: Int): PostPage {
         val mixed = listPosts(listStatus, page, "desc")
@@ -156,14 +164,17 @@ class WordPressPosts private constructor(
         ).body))
     }
 
+    private fun siteEndpoint(route: String): HttpUrl =
+        wordpressComId?.let { root.resolve("wp/v2/sites/$it/$route")!! } ?: endpoint(root, route)
+
     private fun request(
         route: String,
         vararg query: Pair<String, String>,
         body: JSONObject? = null,
+        signingIn: Boolean = false,
         allowMissingPage: Boolean = false,
     ): Reply {
-        val url = (wordpressComId?.let { root.resolve("wp/v2/sites/$it/$route")!! }
-            ?: endpoint(root, route)).newBuilder().apply {
+        val url = siteEndpoint(route).newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
         val request = Request.Builder()
@@ -175,7 +186,7 @@ class WordPressPosts private constructor(
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 val wordpressCom = wordpressComId != null
-                val error = response.wordPressErrorBody()
+                val error = response.wordPressErrorBody(signingIn)
                 if (allowMissingPage && response.code == 400 && error?.optString("code") == "rest_post_invalid_page_number") {
                     return Reply("[]", 0)
                 }
@@ -184,6 +195,7 @@ class WordPressPosts private constructor(
                     credentialsRejected(response.code, error, wordpressCom),
                     !wordpressCom && legacyStatusError(response.code, error),
                     wordpressCom,
+                    restCode = error?.optString("code").orEmpty(),
                 )
             }
             return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
@@ -206,18 +218,40 @@ class WordPressPosts private constructor(
             val authorization = authorization(username, password)
             val noRedirects = noRedirects(client)
             val roots = candidateRoots(url)
-            for ((index, root) in roots.withIndex()) {
+            var foundRestApi = false
+            for (root in roots) {
                 val posts = WordPressPosts(root, authorization, noRedirects)
                 try {
-                    JSONObject(posts.request("users/me", "context" to "edit").body).getLong("id")
+                    JSONObject(posts.request("users/me", "context" to "edit", signingIn = true).body).getLong("id")
                     return posts
                 } catch (error: WordPressRequestException) {
-                    if (error.status != 404 || index == roots.lastIndex) throw error
+                    when {
+                        error.restCode == "rest_disabled" -> throw SiteSignInException(
+                            "This site's WordPress REST API is disabled. Enable it to connect; XML-RPC-only sites aren't supported.",
+                        )
+                        error.restCode.isEmpty() && (error.status == 401 || error.status == 403) -> throw SiteSignInException(
+                            "The site blocked access to the WordPress REST API (HTTP ${error.status}).",
+                        )
+                        error.status != 404 -> throw error
+                        error.restCode == "rest_no_route" -> foundRestApi = true
+                    }
                 } catch (_: JSONException) {
-                    if (index == roots.lastIndex) throw IOException("The address did not return a WordPress REST response.")
+                } catch (error: IOException) {
+                    throw SiteSignInException(when (error) {
+                        is UnknownHostException -> "The site's hostname could not be found. Check the site address."
+                        is SocketTimeoutException -> "The connection to the site timed out. Try again."
+                        is ConnectException, is NoRouteToHostException ->
+                            "Couldn't reach the site. Check the address and your connection."
+                        is SSLException -> "Couldn't establish a secure connection to the site. Check its HTTPS certificate."
+                        else -> "Couldn't connect to the site. Check the address and connection."
+                    }, error)
                 }
             }
-            error("No WordPress REST root available.")
+            throw SiteSignInException(if (foundRestApi) {
+                "The site's WordPress REST API does not provide the sign-in endpoint."
+            } else {
+                "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."
+            })
         }
 
         internal fun restore(credentials: SelfHostedCredentials, client: OkHttpClient = OkHttpClient()): WordPressPosts =
@@ -315,11 +349,14 @@ class WordPressPosts private constructor(
     }
 }
 
+internal class SiteSignInException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
 class WordPressRequestException(
     val status: Int,
     val credentialsRejected: Boolean = status == 401,
     internal val legacyStatusError: Boolean = false,
     wordpressCom: Boolean = false,
+    internal val restCode: String = "",
 ) : IOException(
     when {
         credentialsRejected -> if (wordpressCom) "WordPress.com rejected this session. Sign out and sign in again."
@@ -333,8 +370,8 @@ class WordPressRequestException(
     },
 )
 
-internal fun Response.wordPressErrorBody(): JSONObject? {
-    if (code != 400 && code != 403) return null
+internal fun Response.wordPressErrorBody(signingIn: Boolean = false): JSONObject? {
+    if (if (signingIn) code !in 400..499 else code != 400 && code != 403) return null
     return try {
         JSONObject(peekBody(16_384).string())
     } catch (_: JSONException) {

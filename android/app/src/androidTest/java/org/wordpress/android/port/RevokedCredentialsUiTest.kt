@@ -3,17 +3,22 @@ package org.wordpress.android.port
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import java.io.IOException
+import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Credentials
 import okhttp3.HttpUrl
@@ -29,7 +34,9 @@ class RevokedCredentialsUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val selfHostedSession get() = SelfHostedSessionStore(compose.activity.application)
     private val revoked = AtomicBoolean()
+    private val offline = AtomicBoolean()
     private val transport = OkHttpClient.Builder().addInterceptor { chain ->
+        if (offline.get()) throw IOException("Test connection is offline")
         val request = chain.request()
         val oldPassword = request.header("Authorization") == Credentials.basic("writer", "oldpassword")
         val rejected = revoked.get() && oldPassword
@@ -44,24 +51,79 @@ class RevokedCredentialsUiTest {
             else -> error("Unexpected route: ${request.url}")
         }
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
-            .code(status).message(status.toString()).body(body.toResponseBody()).build()
+            .code(status).message(status.toString()).header("X-WP-TotalPages", "2").body(body.toResponseBody()).build()
     }.build()
 
     @After
     fun clearSelfHostedSession() = selfHostedSession.clear()
 
     @Test
-    fun refreshAfterRevocationShowsReconnectAndAcceptsAReplacementPassword() {
+    fun selfHostedSignInShowsDistinctFailuresAndClearsTheOldError() {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val (status, body) = when (request.url.host) {
+                "rest-disabled.test" -> 403 to """{"code":"rest_disabled"}"""
+                "not-wordpress.test" -> 404 to "<html>Not found</html>"
+                "unreachable.test" -> throw UnknownHostException()
+                else -> error("Unexpected request: ${request.url}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(status).message(status.toString()).body(body.toResponseBody()).build()
+        }.build()
         val activity = compose.activity
+        selfHostedSession.clear()
         val factory = viewModelFactory {
             initializer {
                 PostingViewModel(activity.application, WordPressComOAuth("", "", "")) { site, username, password ->
-                    WordPressPosts.connect(site, username, password, transport)
+                    WordPressPosts.connect(site, username, password, client)
                 }
             }
         }
         val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
         compose.setContent { WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class], notifications) {} }
+        field("Username").performTextReplacement("test-user")
+        field("Application password").performTextReplacement("not-a-real-password")
+
+        val disabled = "This site's WordPress REST API is disabled. Enable it to connect; XML-RPC-only sites aren't supported."
+        field("Site address").performTextReplacement("https://rest-disabled.test")
+        compose.onNodeWithText("Connect").performScrollTo().performClick()
+        waitFor(disabled)
+        compose.onNodeWithText(disabled).assertIsDisplayed()
+        captureSignInScreenshot("A7-rest-disabled")
+
+        val nonWordPress = "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."
+        field("Site address").performTextReplacement("https://not-wordpress.test")
+        compose.onNodeWithText(disabled).assertDoesNotExist()
+        compose.onNodeWithText("Connect").performScrollTo().performClick()
+        waitFor(nonWordPress)
+        compose.onNodeWithText(nonWordPress).assertIsDisplayed()
+        captureSignInScreenshot("A8-not-wordpress")
+
+        val unreachable = "The site's hostname could not be found. Check the site address."
+        field("Site address").performTextReplacement("https://unreachable.test")
+        compose.onNodeWithText("Connect").performScrollTo().performClick()
+        waitFor(unreachable)
+        compose.onNodeWithText(unreachable).assertIsDisplayed()
+        captureSignInScreenshot("A8-unreachable")
+
+        val clear = compose.onNodeWithContentDescription("Clear site address")
+        clear.assertIsDisplayed().performClick()
+        compose.onNodeWithText(unreachable).assertDoesNotExist()
+        clear.assertDoesNotExist()
+        compose.onNodeWithText("Connect").assertIsNotEnabled()
+        captureSignInScreenshot("A9-address-cleared")
+
+        field("Site address").performTextReplacement("https://unreachable.test")
+        compose.onNodeWithText("Connect").performScrollTo().performClick()
+        waitFor(unreachable)
+        field("Site address").performTextReplacement("")
+        compose.onNodeWithText(unreachable).assertDoesNotExist()
+        compose.onNodeWithText("Connect").assertIsNotEnabled()
+    }
+
+    @Test
+    fun refreshAfterRevocationShowsReconnectAndAcceptsAReplacementPassword() {
+        setUpSelfHostedApp()
 
         connect("oldpassword")
         waitFor("Cached post")
@@ -82,6 +144,45 @@ class RevokedCredentialsUiTest {
         waitFor("Fresh post")
         check(selfHostedSession.hasCredentials())
         compose.onNodeWithText("Reconnect").assertDoesNotExist()
+    }
+
+    @Test
+    fun paginationKeepsPostsOnNetworkFailureButShowsReconnectOnRevocation() {
+        setUpSelfHostedApp()
+        connect("oldpassword")
+        waitFor("Cached post")
+
+        val loadMore = compose.onNodeWithText("Load more posts")
+        val postsList = compose.onNode(hasScrollToNodeAction())
+        offline.set(true)
+        postsList.performScrollToNode(hasText("Load more posts"))
+        loadMore.performClick()
+        waitFor("Couldn't connect to the site. Check the address and connection.")
+        postsList.performScrollToNode(hasText("Cached post"))
+        compose.onNodeWithText("Cached post").assertIsDisplayed()
+        compose.onNodeWithText("Reconnect").assertDoesNotExist()
+
+        offline.set(false)
+        revoked.set(true)
+        postsList.performScrollToNode(hasText("Load more posts"))
+        loadMore.performClick()
+
+        waitFor("Reconnect your site")
+        compose.onNodeWithText("Cached post").assertDoesNotExist()
+        compose.onNodeWithText("Reconnect").performScrollTo().assertIsDisplayed()
+    }
+
+    private fun setUpSelfHostedApp() {
+        val activity = compose.activity
+        val factory = viewModelFactory {
+            initializer {
+                PostingViewModel(activity.application, WordPressComOAuth("", "", "")) { site, username, password ->
+                    WordPressPosts.connect(site, username, password, transport)
+                }
+            }
+        }
+        val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
+        compose.setContent { WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class], notifications) {} }
     }
 
     @Test
