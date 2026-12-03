@@ -127,6 +127,48 @@ class ReaderScreenTest {
     }
 
     @Test
+    fun recentSearchesAreClearedWhenReaderAccountChanges() {
+        val preferences = compose.activity.getSharedPreferences("reader_search", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        try {
+            launchReader(token = "first-session") { path ->
+                when (path) {
+                    "/wpcom/v2/read/streams/discover", "/rest/v1.3/read/menu" -> "{}"
+                    "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
+                    "/rest/v1.2/read/search" -> """{"posts":[{"ID":1,"site_ID":2,"title":"Found article"}]}"""
+                    else -> error("Unexpected Reader request: $path")
+                }
+            }
+            fun search(term: String) {
+                compose.onNode(hasSetTextAction()).performTextReplacement(term)
+                compose.onNodeWithText("Go").performClick()
+                waitFor("Found article")
+                compose.onNode(hasSetTextAction()).performTextReplacement("")
+                compose.onNodeWithText(term).assertIsDisplayed()
+            }
+            compose.runOnIdle { assertEquals(true, reader.state.signedIn) }
+            compose.onNodeWithText("Search").performScrollTo().performClick()
+            search("First account")
+
+            compose.runOnIdle { reader.start("second-session") }
+            compose.onNodeWithText("First account").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(false, preferences.contains("history")) }
+            search("Second account")
+
+            compose.runOnIdle {
+                WordPressComSessionStore(compose.activity).clearToken()
+                assertEquals(false, preferences.contains("history"))
+                reader.start(null)
+            }
+            compose.onNodeWithText("Search Reader").assertIsDisplayed()
+            compose.onNodeWithText("Second account").assertDoesNotExist()
+            compose.onNodeWithText("Recent searches").assertDoesNotExist()
+        } finally {
+            preferences.edit().clear().commit()
+        }
+    }
+
+    @Test
     fun backFromRelatedArticleKeepsTheParentScrollPosition() {
         launchRelatedArticles()
         val parentScrollY = openRelatedFromBottomOfParent()

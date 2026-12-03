@@ -70,7 +70,7 @@ internal class ReaderViewModel(
     constructor(application: Application) : this(application, ReaderApi())
 
     private val preferences = application.getSharedPreferences("reader_saved_posts", 0)
-    private val searchPreferences = application.getSharedPreferences("reader_search", 0)
+    private val searchHistoryStore = ReaderSearchHistory(application)
     private val blockPreferences = application.getSharedPreferences("reader_blocks", 0)
     private var saved = runCatching {
         JSONArray(preferences.getString("posts", "[]")).readerObjects().mapNotNull(ReaderPost::fromJson)
@@ -90,13 +90,8 @@ internal class ReaderViewModel(
 
     var state by mutableStateOf(ReaderState(savedKeys = saved.map(ReaderPost::key).toSet()))
         private set
-    var searchHistory by mutableStateOf(readSearchHistory())
+    var searchHistory by mutableStateOf(emptyList<String>())
         private set
-
-    private fun readSearchHistory(): List<String> = runCatching {
-        val history = JSONArray(searchPreferences.getString("history", "[]"))
-        List(history.length(), history::getString)
-    }.getOrDefault(emptyList())
 
     fun search(query: String, sites: Boolean) {
         val term = query.trim()
@@ -109,12 +104,15 @@ internal class ReaderViewModel(
 
     private fun storeSearchHistory(history: List<String>) {
         searchHistory = history
-        searchPreferences.edit().putString("history", JSONArray(history).toString()).apply()
+        searchHistoryStore.save(history)
     }
 
     fun start(accessToken: String?, articleLocation: Bundle? = null) {
         val nextToken = accessToken?.takeIf(String::isNotBlank)
         if (initialized && token == nextToken) return
+        val feed = if (initialized && state.feed is ReaderFeed.Search) ReaderFeed.SearchPicker else state.feed
+        val searchScopeChanged = searchHistoryStore.changeScope(nextToken)
+        searchHistory = searchHistoryStore.read()
         val restore = articleLocation?.takeUnless { initialized || it.getBoolean("signedIn") != (nextToken != null) }
         initialized = true
         token = nextToken
@@ -125,7 +123,9 @@ internal class ReaderViewModel(
         tagsJob?.cancel()
         state = state.copy(updating = false, signedIn = token != null, accountKeys = null,
             followedTags = null, loadingTags = false, tagError = null)
-        select(restore?.getBundle("feed")?.readerFeed() ?: state.feed)
+        val restoredFeed = restore?.getBundle("feed")?.readerFeed()
+            ?.takeUnless { searchScopeChanged && it is ReaderFeed.Search }
+        select(restoredFeed ?: feed)
         if (restore != null) {
             val reference = restore.getString("post")?.let { ReaderPost.fromJson(JSONObject(it)) }
             val localArticle = if (token == null) saved.firstOrNull { it.key == reference?.key } else null
