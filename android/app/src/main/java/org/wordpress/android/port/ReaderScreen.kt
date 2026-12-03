@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.text.BidiFormatter
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -578,7 +579,8 @@ private fun ReaderByline(post: ReaderPost, showTime: Boolean) {
         post.publishedAt?.let {
             val formatter = if (showTime) DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
             else DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-            add(it.format(formatter.withLocale(locale)))
+            val date = it.format(formatter.withLocale(locale))
+            add(if (author.isBlank()) date else BidiFormatter.getInstance(Locale.ENGLISH).unicodeWrap(date))
         }
     }.joinToString(" · ")
     if (byline.isNotEmpty()) {
