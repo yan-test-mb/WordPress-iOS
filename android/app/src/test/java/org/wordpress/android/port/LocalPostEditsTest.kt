@@ -295,6 +295,7 @@ class LocalPostEditsTest {
         val options = PostSaveOptions(
             status = "publish", clearDateGmt = true, excerpt = "Excerpt", slug = "new-slug",
             sticky = true, format = "quote", commentStatus = "closed", pingStatus = "closed", password = "example",
+            featuredMediaId = 42L,
         )
         sync.save(posts, original, original.title, "First edit", options)
         val restarted = OfflinePostSync(LocalPostEdits(storage))

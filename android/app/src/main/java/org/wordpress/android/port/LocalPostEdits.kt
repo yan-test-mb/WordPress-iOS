@@ -50,6 +50,7 @@ internal data class LocalPostEdit(
         password = settings.password.orEmpty(),
         modifiedGmt = modifiedGmt,
         hasOfflineChanges = true,
+        featuredMediaId = settings.featuredMediaId ?: 0L,
     )
 
     fun conflictsWith(remote: Post): Boolean =
