@@ -29,6 +29,19 @@ import org.junit.Test
 
 class WordPressPostsTest {
     @Test
+    fun assigningAuthorsRequiresEditOthersPosts() {
+        for (allowed in listOf(true, false)) {
+            val transport = transport { request ->
+                assertEquals("/wp-json/wp/v2/users/me", request.url.encodedPath)
+                assertEquals("edit", request.url.queryParameter("context"))
+                reply(request, 200, """{"id":1,"capabilities":{"edit_others_posts":$allowed}}""")
+            }
+            val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+            assertEquals(allowed, posts.organization.canAssignAuthor())
+        }
+    }
+
+    @Test
     fun listsAndCreatesPostTermsAndSavesOrganizationChanges() {
         val original = JSONObject(draft).put("categories", JSONArray(listOf(2L)))
             .put("tags", JSONArray(listOf(3L))).put("author", 4).put("link", "https://example.org/post")

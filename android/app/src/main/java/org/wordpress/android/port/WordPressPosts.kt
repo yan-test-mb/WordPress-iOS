@@ -137,6 +137,10 @@ class WordPressPosts private constructor(
         WordPressPosts(site, root, authorization, client, wordpressComId, listStatus, userId, selfHostedUsername, type, filter)
 
     internal val organization: PostOrganization = object : PostOrganization {
+        override fun canAssignAuthor(): Boolean =
+            JSONObject(request("users/me", "context" to "edit", "_fields" to "capabilities").body)
+                .optJSONObject("capabilities")?.optBoolean("edit_others_posts") == true
+
         override fun choices(kind: PostChoiceKind): List<PostChoice> = buildList {
             var page = 1
             do {

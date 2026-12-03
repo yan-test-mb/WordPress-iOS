@@ -151,8 +151,9 @@ internal fun PostSettingsDialog(
                 HorizontalDivider()
 
                 if (choices.available) {
+                    LaunchedEffect(choices) { choices.loadAuthorPermission() }
                     Text("Organization", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    PostChoiceKind.entries.forEach { kind ->
+                    PostChoiceKind.entries.filter { it != PostChoiceKind.Author || choices.canAssignAuthor }.forEach { kind ->
                         val selected = draft.selected(kind)
                         LaunchedEffect(kind, selected) { if (selected.isNotEmpty()) choices.load(kind) }
                         OutlinedButton(onClick = { picker = kind }, modifier = Modifier.fillMaxWidth()) {
@@ -250,7 +251,7 @@ internal fun PostSettingsDialog(
             }
         },
     )
-    picker?.let { kind ->
+    picker?.takeIf { it != PostChoiceKind.Author || choices.canAssignAuthor }?.let { kind ->
         PostOrganizationPicker(
             kind, draft.selected(kind), choices,
             onSelect = { selected ->

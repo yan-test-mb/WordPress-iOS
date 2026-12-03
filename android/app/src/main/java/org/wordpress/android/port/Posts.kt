@@ -197,6 +197,8 @@ class DemoPosts(private val storage: SharedPreferences) : Posts {
     }
 
     internal val organization: PostOrganization = object : PostOrganization {
+        override fun canAssignAuthor(): Boolean = true
+
         override fun choices(kind: PostChoiceKind): List<PostChoice> {
             val defaults = when (kind) {
                 PostChoiceKind.Categories -> listOf("Uncategorized", "News")

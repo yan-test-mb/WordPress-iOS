@@ -11,6 +11,7 @@ internal enum class PostChoiceKind(val route: String, val label: String, val sin
 internal data class PostChoice(val id: Long, val name: String)
 
 internal interface PostOrganization {
+    fun canAssignAuthor(): Boolean
     fun choices(kind: PostChoiceKind): List<PostChoice>
     fun add(kind: PostChoiceKind, name: String): PostChoice
 }

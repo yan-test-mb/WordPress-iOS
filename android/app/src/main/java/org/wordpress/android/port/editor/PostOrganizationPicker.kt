@@ -39,8 +39,20 @@ import org.wordpress.android.port.PostOrganization
 
 internal class PostChoiceCatalog(private val source: PostOrganization?) {
     val available = source != null
+    var canAssignAuthor by mutableStateOf(false)
+        private set
     val entries = mutableStateMapOf<PostChoiceKind, List<PostChoice>>()
     val errors = mutableStateMapOf<PostChoiceKind, String>()
+
+    suspend fun loadAuthorPermission() {
+        canAssignAuthor = try {
+            withContext(Dispatchers.IO) { source?.canAssignAuthor() == true }
+        } catch (_: IOException) {
+            false
+        } catch (_: JSONException) {
+            false
+        }
+    }
 
     suspend fun load(kind: PostChoiceKind) {
         if (source == null || kind in entries) return
