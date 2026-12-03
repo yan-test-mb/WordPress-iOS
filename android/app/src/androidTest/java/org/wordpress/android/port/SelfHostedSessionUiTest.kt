@@ -216,6 +216,36 @@ class SelfHostedSessionUiTest {
         }
     }
 
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun restartingInDemoMediaKeepsTheOtherSitesPendingDraft() {
+        val rejectPassword = AtomicBoolean()
+        withRestoredSession(mediaTransport(postsStatus = { if (rejectPassword.get()) 401 else 200 })) { scenario ->
+            editMediaTitle()
+            rejectPassword.set(true)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Reconnect your site")
+            compose.onNodeWithText("Reconnect").performClick()
+            compose.onNodeWithText("Try demo").performScrollTo().performClick()
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performScrollTo().performClick()
+            waitFor("Media library")
+            compose.onNodeWithText("Media library").performClick()
+            waitFor("Add media")
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Add media")
+            compose.onNodeWithText("Unsaved diagram").assertDoesNotExist()
+            rejectPassword.set(false)
+            scenario.onActivity {
+                ViewModelProvider(it)[PostingViewModel::class]
+                    .connect("https://example.org", "test-user", "new-test-password")
+            }
+            waitFor("Unsaved diagram")
+        }
+    }
+
     private fun editMediaTitle() {
         waitFor("My Site")
         compose.onNodeWithText("Posts").performScrollTo().performClick()
