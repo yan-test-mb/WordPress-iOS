@@ -29,6 +29,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -165,6 +166,7 @@ private fun Traffic(
 ) {
     var retry by remember { mutableStateOf(0) }
     val range = period.range(source.today(), offset)
+    var selectedTime by key(range.period, range.start, metric) { rememberSaveable { mutableStateOf<String?>(null) } }
     val traffic = statsResult(onCredentialsRejected, source, range, refresh, retry) { source.traffic(range) }
     Column(
         Modifier.fillMaxWidth().padding(16.dp),
@@ -203,7 +205,11 @@ private fun Traffic(
                         }
                     }
                     val points = data.series[metric].orEmpty()
-                    if (points.isEmpty()) Text(stringResource(R.string.stats_no_breakdown)) else StatsChart(points, range)
+                    if (points.isEmpty()) {
+                        Text(stringResource(R.string.stats_no_breakdown))
+                    } else {
+                        StatsChart(points, range, selectedTime) { selectedTime = it }
+                    }
                 }
             }
         }
@@ -269,8 +275,9 @@ private fun Insights(source: StatsSource, refresh: Int, onCredentialsRejected: (
 }
 
 @Composable
-private fun StatsChart(points: List<StatsPoint>, range: StatsRange) {
-    var selection by remember(points) { mutableStateOf(points.lastIndex) }
+private fun StatsChart(points: List<StatsPoint>, range: StatsRange, selectedTime: String?, select: (String) -> Unit) {
+    val selection = points.indexOfFirst { it.time.toString() == selectedTime }.takeIf { it >= 0 } ?: points.lastIndex
+    val onTouchSelect by rememberUpdatedState(select)
     val selected = points[selection]
     val scale = points.maxOf(StatsPoint::value).coerceAtLeast(1).toFloat()
     val barColor = MaterialTheme.colorScheme.primary
@@ -278,7 +285,8 @@ private fun StatsChart(points: List<StatsPoint>, range: StatsRange) {
     Canvas(
         Modifier.fillMaxWidth().height(128.dp).pointerInput(points) {
             detectTapGestures {
-                selection = (it.x * points.size / size.width).toInt().coerceIn(points.indices)
+                val index = (it.x * points.size / size.width).toInt().coerceIn(points.indices)
+                onTouchSelect(points[index].time.toString())
             }
         },
     ) {
@@ -308,13 +316,13 @@ private fun StatsChart(points: List<StatsPoint>, range: StatsRange) {
             customActions = buildList {
                 if (selection > 0) {
                     add(CustomAccessibilityAction(previousPoint) {
-                        selection--
+                        select(points[selection - 1].time.toString())
                         true
                     })
                 }
                 if (selection < points.lastIndex) {
                     add(CustomAccessibilityAction(nextPoint) {
-                        selection++
+                        select(points[selection + 1].time.toString())
                         true
                     })
                 }

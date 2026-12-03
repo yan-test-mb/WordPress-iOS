@@ -1,5 +1,6 @@
 package org.wordpress.android.port
 
+import android.os.Bundle
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,9 +42,32 @@ internal class NotificationsViewModel(
     private var repository: Notifications? = null
     private var loadGeneration = 0
     private var resyncAfterModeration = false
+    private var inboxRestored = false
+    private var restoredFilter: NotificationFilter? = null
+
+    var isOpen by mutableStateOf(false)
 
     var state by mutableStateOf(NotificationsState())
         private set
+
+    fun saveInboxState(): Bundle = Bundle().apply {
+        putBoolean("open", isOpen)
+        putString("filter", (restoredFilter ?: state.filter).name)
+        putBundle("demoReadOverrides", Bundle().apply {
+            demo.readOverrides.forEach { (id, read) -> putBoolean(id, read) }
+        })
+    }
+
+    fun restoreInboxState(saved: Bundle?) {
+        if (inboxRestored) return
+        inboxRestored = true
+        if (saved == null) return
+        isOpen = saved.getBoolean("open")
+        restoredFilter = NotificationFilter.entries.firstOrNull { it.name == saved.getString("filter") }
+        saved.getBundle("demoReadOverrides")?.let { overrides ->
+            demo.readOverrides = overrides.keySet().associateWith { overrides.getBoolean(it) }
+        }
+    }
 
     fun enter(isDemo: Boolean, accessToken: (() -> String)?, selectedId: String? = null) {
         val source = when {
@@ -56,8 +80,13 @@ internal class NotificationsViewModel(
             loadGeneration++
             repository = source
             resyncAfterModeration = false
-            state = NotificationsState(available = source != null, selectedId = selectedId)
+            state = NotificationsState(
+                available = source != null,
+                filter = restoredFilter ?: NotificationFilter.All,
+                selectedId = selectedId,
+            )
         }
+        restoredFilter = null
         refresh()
     }
 
@@ -65,6 +94,7 @@ internal class NotificationsViewModel(
         loadGeneration++
         repository = null
         resyncAfterModeration = false
+        restoredFilter = null
         state = NotificationsState()
     }
 

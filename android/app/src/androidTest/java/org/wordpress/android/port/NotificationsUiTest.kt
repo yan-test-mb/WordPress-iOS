@@ -96,6 +96,46 @@ class NotificationsUiTest {
     }
 
     @Test
+    fun restoringWithAFreshViewModelKeepsTheInboxFilter() {
+        openDemoInbox()
+        val comments = compose.onNode(hasText("Comments") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+        comments.performClick().assertIsSelected()
+
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { it.viewModelStore.clear() }
+        scenario.recreate()
+
+        compose.waitUntil("filtered inbox reloads", 5_000) {
+            compose.onAllNodes(hasText("Reyansh Pawar commented on My Top 10 Pastry Recipes"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        comments.assertIsSelected()
+        compose.onNodeWithText("Reyansh Pawar commented on My Top 10 Pastry Recipes").assertIsDisplayed()
+    }
+
+    @Test
+    fun restoringWithAFreshViewModelKeepsDemoReadStatus() {
+        val subject = "Amechie Ajimobi and 5 others liked your post My Top 10 Pastry Recipes"
+        openDemoNotification(subject)
+        compose.onNodeWithText("Mark as unread").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Back to notifications").performClick()
+
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { it.viewModelStore.clear() }
+        scenario.recreate()
+
+        val markUnread = SemanticsMatcher("has Mark Unread action") {
+            it.config.getOrElse(SemanticsActions.CustomActions) { emptyList() }.any { action ->
+                action.label == "Mark Unread"
+            }
+        }
+        compose.waitUntil("inbox reloads", 5_000) {
+            compose.onAllNodes(hasText(subject)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasText(subject) and markUnread).assertIsDisplayed()
+    }
+
+    @Test
     fun typingAnotherReplyDismissesThePreviousConfirmation() {
         val subject = "Reyansh Pawar commented on My Top 10 Pastry Recipes"
         openDemoNotification(subject)
