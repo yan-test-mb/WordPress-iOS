@@ -75,6 +75,7 @@ import org.wordpress.android.port.PostEditDraft
 import org.wordpress.android.port.PostOrganization
 import org.wordpress.android.port.PostSaveOptions
 import org.wordpress.android.port.R
+import org.wordpress.android.port.SelfHostedDraftOwner
 import org.wordpress.android.port.displayCount
 import org.wordpress.android.port.mediaUpload
 import org.wordpress.android.port.postEditDraftSaver
@@ -93,6 +94,7 @@ internal fun BlockEditorScreen(
     initialTitle: String = post?.title.orEmpty(),
     initialBody: String = post?.body.orEmpty(),
     draftPostId: Long? = post?.id,
+    draftOwner: SelfHostedDraftOwner? = null,
     rebaseRestoredDraft: Boolean = false,
 ) {
     val scheduleZone = siteTimeZone ?: post?.siteDateOffset ?: ZoneId.systemDefault()
@@ -102,7 +104,7 @@ internal fun BlockEditorScreen(
     val choices = remember(organization) { PostChoiceCatalog(organization) }
 
     val baseline = PostEditDraft(title = initialTitle, body = initialBody, settings = initialSettings)
-    val saver = postEditDraftSaver(draftPostId, baseline.takeIf { rebaseRestoredDraft })
+    val saver = postEditDraftSaver(draftPostId, baseline.takeIf { rebaseRestoredDraft }, draftOwner)
     var draft by rememberSaveable(stateSaver = saver) {
         mutableStateOf(baseline)
     }

@@ -8,6 +8,32 @@ import org.wordpress.android.port.editor.PostSettingsDraft
 
 class PostEditDraftTest {
     @Test
+    fun restoresScopedDraftOnlyForTheSameSiteAndAccount() {
+        val owner = SelfHostedDraftOwner("https://example.org/", "Editor", 1L)
+        val baseline = PostEditDraft("Queued title", "Queued body")
+        val draft = baseline.copy(body = "Unsaved body")
+        val saver = postEditDraftSaver(7L, baseline, owner)
+        val saved = checkNotNull(with(saver) { SaverScope { true }.save(draft) })
+
+        assertEquals(draft, postEditDraftSaver(7L, baseline, owner.copy(username = "Renamed")).restore(saved))
+        assertEquals(draft, postEditDraftSaver(7L, baseline, owner.copy(username = "editor", userId = null)).restore(saved))
+        assertNull(postEditDraftSaver(7L, baseline, owner.copy(userId = 2L)).restore(saved))
+        assertNull(postEditDraftSaver(7L, baseline, owner.copy(username = "AnotherEditor", userId = null)).restore(saved))
+        assertNull(postEditDraftSaver(7L, baseline, owner.copy(siteId = "https://example.net/")).restore(saved))
+        assertNull(postEditDraftSaver(7L, baseline).restore(saved))
+    }
+
+    @Test
+    fun rejectsAnUnscopedDraftWhenRestoringForAnAccount() {
+        val draft = PostEditDraft("Changed title", "Changed content")
+        val saver = postEditDraftSaver(7L)
+        val saved = checkNotNull(with(saver) { SaverScope { true }.save(draft) })
+
+        val owner = SelfHostedDraftOwner("https://example.org/", "editor", 1L)
+        assertNull(postEditDraftSaver(7L, owner = owner).restore(saved))
+    }
+
+    @Test
     fun keepsServerVisibilityWhenRestoringPrivateWouldConflictWithItsNewPassword() {
         val baseline = PostEditDraft("Queued title", "Queued body")
         val draft = baseline.copy(

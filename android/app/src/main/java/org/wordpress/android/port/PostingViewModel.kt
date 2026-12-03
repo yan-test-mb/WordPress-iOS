@@ -83,21 +83,19 @@ data class PostingState(
 }
 
 internal data class SelfHostedPostDraftLocation(
-    val siteId: String,
-    val username: String,
-    val userId: Long?,
+    val owner: SelfHostedDraftOwner,
     val token: String?,
     val typeSlug: String?,
     val filter: CustomPostFilter,
     val queuedEditorId: Long? = null,
 ) {
-    fun belongsTo(session: SiteSession?): Boolean {
-        val posts = session?.posts as? WordPressPosts ?: return false
-        val signedInUsername = posts.selfHostedUsername ?: return false
-        if (session.summary.id != siteId) return false
-        return if (userId != null && posts.userId != null) userId == posts.userId
-        else username.equals(signedInUsername, ignoreCase = true)
-    }
+    fun belongsTo(session: SiteSession?): Boolean = session?.selfHostedDraftOwner()?.matches(owner) == true
+}
+
+private fun SiteSession.selfHostedDraftOwner(): SelfHostedDraftOwner? {
+    val posts = posts as? WordPressPosts ?: return null
+    val username = posts.selfHostedUsername ?: return null
+    return SelfHostedDraftOwner(summary.id, username, posts.userId)
 }
 
 internal fun defaultNetworkValidation(connectivity: ConnectivityManager): Boolean =
@@ -127,6 +125,7 @@ class PostingViewModel internal constructor(
     private val wordPressComSession = WordPressComSessionStore(application)
     private val sessions = SiteSessions()
     private val activeSession get() = sessions[state.site?.id]
+    internal val selfHostedDraftOwner get() = activeSession?.selfHostedDraftOwner()
     internal val customAuthorUserId: Long?
         get() = state.customPostType?.takeIf { it.supports("author") }
             ?.let { (activeSession?.posts as? WordPressPosts)?.userId }
@@ -268,14 +267,13 @@ class PostingViewModel internal constructor(
         val siteId = state.site?.id
         val type = state.customPostType?.slug
         val token = state.selfHostedPostDraftToken
-        val posts = activeSession?.posts as? WordPressPosts
-        val username = posts?.selfHostedUsername
+        val owner = selfHostedDraftOwner
         val editorId = state.queuedDraftEditorId
         if (state.screen == Screen.Edit && (state.current == null && token != null || editorId != null) &&
-            siteId != null && username != null
+            owner != null
         ) {
             return SelfHostedPostDraftLocation(
-                siteId, username, posts.userId, token, type, state.customPostFilter, editorId,
+                owner, token, type, state.customPostFilter, editorId,
             )
         }
         return pendingSelfHostedPostDraft?.takeIf {
@@ -719,7 +717,7 @@ class PostingViewModel internal constructor(
         if (state.busy) return
         if (state.site?.wordpressComId != null) return
         val id = state.site?.id ?: return
-        if (pendingSelfHostedPostDraft?.siteId == id) pendingSelfHostedPostDraft = null
+        if (pendingSelfHostedPostDraft?.owner?.siteId == id) pendingSelfHostedPostDraft = null
         if (pendingMediaDetail?.siteId == id) pendingMediaDetail = null
         if (id == savedSelfHostedId) {
             work(load = selfHostedSession::clear) {

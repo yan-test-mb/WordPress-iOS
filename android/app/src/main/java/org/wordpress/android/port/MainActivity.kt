@@ -168,7 +168,8 @@ class MainActivity : ComponentActivity() {
                 val editorId = fields.getOrNull(6)?.toLongOrNull()
                 if (token.isEmpty() && (editorId == null || editorId <= 0)) return@let null
                 SelfHostedPostDraftLocation(
-                    site, username, fields.getOrNull(5)?.toLongOrNull(), token.ifEmpty { null }, type.ifEmpty { null },
+                    SelfHostedDraftOwner(site, username, fields.getOrNull(5)?.toLongOrNull()),
+                    token.ifEmpty { null }, type.ifEmpty { null },
                     CustomPostFilter.valueOf(filter), editorId,
                 )
             }
@@ -250,8 +251,8 @@ class MainActivity : ComponentActivity() {
             outState.putStringArrayList(
                 CUSTOM_POST_DRAFT,
                 arrayListOf(
-                    draft.siteId, draft.username, draft.token.orEmpty(), draft.typeSlug.orEmpty(), draft.filter.name,
-                    draft.userId?.toString().orEmpty(), draft.queuedEditorId?.toString().orEmpty(),
+                    draft.owner.siteId, draft.owner.username, draft.token.orEmpty(), draft.typeSlug.orEmpty(), draft.filter.name,
+                    draft.owner.userId?.toString().orEmpty(), draft.queuedEditorId?.toString().orEmpty(),
                 ),
             )
         }
@@ -491,8 +492,11 @@ internal fun WordPressApp(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
+                    val draftOwner = posting.selfHostedDraftOwner
                     val draftKey = if (state.screen == Screen.Edit) {
-                        state.selfHostedPostDraftToken ?: state.queuedDraftEditorId?.let { state.site?.id to it }
+                        state.selfHostedPostDraftToken ?: draftOwner?.let { owner ->
+                            state.queuedDraftEditorId?.let { Triple(owner.siteId, owner.userId ?: owner.username.lowercase(), it) }
+                        }
                     } else null
                     key(draftKey ?: state.connectionId) {
                         when (state.screen) {
@@ -525,6 +529,7 @@ internal fun WordPressApp(
                                 BlockEditorScreen(
                                     post = state.current,
                                     draftPostId = state.queuedDraftEditorId ?: state.current?.id,
+                                    draftOwner = draftOwner,
                                     rebaseRestoredDraft = state.queuedDraftEditorId != null,
                                     siteTimeZone = state.site?.timeZone,
                                     busy = state.busy,
