@@ -3,7 +3,9 @@ package org.wordpress.android.port
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -13,6 +15,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -46,6 +52,9 @@ class OfflinePostingUiTest {
         click("Back to posts")
         node("Offline changes").assertIsDisplayed()
         screenshot("02-offline-list")
+        click("My Site")
+        click("Me")
+        click("Disconnect site")
         click("Disconnect")
         compose.activityRule.scenario.onActivity { it.viewModelStore.clear() }
         compose.activityRule.scenario.recreate()
@@ -60,7 +69,12 @@ class OfflinePostingUiTest {
     }
 
     @Test
-    fun returningConnectivityUploadsPendingChangesWithoutRefresh() {
+    fun returningConnectivityUploadsPendingChangesWithoutRefresh() = verifyReturningConnectivity(fromDashboard = false)
+
+    @Test
+    fun returningConnectivityUploadsPendingChangesFromMySite() = verifyReturningConnectivity(fromDashboard = true)
+
+    private fun verifyReturningConnectivity(fromDashboard: Boolean) {
         val device = UiDevice.getInstance(instrumentation)
         val connectivity = checkNotNull(instrumentation.targetContext.getSystemService(ConnectivityManager::class.java))
         try {
@@ -70,9 +84,14 @@ class OfflinePostingUiTest {
             saveOffline()
             click("Back to posts")
             node("Offline changes").assertIsDisplayed()
+            if (fromDashboard) {
+                click("My Site")
+                node("Posts").assertIsDisplayed()
+            }
             posts.offline = false
             device.executeShellCommand("svc wifi enable")
             compose.waitUntil(25_000) { posts.server.body == localBody }
+            if (fromDashboard) node("Posts").assertIsDisplayed()
             node("Offline changes").assertDoesNotExist()
         } finally {
             device.executeShellCommand("svc wifi enable")
@@ -175,6 +194,8 @@ class OfflinePostingUiTest {
         compose.activityRule.scenario.onActivity { activity ->
             ViewModelProvider(activity)[PostingViewModel::class.java].connect { posts to "Sample site" }
         }
+        waitFor("My Site")
+        click("Posts")
         waitFor("New post")
     }
 
@@ -183,11 +204,13 @@ class OfflinePostingUiTest {
         waitFor("Edit post")
         click("Edit post")
         compose.onNode(hasSetTextAction() and hasText("Title")).performTextReplacement(localTitle)
+        hideKeyboard()
         click("More")
         click("Code Editor")
         compose.onNode(hasSetTextAction() and hasText("Content")).performScrollTo().performTextReplacement(localBody)
         posts.offline = true
-        node("Save draft").performScrollTo().performClick()
+        hideKeyboard()
+        node("Save draft").performScrollTo().assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
         waitFor("Offline changes")
         node(localTitle).assertIsDisplayed()
         node(localBody).assertIsDisplayed()
@@ -212,6 +235,16 @@ class OfflinePostingUiTest {
 
     private fun click(text: String) {
         node(text).performClick()
+    }
+
+    private fun hideKeyboard() {
+        val ime = WindowInsetsCompat.Type.ime()
+        compose.activityRule.scenario.onActivity { activity ->
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(ime)
+        }
+        compose.waitUntil(5_000) {
+            ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.isVisible(ime) == false
+        }
     }
 
     private fun waitFor(text: String) {

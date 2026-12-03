@@ -12,8 +12,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 
-data class WordPressComSite(val id: Long, val name: String, val address: String, val canEditPosts: Boolean)
-
 internal class WordPressComOAuth(
     private val clientId: String,
     private val clientSecret: String,
@@ -66,7 +64,7 @@ internal class WordPressComOAuth(
         }
     }
 
-    fun sites(token: String): List<WordPressComSite> {
+    fun sites(token: String): List<SiteSummary> {
         val request = Request.Builder()
             .url(api.resolve("/rest/v1.1/me/sites?site_visibility=all&site_activity=active")!!)
             .header("Authorization", "Bearer $token")
@@ -77,7 +75,7 @@ internal class WordPressComOAuth(
                 val item = sites.getJSONObject(index)
                 if (item.optBoolean("is_deleted") || item.optInt("is_deleted") != 0) continue
                 val address = item.getString("URL")
-                add(WordPressComSite(
+                add(SiteSummary.wordpressCom(
                     item.getLong("ID"),
                     item.optString("name").ifBlank { address },
                     address,
@@ -95,7 +93,7 @@ internal class WordPressComOAuth(
         return execute(request).getLong("ID")
     }
 
-    fun posts(site: WordPressComSite, token: String, userId: Long? = null): WordPressPosts =
+    fun posts(site: SiteSummary, token: String, userId: Long? = null): WordPressPosts =
         WordPressPosts.forWordPressCom(site, token, http, userId)
 
     fun stats(siteId: Long, token: String): StatsSource =

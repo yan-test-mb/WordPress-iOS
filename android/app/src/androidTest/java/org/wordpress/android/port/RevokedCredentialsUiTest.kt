@@ -35,15 +35,31 @@ class RevokedCredentialsUiTest {
     private val selfHostedSession get() = SelfHostedSessionStore(compose.activity.application)
     private val revoked = AtomicBoolean()
     private val offline = AtomicBoolean()
+    private val canListAllPosts = AtomicBoolean()
     private val transport = OkHttpClient.Builder().addInterceptor { chain ->
         if (offline.get()) throw IOException("Test connection is offline")
         val request = chain.request()
         val oldPassword = request.header("Authorization") == Credentials.basic("writer", "oldpassword")
+        val subscriber = request.header("Authorization") == Credentials.basic("subscriber", "test-password")
         val rejected = revoked.get() && oldPassword
         val scheduled = request.url.queryParameter("status") == "future"
         val (status, body) = when (request.url.encodedPath) {
-            "/wp-json/wp/v2/users/me" -> 200 to """{"id":1}"""
-            "/wp-json/wp/v2/posts" -> if (rejected) {
+            "/wp-json/wp/v2/users/me" -> if (request.method == "POST") {
+                400 to """{"code":"rest_invalid_param","message":"Invalid parameter(s): email","data":{"params":{"email":"Invalid email address."}}}"""
+            } else 200 to if (subscriber) {
+                """{"id":1,"username":"subscriber","name":"Subscriber","email":"subscriber@example.org","capabilities":{"read":true}}"""
+            } else """{"id":1}"""
+            "/wp-json/wp/v2/settings" -> if (subscriber) 403 to "{}" else 200 to """{"title":"Self-hosted site"}"""
+            "/wp-json/" -> 200 to """{"name":"Self-hosted site"}"""
+            "/wp-json/wp/v2/posts" -> if (subscriber) {
+                if (request.url.queryParameter("status") == "publish") {
+                    200 to """[{"id":1,"status":"publish","title":{"rendered":"Published post"},"content":{"rendered":"Hello"}}]"""
+                } else if (canListAllPosts.get()) {
+                    200 to """[{"id":2,"status":"draft","title":{"rendered":"Draft post"},"content":{"rendered":"Hello"}}]"""
+                } else {
+                    400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":403}}}}}"""
+                }
+            } else if (rejected) {
                 400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
             } else if (scheduled) {
                 200 to "[]"
@@ -60,6 +76,49 @@ class RevokedCredentialsUiTest {
 
     @After
     fun clearSelfHostedSession() = selfHostedSession.clear()
+
+    @Test
+    fun subscriberCanConnectAndOpenAccountSettingsWithoutPermissionToListAllPosts() {
+        setUpSelfHostedApp()
+        connect("test-password", username = "subscriber")
+        waitFor("My Site")
+        compose.onNodeWithText("Me").performClick()
+        compose.onNodeWithText("Account settings").performClick()
+        waitFor("Display name")
+        compose.onNodeWithText("subscriber@example.org").assertIsDisplayed()
+    }
+
+    @Test
+    fun accountSaveShowsWordPressEmailErrorAndClearsItOnEdit() {
+        setUpSelfHostedApp()
+        connect("test-password", username = "subscriber")
+        waitFor("My Site")
+        compose.onNodeWithText("Me").performClick()
+        compose.onNodeWithText("Account settings").performClick()
+        waitFor("Display name")
+        field("Email address").performTextReplacement("not-an-email")
+        val save = compose.onNodeWithText("Save changes")
+        save.performScrollTo().performClick()
+
+        waitFor("Invalid email address.")
+        compose.onNodeWithText("Invalid email address.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("WordPress couldn't complete the request (HTTP 400).").assertDoesNotExist()
+        field("Email address").performTextReplacement("corrected@example.org")
+        compose.onNodeWithText("Invalid email address.").assertDoesNotExist()
+    }
+
+    @Test
+    fun postListingPermissionIsReevaluatedOnRefreshEvenWithoutEditPostsInCapabilities() {
+        setUpSelfHostedApp()
+        connect("test-password", username = "subscriber")
+        openPosts()
+        waitFor("Published post")
+        compose.onNodeWithText("New post").assertDoesNotExist()
+        canListAllPosts.set(true)
+        compose.onNodeWithText("Refresh").performClick()
+        waitFor("Draft post")
+        compose.onNodeWithText("New post").assertIsDisplayed()
+    }
 
     @Test
     fun selfHostedSignInShowsDistinctFailuresAndClearsTheOldError() {
@@ -131,8 +190,8 @@ class RevokedCredentialsUiTest {
     @Test
     fun refreshAfterRevocationShowsReconnectAndAcceptsAReplacementPassword() {
         setUpSelfHostedApp()
-
         connect("oldpassword")
+        openPosts()
         waitFor("Cached post")
         check(selfHostedSession.hasCredentials())
         revoked.set(true)
@@ -148,6 +207,7 @@ class RevokedCredentialsUiTest {
         compose.onNodeWithText("Connect your site").assertIsDisplayed()
         compose.onNodeWithText("Connect").performScrollTo().assertIsNotEnabled()
         connect("newpassword")
+        openPosts()
         waitFor("Fresh post")
         check(selfHostedSession.hasCredentials())
         compose.onNodeWithText("Reconnect").assertDoesNotExist()
@@ -157,6 +217,7 @@ class RevokedCredentialsUiTest {
     fun paginationKeepsPostsOnNetworkFailureButShowsReconnectOnRevocation() {
         setUpSelfHostedApp()
         connect("oldpassword")
+        openPosts()
         waitFor("Cached post")
 
         val loadMore = compose.onNodeWithText("Load more posts")
@@ -205,20 +266,45 @@ class RevokedCredentialsUiTest {
         reconnectAfterOAuthRevocation(fromStats = true)
     }
 
-    private fun reconnectAfterOAuthRevocation(fromStats: Boolean) {
+    @Test
+    fun rejectedSiteRefreshCanReturnToAConnectedSelfHostedSite() {
+        reconnectAfterOAuthRevocation(fromStats = false, refreshFromMySites = true)
+    }
+
+    @Test
+    fun oauthCallbackOnColdStartCompletesWithASavedSelfHostedSite() {
+        reconnectAfterOAuthRevocation(fromStats = false, coldStart = true)
+    }
+
+    private fun reconnectAfterOAuthRevocation(
+        fromStats: Boolean,
+        refreshFromMySites: Boolean = false,
+        coldStart: Boolean = false,
+        retryOfflineDraft: Boolean = false,
+    ) {
         val activity = compose.activity
         val session = WordPressComSessionStore(activity)
         val redirectUri = "https://example.org/oauth2-callback"
+        val draftOffline = AtomicBoolean(retryOfflineDraft)
+        val offlinePrefs = activity.getSharedPreferences("offline-post-edits", 0)
+        val offlineKey = "wordpress.com:7:user:99"
         val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val oldToken = request.header("Authorization") == "Bearer old-token"
             val (status, body) = when (request.url.encodedPath) {
                 "/oauth2/token" -> 200 to if (revoked.get()) """{"access_token":"new-token"}"""
                     else """{"access_token":"old-token"}"""
-                "/rest/v1.1/me/sites" -> 200 to
+                "/wp-json/wp/v2/users/me" -> 200 to """{"id":1}"""
+                "/wp-json/wp/v2/settings" -> 200 to """{"title":"Self-hosted site"}"""
+                "/wp-json/wp/v2/posts" -> 200 to
+                    """[{"id":1,"status":"publish","title":{"rendered":"Self-hosted post"},"content":{"rendered":"Hello"}}]"""
+                "/rest/v1.1/me/sites" -> if (revoked.get() && oldToken) 401 to """{"error":"invalid_token"}""" else 200 to
                     """{"sites":[{"ID":7,"name":"OAuth site","URL":"https://example.org","capabilities":{"edit_posts":true}}]}"""
-                "/rest/v1.1/me" -> 200 to """{"ID":1}"""
-                "/wp/v2/sites/7/posts" -> if (revoked.get() && oldToken) {
+                "/rest/v1.1/me" -> 200 to if (retryOfflineDraft) """{"ID":99}""" else """{"ID":1}"""
+                "/wp/v2/sites/7/posts" -> if (request.method == "POST" && retryOfflineDraft) {
+                    if (draftOffline.get()) throw IOException("Test connection is offline")
+                    201 to """{"id":9,"status":"draft","title":{"raw":"Pending draft","rendered":"Pending draft"},"content":{"raw":"Offline body","rendered":"Offline body"}}"""
+                } else if (revoked.get() && oldToken) {
                     400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":401}}}}}"""
                 } else if (request.url.queryParameter("status") == "future") {
                     200 to "[]"
@@ -240,16 +326,29 @@ class RevokedCredentialsUiTest {
         }.build()
         session.clearToken()
         session.clearPending()
+        if (retryOfflineDraft) check(offlinePrefs.edit().remove(offlineKey).commit())
         try {
+            if (coldStart) {
+                selfHostedSession.save(SelfHostedCredentials("https://127.0.0.1:1/wp-json/", "test-user", "test-password"))
+                session.startSignIn("pending-state")
+            }
             val factory = viewModelFactory {
                 initializer {
-                    PostingViewModel(activity.application, WordPressComOAuth("test-id", "test-secret", redirectUri, transport))
+                    PostingViewModel(activity.application, WordPressComOAuth("test-id", "test-secret", redirectUri, transport)) {
+                        site, username, password -> WordPressPosts.connect(site, username, password, transport)
+                    }
                 }
             }
             val posting = compose.runOnUiThread { ViewModelProvider(activity, factory)[PostingViewModel::class] }
             var authorization: HttpUrl? = null
             val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
             val reader = ViewModelProvider(activity)[ReaderViewModel::class]
+            if (coldStart) {
+                compose.runOnUiThread {
+                    posting.finishWordPressCom("$redirectUri?code=test-code&state=pending-state")
+                    posting.restoreSavedConnections()
+                }
+            }
             compose.setContent { WordPressApp(posting, reader, notifications) { authorization = posting.startWordPressCom() } }
             fun finishSignIn() = compose.runOnIdle {
                 val state = checkNotNull(authorization?.queryParameter("state"))
@@ -257,11 +356,61 @@ class RevokedCredentialsUiTest {
                 posting.finishWordPressCom("$redirectUri?code=test-code&state=$state")
             }
 
-            compose.onNodeWithText("Sign in to WordPress.com").performClick()
-            finishSignIn()
+            if (refreshFromMySites) {
+                connect("localpassword")
+                waitFor("Switch site")
+                compose.onNodeWithText("Switch site").performClick()
+                compose.onNodeWithText("Add a site").performClick()
+            }
+            if (!coldStart) {
+                compose.onNodeWithText("Sign in to WordPress.com").performClick()
+                finishSignIn()
+            }
             waitFor("OAuth site")
+            if (coldStart) {
+                waitFor("127.0.0.1")
+                check(session.hasToken())
+                return
+            }
+            if (refreshFromMySites) {
+                revoked.set(true)
+                compose.onNodeWithText("Refresh WordPress.com sites").performClick()
+                waitFor("Reconnect your site")
+                check(!session.hasToken())
+                compose.onNodeWithText("Back").performClick()
+                compose.onNodeWithText("My Sites").assertIsDisplayed()
+                compose.onNodeWithText("OAuth site").assertDoesNotExist()
+                compose.onNodeWithText("Self-hosted site").performClick()
+                openPosts()
+                waitFor("Self-hosted post")
+                return
+            }
             compose.onNodeWithText("OAuth site").performClick()
+            openPosts()
             waitFor("Cached OAuth post")
+            if (retryOfflineDraft) {
+                compose.onNodeWithText("New post").performClick()
+                compose.runOnIdle { posting.save("Pending draft", "Offline body") }
+                waitFor("Offline changes")
+                compose.onNodeWithText("Back to posts").performClick()
+                compose.onNodeWithText("Switch site").performClick()
+                compose.onNodeWithText("Refresh WordPress.com sites").performClick()
+                compose.waitUntil(5_000) { !posting.state.busy }
+                compose.onNodeWithText("Back").performClick()
+                waitFor("Pending draft")
+                draftOffline.set(false)
+                compose.onNodeWithContentDescription("More options for Pending draft").performClick()
+                compose.onNodeWithText("Retry").performClick()
+                compose.waitUntil(5_000) {
+                    compose.onAllNodesWithText("Offline changes").fetchSemanticsNodes().isEmpty()
+                }
+                compose.onNodeWithText("Pending draft").assertIsDisplayed()
+                return
+            }
+            compose.onNodeWithText("Switch site").performClick()
+            compose.onNodeWithText("My Sites").assertIsDisplayed()
+            compose.onNodeWithText("Back").performClick()
+            compose.onNodeWithText("Cached OAuth post").assertIsDisplayed()
             if (fromStats) {
                 compose.onNodeWithText("Stats").performClick()
                 waitFor("These stats aren’t available with this account or site plan.")
@@ -279,21 +428,33 @@ class RevokedCredentialsUiTest {
             finishSignIn()
             waitFor("OAuth site")
             compose.onNodeWithText("OAuth site").performClick()
+            openPosts()
             waitFor("Fresh OAuth post")
         } finally {
+            if (retryOfflineDraft) check(offlinePrefs.edit().remove(offlineKey).commit())
             session.clearToken()
             session.clearPending()
         }
     }
 
-    private fun connect(password: String) {
+    @Test
+    fun wordpressComOfflineDraftCanRetryAfterRefreshingMySites() {
+        reconnectAfterOAuthRevocation(fromStats = false, retryOfflineDraft = true)
+    }
+
+    private fun connect(password: String, username: String = "writer") {
         field("Site address").performTextReplacement("https://example.org")
-        field("Username").performTextReplacement("writer")
+        field("Username").performTextReplacement(username)
         field("Application password").performTextReplacement(password)
         compose.onNodeWithText("Connect").performScrollTo().performClick()
     }
 
     private fun field(label: String) = compose.onNode(hasSetTextAction() and hasText(label)).performScrollTo()
+
+    private fun openPosts() {
+        waitFor("Posts")
+        compose.onNodeWithText("Posts").performClick()
+    }
 
     private fun waitFor(text: String) {
         compose.waitUntil("exactly one node with text \"$text\"", 5_000) {
