@@ -47,6 +47,20 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         update = { enter(demo, "Demo site", it, true) },
     )
 
+    fun restoreDemo(screen: Screen, postId: Long?) {
+        if (repository != null || screen == Screen.Connect) return
+        work(
+            load = { demo.list(1) },
+            update = { page ->
+                enter(demo, "Demo site", page, true)
+                val post = page.posts.firstOrNull { it.id == postId }
+                if (post != null || screen == Screen.Edit && postId == null) {
+                    state = state.copy(screen = screen, current = post)
+                }
+            },
+        )
+    }
+
     private fun enter(posts: Posts, label: String, firstPage: PostPage, demo: Boolean) {
         repository = posts
         state = PostingState(
