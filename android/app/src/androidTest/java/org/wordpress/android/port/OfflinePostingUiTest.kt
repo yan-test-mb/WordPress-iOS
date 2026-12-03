@@ -75,7 +75,7 @@ class OfflinePostingUiTest {
     @Test
     fun returningConnectivityUploadsPendingChangesFromMySite() = verifyReturningConnectivity(fromDashboard = true)
 
-    private fun verifyReturningConnectivity(fromDashboard: Boolean) = withNetworkDisabled { device ->
+    private fun verifyReturningConnectivity(fromDashboard: Boolean) = withNetworkDisabled { reconnect ->
         saveOffline()
         click("Back to posts")
         node("Offline changes").assertIsDisplayed()
@@ -84,28 +84,28 @@ class OfflinePostingUiTest {
             node("Posts").assertIsDisplayed()
         }
         posts.offline = false
-        device.executeShellCommand("svc wifi enable")
+        reconnect()
         compose.waitUntil(25_000) { posts.server.body == localBody }
         if (fromDashboard) node("Posts").assertIsDisplayed()
         node("Offline changes").assertDoesNotExist()
     }
 
     @Test
-    fun reconnectMarksConflictWithoutOpeningResolver() = withNetworkDisabled { device ->
+    fun reconnectMarksConflictWithoutOpeningResolver() = withNetworkDisabled { reconnect ->
         saveOffline()
         click("Back to posts")
         reconnectWithRemoteChanges()
-        device.executeShellCommand("svc wifi enable")
+        reconnect()
         assertConflictInList()
         screenshot("10-reconnected-conflict-row")
     }
 
     @Test
-    fun reconnectFromPreviewDoesNotOpenResolver() = withNetworkDisabled { device ->
+    fun reconnectFromPreviewDoesNotOpenResolver() = withNetworkDisabled { reconnect ->
         saveOffline()
         val posting = compose.runOnIdle { ViewModelProvider(compose.activity)[PostingViewModel::class.java] }
         reconnectWithRemoteChanges()
-        device.executeShellCommand("svc wifi enable")
+        reconnect()
         compose.waitUntil(25_000) { posting.state.postConflicts.isNotEmpty() && !posting.state.busy }
         node("Back to posts").assertIsDisplayed()
         node("Resolve Conflict").assertDoesNotExist()
@@ -113,21 +113,24 @@ class OfflinePostingUiTest {
         assertConflictInList()
     }
 
-    private fun withNetworkDisabled(block: (UiDevice) -> Unit) {
+    private fun withNetworkDisabled(block: (reconnect: () -> Unit) -> Unit) {
         val device = UiDevice.getInstance(instrumentation)
         val connectivity = checkNotNull(instrumentation.targetContext.getSystemService(ConnectivityManager::class.java))
+        fun reconnect() {
+            device.executeShellCommand("svc wifi enable")
+            device.executeShellCommand("svc data enable")
+            compose.waitUntil("default network is validated", 25_000) {
+                connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+                    ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+            }
+        }
         try {
             device.executeShellCommand("svc data disable")
             device.executeShellCommand("svc wifi disable")
             compose.waitUntil(15_000) { connectivity.activeNetwork == null }
-            block(device)
+            block(::reconnect)
         } finally {
-            device.executeShellCommand("svc wifi enable")
-            device.executeShellCommand("svc data enable")
-            compose.waitUntil(25_000) {
-                connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-                    ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-            }
+            reconnect()
         }
     }
 
