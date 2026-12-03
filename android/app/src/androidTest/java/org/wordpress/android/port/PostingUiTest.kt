@@ -28,10 +28,12 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -52,6 +54,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.swipeDown
 import org.json.JSONArray
@@ -627,6 +630,58 @@ class PostingUiTest {
     }
 
     @Test
+    fun scheduleTimeCanBeEditedInLandscapeOnANarrowScreenWithLargeText() {
+        val previousConfig = Configuration(compose.activity.resources.configuration)
+        val previousSize = device.executeShellCommand("wm size").lineSequence()
+            .firstOrNull { it.startsWith("Override size: ") }
+            ?.substringAfter(": ") ?: "reset"
+        val previousFontScale = device.executeShellCommand("settings get system font_scale").trim()
+        val previousOrientation = device.executeShellCommand("wm user-rotation").trim()
+        try {
+            openDemo()
+            click("New post")
+            click("Draft · Public")
+            node("Tomorrow 09:00").performScrollTo().performClick()
+            node("Choose date and time").performScrollTo().performClick()
+            click("Next")
+            waitFor("Select time")
+
+            device.executeShellCommand("wm user-rotation lock 1")
+            device.executeShellCommand("wm size 320dpx569dp")
+            device.executeShellCommand("settings put system font_scale 2.0")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                    config.screenHeightDp <= 320 && config.fontScale == 2f
+            }
+            val timeDialog = isDialog() and hasAnyDescendant(hasText("Select time"))
+            val scrollArea = compose.onNode(hasScrollAction() and hasAnyAncestor(timeDialog), useUnmergedTree = true)
+            val hour = compose.onNodeWithContentDescription("6 o'clock", useUnmergedTree = true)
+            repeat(3) {
+                scrollArea.performTouchInput {
+                    val x = right - 8f
+                    swipe(Offset(x, bottom - 5f), Offset(x, top + 5f))
+                }
+            }
+            hour.assertIsDisplayed().performTouchInput { click() }
+            node("Set date and time").assertIsDisplayed()
+        } finally {
+            device.executeShellCommand("wm size $previousSize")
+            device.executeShellCommand(
+                if (previousFontScale == "null") "settings delete system font_scale"
+                else "settings put system font_scale $previousFontScale",
+            )
+            device.executeShellCommand("wm user-rotation $previousOrientation")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp == previousConfig.screenWidthDp &&
+                    config.screenHeightDp == previousConfig.screenHeightDp &&
+                    config.fontScale == previousConfig.fontScale
+            }
+        }
+    }
+
+    @Test
     fun recreationKeepsUnappliedSchedulingSettings() {
         openDemo()
         click("New post")
@@ -937,6 +992,32 @@ class PostingUiTest {
         }
         waitFor("Third remote post")
         node("Hello, WordPress!").assertDoesNotExist()
+    }
+
+    @Test
+    fun searchHighlightsMatchingTermsInTitleAndExcerpt() {
+        check(instrumentation.targetContext.getSharedPreferences("demo", 0).edit().putString(
+            "posts",
+            """[{"id":1,"title":"Café &amp; bakery","body":"","status":"publish","excerpt":"<p>Visit the cafe bakery.</p>"}]""",
+        ).commit())
+        openDemo()
+        click("Search")
+        compose.onNode(hasSetTextAction()).performTextReplacement("CAFE BAKERY")
+        waitFor("Café & bakery")
+        hideKeyboard()
+        capturePostRegressionScreenshot("post-search-highlights")
+
+        fun highlightedWords(text: String): List<String> {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(text, useUnmergedTree = true)
+                .assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val rendered = layouts.single().layoutInput.text
+            return rendered.spanStyles.filter { it.item.background != androidx.compose.ui.graphics.Color.Unspecified }
+                .map { rendered.substring(it.start, it.end) }
+        }
+        assertEquals(listOf("Café", "bakery"), highlightedWords("Café & bakery"))
+        assertEquals(listOf("cafe bakery"), highlightedWords("Visit the cafe bakery."))
     }
 
     @Test
@@ -1345,6 +1426,13 @@ class PostingUiTest {
             throw AssertionError("Timed out waiting for \"$text\".\n${compose.onRoot().printToString(maxDepth = 4)}", failure)
         }
     }
+}
+
+internal fun capturePostRegressionScreenshot(name: String) {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    if (InstrumentationRegistry.getArguments().getString("capturePostRegressionScreenshots") != "true") return
+    val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+    check(UiDevice.getInstance(instrumentation).takeScreenshot(File(directory, "$name.png")))
 }
 
 internal fun captureSignInScreenshot(name: String) {

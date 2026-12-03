@@ -1,17 +1,25 @@
 package org.wordpress.android.port.editor
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -21,15 +29,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -52,27 +67,28 @@ private val ContentWidth = 645.dp
 @Composable
 fun EditorPreview(title: String, summary: String, html: String, onClose: () -> Unit) {
     var device by rememberSaveable { mutableStateOf(PreviewDevice.Mobile) }
+    val shortWindow = LocalConfiguration.current.screenHeightDp < 360
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column {
-                Column(Modifier.padding(16.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = if (shortWindow) 4.dp else 16.dp)) {
+                    if (shortWindow) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            PreviewTitle(title, Modifier.weight(1f), maxLines = 1)
+                            PreviewDeviceMenu(device) { device = it }
+                            TextButton(onClick = onClose) { Text("Dismiss") }
+                        }
+                    } else {
+                        PreviewTitle(title)
+                    }
                     Text(
-                        title.ifBlank { "(Untitled)" },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
+                        summary,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = if (shortWindow) 1 else Int.MAX_VALUE,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(summary, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                        PreviewDevice.entries.forEach { option ->
-                            SegmentedButton(
-                                selected = device == option,
-                                onClick = { device = option },
-                                shape = SegmentedButtonDefaults.itemShape(option.ordinal, PreviewDevice.entries.size),
-                            ) { Text(option.label) }
-                        }
-                    }
+                    if (!shortWindow) PreviewDevicePicker(device) { device = it }
                 }
                 HorizontalDivider()
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -95,9 +111,88 @@ fun EditorPreview(title: String, summary: String, html: String, onClose: () -> U
                         }
                     }
                 }
-                HorizontalDivider()
-                TextButton(onClick = onClose, modifier = Modifier.padding(8.dp).align(Alignment.End)) {
-                    Text("Dismiss")
+                if (!shortWindow) {
+                    HorizontalDivider()
+                    TextButton(onClick = onClose, modifier = Modifier.padding(8.dp).align(Alignment.End)) {
+                        Text("Dismiss")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewTitle(title: String, modifier: Modifier = Modifier, maxLines: Int = 2) {
+    Text(
+        title.ifBlank { "(Untitled)" },
+        modifier = modifier,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun PreviewDeviceMenu(device: PreviewDevice, selectDevice: (PreviewDevice) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { expanded = true }) { Text(device.label) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            PreviewDevice.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.label) },
+                    leadingIcon = { RadioButton(device == option, onClick = null) },
+                    onClick = {
+                        expanded = false
+                        selectDevice(option)
+                    },
+                    modifier = Modifier.semantics {
+                        role = Role.RadioButton
+                        selected = device == option
+                    },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PreviewDevicePicker(device: PreviewDevice, selectDevice: (PreviewDevice) -> Unit) {
+    val labelStyle = MaterialTheme.typography.labelLarge
+    val textMeasurer = rememberTextMeasurer()
+    val labels = PreviewDevice.entries
+    val minimumSegmentWidth = with(LocalDensity.current) {
+        labels.maxOf { textMeasurer.measure(it.label, style = labelStyle, maxLines = 1).size.width.toDp() } + 56.dp
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        if (maxWidth >= minimumSegmentWidth * labels.size) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                labels.forEach { option ->
+                    SegmentedButton(
+                        selected = device == option,
+                        onClick = { selectDevice(option) },
+                        shape = SegmentedButtonDefaults.itemShape(option.ordinal, labels.size),
+                    ) { Text(option.label) }
+                }
+            }
+        } else {
+            Column(Modifier.selectableGroup()) {
+                labels.forEach { option ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
+                            selected = device == option,
+                            onClick = { selectDevice(option) },
+                            role = Role.RadioButton,
+                        ).padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(device == option, onClick = null)
+                        Text(option.label, style = labelStyle)
+                    }
                 }
             }
         }
