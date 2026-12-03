@@ -451,7 +451,7 @@ private fun PostPreview(post: Post, back: () -> Unit, edit: () -> Unit) {
             )
         }
         HorizontalDivider()
-        Text(post.preview.asText().ifBlank { "This post has no content." }, style = MaterialTheme.typography.bodyLarge)
+        PostContent(post.preview)
     }
 }
 
