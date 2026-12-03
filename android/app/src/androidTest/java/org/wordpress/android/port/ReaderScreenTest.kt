@@ -2,6 +2,8 @@ package org.wordpress.android.port
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.view.ViewGroup
+import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
@@ -27,6 +29,10 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -48,6 +54,51 @@ class ReaderScreenTest {
     @After
     fun closeReader() {
         if (::reader.isInitialized) reader.viewModelScope.cancel()
+    }
+
+    @Test
+    fun backFromRelatedArticleKeepsTheParentScrollPosition() {
+        val article = """{"ID":1,"site_ID":2,"title":"Parent article","content":"<div style='height:4000px'>Long article</div>"}"""
+        val related = """{"ID":3,"site_ID":2,"title":"Related article","content":"Related body","excerpt":"Related excerpt"}"""
+        launchReader { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$article}]}"""
+                "/rest/v1.2/read/site/2/post/1/related" -> """{"posts":[$related]}"""
+                else -> """{"posts":[]}"""
+            }
+        }
+        waitFor("Parent article")
+        compose.onNodeWithText("Parent article").performClick()
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+
+        fun webView(group: ViewGroup): WebView? = (0 until group.childCount).firstNotNullOfOrNull { index ->
+            when (val view = group.getChildAt(index)) {
+                is WebView -> view
+                is ViewGroup -> webView(view)
+                else -> null
+            }
+        }
+        fun currentWebView() = webView(compose.activity.window.decorView as ViewGroup)
+        compose.waitUntil(10_000) {
+            compose.runOnUiThread {
+                currentWebView()?.apply { scrollTo(0, Int.MAX_VALUE) }?.scrollY?.let { it > 0 } == true
+            }
+        }
+        lateinit var relatedLink: UiObject2
+        compose.waitUntil(10_000) {
+            compose.runOnUiThread { currentWebView()?.scrollTo(0, 20_000) }
+            val link = device.findObject(By.descContains("Related article")) ?: device.findObject(By.text("Related article"))
+            if (link != null && link.visibleBounds.height() > 0) relatedLink = link
+            link != null && link.visibleBounds.height() > 0
+        }
+        val parentScrollY = compose.runOnUiThread { checkNotNull(currentWebView()).scrollY }
+        relatedLink.click()
+        waitFor("Related article")
+        compose.onNodeWithText("Back").performClick()
+        waitFor("Parent article")
+        compose.waitUntil(10_000) {
+            compose.runOnUiThread { currentWebView()?.scrollY == parentScrollY }
+        }
     }
 
     @Test
