@@ -12,7 +12,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 
-data class WordPressComSite(val id: Long, val name: String, val address: String)
+data class WordPressComSite(val id: Long, val name: String, val address: String, val canEditPosts: Boolean)
 
 internal class WordPressComOAuth(
     private val clientId: String,
@@ -75,7 +75,12 @@ internal class WordPressComOAuth(
         return List(sites.length()) { index ->
             val item = sites.getJSONObject(index)
             val address = item.getString("URL")
-            WordPressComSite(item.getLong("ID"), item.optString("name").ifBlank { address }, address)
+            WordPressComSite(
+                item.getLong("ID"),
+                item.optString("name").ifBlank { address },
+                address,
+                item.optJSONObject("capabilities")?.optBoolean("edit_posts") == true,
+            )
         }
     }
 

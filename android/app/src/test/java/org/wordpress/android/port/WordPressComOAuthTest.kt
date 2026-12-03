@@ -93,6 +93,36 @@ class WordPressComOAuthTest {
     }
 
     @Test
+    fun requestsAllPostStatusesOnlyForSitesWithEditingRights() {
+        val requests = mutableListOf<Request>()
+        val oauth = oauth { request ->
+            requests += request
+            when (request.url.encodedPath) {
+                "/rest/v1.1/me/sites" -> reply(request, 200, """
+                    {"sites":[
+                        {"ID":1,"URL":"https://writer.example.org","capabilities":{"edit_posts":true}},
+                        {"ID":2,"URL":"https://viewer.example.org","capabilities":{"edit_posts":false}},
+                        {"ID":3,"URL":"https://unknown.example.org"}
+                    ]}
+                """.trimIndent())
+                "/wp/v2/sites/1/posts" -> reply(request, 200, "[]")
+                "/wp/v2/sites/2/posts", "/wp/v2/sites/3/posts" -> {
+                    if (request.url.queryParameter("status") == "publish") reply(request, 200, """
+                        [{"id":7,"status":"publish","title":{"rendered":"Public post"},"content":{"rendered":"Hello"}}]
+                    """.trimIndent()) else reply(request, 403, "")
+                }
+                else -> error("Unexpected route")
+            }
+        }
+
+        val sites = oauth.sites("preview-token")
+        val pages = sites.map { oauth.posts(it, "preview-token").list(1) }
+        assertEquals(listOf("any", "publish", "publish"), requests.drop(1).map { it.url.queryParameter("status") })
+        assertEquals("Public post", pages[1].posts.single().displayTitle)
+        assertFalse(pages[1].posts.single().isEditable)
+    }
+
+    @Test
     fun reportsRedirectAndUnauthorizedResponsesAsFailures() {
         val oauth = oauth { request ->
             if (request.method == "POST") reply(request, 302, """{"access_token":"not-a-success"}""")

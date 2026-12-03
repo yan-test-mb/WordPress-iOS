@@ -19,11 +19,12 @@ class WordPressPosts private constructor(
     private val authorization: String,
     private val client: OkHttpClient,
     private val wordpressComId: Long? = null,
+    private val listStatus: String = "any",
 ) : Posts {
     val siteLabel: String get() = root.host
 
     override fun list(page: Int): PostPage {
-        val response = request("posts", "context" to "view", "status" to "any", "per_page" to "20", "page" to page.toString())
+        val response = request("posts", "context" to "view", "status" to listStatus, "per_page" to "20", "page" to page.toString())
         val data = JSONArray(response.body)
         return PostPage(
             List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
@@ -81,7 +82,10 @@ class WordPressPosts private constructor(
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
         internal fun forWordPressCom(site: WordPressComSite, token: String, client: OkHttpClient): WordPressPosts =
-            WordPressPosts(WordPressComOAuth.api, "Bearer $token", client, site.id)
+            WordPressPosts(
+                WordPressComOAuth.api, "Bearer $token", client, site.id,
+                listStatus = if (site.canEditPosts) "any" else "publish",
+            )
 
         fun connect(site: String, username: String, password: String, client: OkHttpClient = OkHttpClient()): WordPressPosts {
             val url = requireSiteUrl(site)
