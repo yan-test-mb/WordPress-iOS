@@ -104,6 +104,7 @@ class SelfHostedSessionUiTest {
             val request = chain.request()
             val response = when (request.url.encodedPath) {
                 "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/types" -> "{}"
                 "/wp-json/wp/v2/settings" -> {
                     val settings = JSONObject().put("title", serverTitle.get()).put("description", "Original tagline")
                     request.body?.let {
