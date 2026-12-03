@@ -449,6 +449,31 @@ class PostingUiTest {
     }
 
     @Test
+    fun recreationKeepsUnappliedSchedulingSettings() {
+        openDemo()
+        click("New post")
+        field("Title").performTextReplacement("Scheduling settings test")
+        click("Publish…", scroll = true)
+        click("Edit post settings")
+        click("+1 hour")
+        val date = "2099-03-08T09:00:00"
+        field("UTC timestamp").performTextReplacement(date)
+        field("Excerpt").performTextReplacement("Unsaved excerpt")
+        device.pressBack()
+        node("Post settings").assertIsDisplayed()
+
+        compose.activityRule.scenario.recreate()
+
+        node("Post settings").assertIsDisplayed()
+        field("UTC timestamp").assertTextContains(date)
+        field("Excerpt").assertTextContains("Unsaved excerpt")
+        click("Done")
+        click("Schedule…", scroll = true)
+        node("Schedule this post?").assertIsDisplayed()
+        node("$date UTC").assertIsDisplayed()
+    }
+
+    @Test
     fun recreationKeepsPublishConfirmationAndNothingPublishesUntilConfirmed() {
         openDemo()
         click("New post")
@@ -705,7 +730,12 @@ class PostingUiTest {
     private fun previewText(text: String) = compose.onNode(hasText(text, substring = true) and !hasSetTextAction())
 
     private fun openEditorPreview() {
-        click("More")
+        hideKeyboard()
+        repeat(3) {
+            if (compose.onAllNodesWithText("Preview").fetchSemanticsNodes().isNotEmpty()) return@repeat
+            click("More")
+            runCatching { compose.waitUntil(3_000) { compose.onAllNodesWithText("Preview").fetchSemanticsNodes().isNotEmpty() } }
+        }
         waitFor("Preview")
         click("Preview")
         waitFor("Dismiss")
