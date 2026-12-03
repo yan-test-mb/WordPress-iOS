@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -177,6 +178,18 @@ internal fun WordPressApp(
     fun backFromNotifications() {
         if (notifications.state.selected != null) notifications.back() else showNotifications = false
     }
+    val handlesBack = when (state.screen) {
+        Screen.Connect -> state.sites.isNotEmpty() || state.busy || state.waitingForWordPressCom || state.signedInToWordPressCom
+        Screen.Sites -> state.site != null || state.busy
+        Screen.Reconnect -> state.sites.isNotEmpty()
+        Screen.Posts -> state.isDemo || state.site?.wordpressComId != null
+        Screen.Dashboard, Screen.Edit -> false
+        else -> true
+    }
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    BackHandler(handlesBack || inNotifications) {
+        if (inNotifications) backFromNotifications() else posting.back()
+    }
     MaterialTheme(colorScheme = if (dark) WordPressDarkColors else WordPressColors) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(
@@ -184,7 +197,7 @@ internal fun WordPressApp(
                 contentAlignment = Alignment.TopCenter,
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
-                    AppHeader(state, posting, if (inNotifications) ::backFromNotifications else null)
+                    AppHeader(state, posting, inNotifications) { dispatcher?.onBackPressed() }
                     if (inNotifications) {
                         NotificationsScreen(
                             notifications,
@@ -231,21 +244,10 @@ internal fun WordPressApp(
             }
         }
     }
-    val handlesBack = when (state.screen) {
-        Screen.Connect -> state.sites.isNotEmpty() || state.busy || state.waitingForWordPressCom || state.signedInToWordPressCom
-        Screen.Sites -> state.site != null || state.busy
-        Screen.Reconnect -> state.sites.isNotEmpty()
-        Screen.Posts -> state.isDemo || state.site?.wordpressComId != null
-        Screen.Dashboard, Screen.Edit -> false
-        else -> true
-    }
-    BackHandler(handlesBack || inNotifications) {
-        if (inNotifications) backFromNotifications() else posting.back()
-    }
 }
 
 @Composable
-private fun AppHeader(state: PostingState, posting: PostingViewModel, notificationBack: (() -> Unit)?) {
+private fun AppHeader(state: PostingState, posting: PostingViewModel, inNotifications: Boolean, onBack: () -> Unit) {
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -280,26 +282,31 @@ private fun AppHeader(state: PostingState, posting: PostingViewModel, notificati
                 Text("Demo", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
             }
         }
-        if (notificationBack != null) {
-            TextButton(notificationBack) { Text("Back") }
+        if (inNotifications) {
+            TextButton(onBack) { Text("Back") }
         } else when (state.screen) {
             Screen.Dashboard -> TextButton(posting::showMe, enabled = !state.busy) { Text("Me") }
             Screen.Sites -> {
                 TextButton(posting::showMe, enabled = !state.busy) { Text("Me") }
-                if (state.site != null) TextButton(posting::back, enabled = !state.busy) { Text("Back") }
+                if (state.site != null) TextButton(onBack, enabled = !state.busy) { Text("Back") }
             }
             Screen.Connect -> if (state.waitingForWordPressCom) {
                 Unit
             } else if (state.sites.isEmpty() && !state.signedInToWordPressCom) {
                 TextButton(posting::showMe, enabled = !state.busy) { Text("Me") }
             } else {
-                TextButton(posting::back, enabled = !state.busy) { Text("Back") }
+                TextButton(onBack, enabled = !state.busy) { Text("Back") }
             }
             Screen.Reconnect -> if (state.sites.isNotEmpty()) {
-                TextButton(posting::back, enabled = !state.busy) { Text("Back") }
+                TextButton(onBack, enabled = !state.busy) { Text("Back") }
+            }
+            Screen.Posts -> if (state.isDemo || state.site?.wordpressComId != null) {
+                TextButton(onBack, enabled = !state.busy) { Text("Back") }
+            } else {
+                TextButton(posting::back, enabled = !state.busy) { Text("My Site") }
             }
             Screen.Preview, Screen.Edit, Screen.Stats -> Unit
-            else -> TextButton(posting::back, enabled = !state.busy) { Text("Back") }
+            else -> TextButton(onBack, enabled = !state.busy) { Text("Back") }
         }
     }
     HorizontalDivider()
