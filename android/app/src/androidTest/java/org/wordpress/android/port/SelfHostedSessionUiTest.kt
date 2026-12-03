@@ -643,6 +643,50 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun openingAQueuedDraftFromTheListKeepsUnsavedEditsAfterRecreation() {
+        val online = AtomicBoolean(true)
+        val uploaded = AtomicInteger()
+        val transport = customPostTransport(postRequest = { method, path ->
+            if (!online.get()) throw IOException("Offline")
+            when {
+                method == "POST" -> {
+                    uploaded.incrementAndGet()
+                    bookResponse
+                }
+                path.endsWith("/posts/42") -> bookResponse
+                else -> "[]"
+            }
+        })
+        withRestoredSession(transport) { scenario ->
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val edits = LocalPostEdits(context.getSharedPreferences("offline-post-edits", 0))
+            val key = "https://example.org/wp-json/:user:1"
+            try {
+                openNewArticle()
+                online.set(false)
+                compose.onNodeWithText("Save draft").performScrollTo().performClick()
+                waitFor("Edit post")
+                compose.onNodeWithText("Back to posts").performClick()
+                waitFor("Unsaved article")
+                compose.onNodeWithText("Unsaved article").performClick()
+                waitFor("Edit post")
+                compose.onNodeWithText("Edit post").performClick()
+                compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("Newer unsaved title")
+                online.set(true)
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+
+                waitFor("Newer unsaved title")
+                compose.onNodeWithText("Newer unsaved title").assertIsDisplayed()
+                assertEquals(1, uploaded.get())
+            } finally {
+                edits.list(key).forEach { edits.remove(key, it.id) }
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun offlineFirstSaveAfterSnapshotDoesNotCreateAnotherPost() {
         val snapshot = AtomicReference<Bundle>()
         val firstSaveStarted = CountDownLatch(1)

@@ -194,6 +194,8 @@ internal class OfflinePostSync(
     fun queuedCreation(posts: Posts, token: String): Post? =
         posts.offlineEditsKey?.let(edits::list)?.firstOrNull { it.creationToken == token }?.asPost()
 
+    fun queuedCreationToken(posts: Posts, id: Long): String? = pending(posts, id)?.creationToken
+
     fun save(
         posts: Posts,
         previous: Post?,

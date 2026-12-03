@@ -1109,8 +1109,15 @@ class PostingViewModel internal constructor(
     }
 
     fun edit() {
-        if (!state.busy && state.current?.isEditable == true) {
-            state = state.copy(screen = Screen.Edit, error = null, customPostSaveNotice = null)
+        val post = state.current ?: return
+        if (!state.busy && post.isEditable) {
+            val token = if (post.hasOfflineChanges && post.status == "draft") {
+                currentPosts()?.let { offline.queuedCreationToken(it, post.id) }
+            } else null
+            state = state.copy(
+                screen = Screen.Edit, error = null, customPostSaveNotice = null,
+                selfHostedPostDraftToken = token, queuedDraftEditorId = post.id.takeIf { token != null },
+            )
         }
     }
 
