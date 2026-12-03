@@ -385,6 +385,58 @@ class RevokedCredentialsUiTest {
         }
     }
 
+    @Test
+    fun readerReblogSaveReconnectsAfterOAuthRevocation() {
+        val activity = compose.activity
+        val session = WordPressComSessionStore(activity)
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val (status, body) = when (request.url.encodedPath) {
+                "/rest/v1.1/me/sites" -> 200 to
+                    """{"sites":[{"ID":7,"name":"OAuth site","URL":"https://example.org","capabilities":{"edit_posts":true}}]}"""
+                "/wpcom/v2/read/streams/discover" -> 200 to """{"cards":[{"type":"post","data":{
+                    "ID":11,"site_ID":12,"title":"A reader article","URL":"https://example.org/article",
+                    "excerpt":"<p>Quote me.</p>"}}]}"""
+                "/wpcom/v2/read/saved/keys" -> 200 to """{"keys":[]}"""
+                "/rest/v1.3/read/menu" -> 200 to "{}"
+                "/wp/v2/sites/7/posts" -> {
+                    check(request.method == "POST")
+                    check(request.header("Authorization") == "Bearer old-token")
+                    401 to """{"error":"invalid_token"}"""
+                }
+                else -> error("Unexpected route: ${request.url}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(status).message(status.toString()).body(body.toResponseBody()).build()
+        }.build()
+        session.saveToken("old-token")
+        try {
+            val factory = viewModelFactory {
+                initializer {
+                    PostingViewModel(activity.application, WordPressComOAuth("test-id", "test-secret", "https://example.org/oauth2-callback", transport))
+                }
+            }
+            val posting = compose.runOnUiThread {
+                ViewModelProvider(activity, factory)[PostingViewModel::class].also { it.restoreSavedConnections() }
+            }
+            val reader = ReaderViewModel(activity.application, ReaderApi(transport))
+            val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
+            compose.setContent { WordPressApp(posting, reader, notifications) {} }
+
+            waitFor("OAuth site")
+            compose.onNodeWithText("Reader").performClick()
+            waitFor("Reblog")
+            compose.onNodeWithText("Reblog").performScrollTo().performClick()
+            waitFor("New post")
+            compose.onNodeWithText("Save draft").performScrollTo().performClick()
+            waitFor("Reconnect your site")
+            compose.onNodeWithText("Reconnect").assertIsDisplayed()
+            check(!session.hasToken())
+        } finally {
+            session.clearToken()
+        }
+    }
+
     private fun reconnectAfterOAuthRevocation(
         fromStats: Boolean,
         refreshFromMySites: Boolean = false,

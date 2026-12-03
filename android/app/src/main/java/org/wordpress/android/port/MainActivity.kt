@@ -234,6 +234,13 @@ internal fun WordPressApp(
     val demoNotifications = !fromSites && state.isDemo
     val wordPressComNotifications = state.signedInToWordPressCom && (fromSites || state.site?.wordpressComId != null)
     val openNotifications = { showNotifications = true }
+    LaunchedEffect(state.screen, state.reconnectWordPressCom) {
+        if (state.screen == Screen.Reconnect && state.reconnectWordPressCom) {
+            showReader = false
+            reblogPostKey = null
+            reblogDraft = null
+        }
+    }
     LaunchedEffect(state.signedInToWordPressCom) {
         if (!state.signedInToWordPressCom && reader.state.signedIn) reader.start(null)
     }

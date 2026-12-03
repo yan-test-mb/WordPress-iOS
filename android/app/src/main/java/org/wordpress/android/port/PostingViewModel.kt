@@ -179,7 +179,11 @@ class PostingViewModel internal constructor(
             state = state.copy(error = "The selected site is unavailable. Your changes haven’t been saved.")
             return
         }
-        work(load = { offline.save(posts, null, title, body, options) }) { savedReaderReblogId = draft.id }
+        work(
+            load = { offline.save(posts, null, title, body, options) },
+            reconnectOnRejection = true,
+            wordPressComRequest = true,
+        ) { savedReaderReblogId = draft.id }
     }
 
     internal fun restoreSavedConnections(
