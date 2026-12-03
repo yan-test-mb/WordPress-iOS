@@ -26,6 +26,7 @@ internal data class ReaderState(
     val tagError: String? = null,
     val next: String? = null,
     val article: ReaderPost? = null,
+    val articleParents: List<ReaderPost> = emptyList(),
     val loading: Boolean = false,
     val loadingArticle: Boolean = false,
     val updating: Boolean = false,
@@ -106,7 +107,7 @@ internal class ReaderViewModel(
         articleJob?.cancel()
         state = state.copy(
             feed = feed, posts = emptyList(), sites = emptyList(), lists = emptyList(), interests = emptyList(),
-            next = null, article = null,
+            next = null, article = null, articleParents = emptyList(),
             error = null, offline = false, articleError = null, feedActionError = null, loadingArticle = false,
         )
         load()
@@ -199,7 +200,15 @@ internal class ReaderViewModel(
         }
     }
 
-    fun open(post: ReaderPost) {
+    fun open(post: ReaderPost) = showArticle(post, emptyList())
+
+    fun openRelated(post: ReaderPost) {
+        if (state.updating) return
+        val article = state.article ?: return
+        if (post.key != article.key) showArticle(post, state.articleParents + article)
+    }
+
+    private fun showArticle(post: ReaderPost, parents: List<ReaderPost>) {
         articleJob?.cancel()
         val accessToken = token
         val openingAccountSave = state.feed == ReaderFeed.Saved && accessToken != null
@@ -207,6 +216,7 @@ internal class ReaderViewModel(
         val needsKeys = accessToken != null && (openingAccountSave || state.accountKeys == null)
         state = state.copy(
             article = post,
+            articleParents = parents,
             articleError = null,
             loadingArticle = needsArticle || needsKeys,
             accountKeys = if (needsKeys) null else state.accountKeys,
@@ -242,6 +252,10 @@ internal class ReaderViewModel(
         if (state.updating) return true
         if (state.article != null) {
             articleJob?.cancel()
+            state.articleParents.lastOrNull()?.let {
+                showArticle(it, state.articleParents.dropLast(1))
+                return true
+            }
             state = state.copy(article = null, loadingArticle = false, articleError = null)
             return true
         }
@@ -255,16 +269,19 @@ internal class ReaderViewModel(
         if (parent.loading && parent.posts.isEmpty() && parent.sites.isEmpty() &&
             parent.lists.isEmpty() && parent.interests.isEmpty()
         ) load()
-        parent.article?.let(::open)
+        parent.article?.let { showArticle(it, parent.articleParents) }
         return true
     }
 
     suspend fun comments(post: ReaderPost, page: Int): ReaderComments =
         withContext(Dispatchers.IO) { api.comments(post, token, page) }
 
-    suspend fun addComment(post: ReaderPost, content: String) {
+    suspend fun relatedPosts(post: ReaderPost): List<ReaderRelatedPost> =
+        withContext(Dispatchers.IO) { api.relatedPosts(post, token) }
+
+    suspend fun addComment(post: ReaderPost, content: String, parentId: Long?) {
         val accessToken = token ?: throw ReaderSignInRequired()
-        withContext(Dispatchers.IO) { api.addComment(post, accessToken, content) }
+        withContext(Dispatchers.IO) { api.addComment(post, accessToken, content, parentId) }
     }
 
     fun toggleSave(post: ReaderPost) {
@@ -318,6 +335,7 @@ internal class ReaderViewModel(
     ) = updateStreams { stream ->
         stream.copy(
             article = stream.article?.let { if (matches(it)) update(it) else it },
+            articleParents = stream.articleParents.map { if (matches(it)) update(it) else it },
             posts = stream.posts.mapNotNull {
                 when {
                     !matches(it) -> it
