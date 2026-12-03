@@ -690,7 +690,9 @@ class PostingUiTest {
         click("Save draft", scroll = true)
         waitFor("Block Media Post")
 
-        // Reopen untouched block post and press Cancel: must close without discard dialog
+        // Open saved post preview, enter editor untouched, and press Cancel: must close without discard dialog
+        click("Block Media Post")
+        waitFor("Edit")
         click("Edit", scroll = true)
         waitFor("Add block")
         click("Cancel", scroll = true)
@@ -709,19 +711,20 @@ class PostingUiTest {
         // Open Post Settings, set Featured Image from Site Media, apply, then open Pre-publish sheet
         click("Settings", scroll = true)
         waitFor("Featured image")
-        click("Site Media")
+        compose.onNode(hasText("Site Media") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
         waitFor("Site photos")
         click("Site photos")
-        waitFor("Remove")
-        click("Apply")
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText("Remove") and hasAnyAncestor(isDialog())).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasText("Apply") and hasAnyAncestor(isDialog())).performClick()
 
         click("Publish…", scroll = true)
         waitFor("Ready to publish?")
         waitFor("Featured image")
-        waitFor("Remove")
-        click("Remove")
+        compose.onNode(hasText("Remove") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
         waitFor("No featured image set.")
-        click("Cancel")
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
     }
 
     private fun openDemo() {
