@@ -49,7 +49,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,12 +75,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONObject
-
-private val readerCommentPostSaver = Saver<ReaderPost?, String>(
-    save = { it?.toJson()?.toString() },
-    restore = { ReaderPost.fromJson(JSONObject(it)) },
-)
 
 @Composable
 internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToken: (() -> String)? = null) {
@@ -98,7 +91,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
         reader.start(token)
     }
     val state = reader.state
-    var commentsPost by rememberSaveable(stateSaver = readerCommentPostSaver) { mutableStateOf<ReaderPost?>(null) }
+    var commentsPostKey by rememberSaveable { mutableStateOf<String?>(null) }
     val back = { if (!reader.back()) close() }
     BackHandler(onBack = back)
     val feedScroll = key(state.feed) { rememberLazyListState() }
@@ -123,7 +116,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
         HorizontalDivider()
         val article = state.article
         if (article != null) {
-            ReaderArticle(article, state, reader) { commentsPost = article }
+            ReaderArticle(article, state, reader) { commentsPostKey = article.key }
         } else {
             ReaderFeedPicker(state.feed, state.followedTags.orEmpty(), reader::select)
             if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -221,7 +214,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                     }
                 }
                 items(state.posts, key = ReaderPost::key) { post ->
-                    ReaderCard(post, state, reader) { commentsPost = post }
+                    ReaderCard(post, state, reader) { commentsPostKey = post.key }
                 }
                 if (state.next != null) {
                     item {
@@ -233,7 +226,12 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
             }
         }
     }
-    commentsPost?.let { post -> ReaderCommentsDialog(post, reader) { commentsPost = null } }
+    val commentsPost = commentsPostKey?.let { postKey ->
+        state.article?.takeIf { it.key == postKey } ?: state.posts.firstOrNull { it.key == postKey }
+    }
+    if (commentsPost != null) {
+        ReaderCommentsDialog(commentsPost, reader) { commentsPostKey = null }
+    }
 }
 
 @Composable
