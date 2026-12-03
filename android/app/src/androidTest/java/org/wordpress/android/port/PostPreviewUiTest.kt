@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
@@ -165,6 +166,56 @@ class PostPreviewUiTest {
         compose.onNodeWithText("More").performScrollTo().assertIsDisplayed().performTouchInput { click() }
         waitFor("Preview")
         compose.onNodeWithText("Preview").performClick()
+    }
+
+    @Test
+    fun previewContentStaysVisibleInAShortNarrowWindowWithLargeText() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val previousConfig = Configuration(compose.activity.resources.configuration)
+        val previousSize = device.executeShellCommand("wm size").lineSequence()
+            .firstOrNull { it.startsWith("Override size: ") }
+            ?.substringAfter(": ") ?: "reset"
+        val previousFontScale = device.executeShellCommand("settings get system font_scale").trim()
+        try {
+            compose.onNodeWithText("Try demo").performScrollTo().performClick()
+            compose.onNodeWithText("Posts").performScrollTo().performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            field("Title").performTextReplacement("Long post title for the short preview")
+            field("Content").performTextReplacement("<p>First paragraph</p><p>Second paragraph</p>")
+            openPreview()
+            waitForDescription("Mobile preview")
+
+            device.executeShellCommand("wm size 320dpx300dp")
+            device.executeShellCommand("settings put system font_scale 2.0")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp <= 320 && config.screenHeightDp <= 300 && config.fontScale == 2f
+            }
+            waitForDescription("Mobile preview")
+            val viewport = compose.onNodeWithContentDescription("Mobile preview")
+            val bounds = viewport.getBoundsInRoot()
+            val height = (bounds.bottom - bounds.top).value
+            assertTrue("Preview should have room to read a paragraph; height was ${height}dp", height >= 80f)
+            compose.onNodeWithText("First paragraph").assertIsDisplayed()
+            compose.onNodeWithText("Mobile").performClick()
+            compose.onNodeWithText("Tablet").assertIsDisplayed().performClick()
+            compose.onNodeWithContentDescription("Tablet preview").assertIsDisplayed()
+            compose.onNodeWithText("First paragraph").assertIsDisplayed()
+            compose.onNodeWithText("Dismiss").assertIsDisplayed()
+        } finally {
+            device.executeShellCommand("wm size $previousSize")
+            device.executeShellCommand(
+                if (previousFontScale == "null") "settings delete system font_scale"
+                else "settings put system font_scale $previousFontScale",
+            )
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp == previousConfig.screenWidthDp &&
+                    config.screenHeightDp == previousConfig.screenHeightDp &&
+                    config.fontScale == previousConfig.fontScale
+            }
+        }
     }
 
     private fun waitForDescription(description: String) {
