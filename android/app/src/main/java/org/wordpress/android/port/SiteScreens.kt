@@ -35,6 +35,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -55,6 +56,7 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -137,6 +139,7 @@ private fun SitePickerRow(site: SiteSummary, detail: String, enabled: Boolean, s
     var showMenu by remember { mutableStateOf(false) }
     val closeSwipe = { scope.launch { swipe.animateTo(SiteRowSwipe.Closed) } }
     val view: () -> Unit = {
+        showMenu = false
         closeSwipe()
         openSiteInBrowser(context, address)
     }
@@ -188,6 +191,11 @@ private fun SitePickerRow(site: SiteSummary, detail: String, enabled: Boolean, s
                     },
             )
             DropdownMenu(expanded = enabled && showMenu, onDismissRequest = { showMenu = false }) {
+                DropdownMenuItem(
+                    text = { Text(viewLabel) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_compass), contentDescription = null) },
+                    onClick = view,
+                )
                 DropdownMenuItem(text = { Text(stringResource(R.string.site_row_copy_link)) }, onClick = {
                     showMenu = false
                     scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(site.label, address))) }

@@ -883,9 +883,15 @@ private fun PostsScreen(
                     }
                 }
                 when {
-                    type != null -> {
+                    type != null && search == null -> {
                         CustomPostFilters(state.customPostFilter, state.busy, posting::filterCustomPosts)
-                        TextButton(posting::refresh, enabled = !state.busy) { Text("Refresh") }
+                        FlowRow(Modifier.fillMaxWidth()) {
+                            TextButton(posting::refresh, enabled = !state.busy) { Text("Refresh") }
+                            TextButton(posting::startSearch, enabled = !state.busy) { Text("Search") }
+                            if (posting.customAuthorUserId != null) {
+                                CustomPostAuthorMenu(state.customAuthorId != null, state.busy, posting::filterCustomPostAuthor)
+                            }
+                        }
                         if (posts.isEmpty() && !state.busy && state.error == null) {
                             Text(stringResource(R.string.custom_posts_empty), Modifier.padding(vertical = 18.dp))
                         }
@@ -895,7 +901,8 @@ private fun PostsScreen(
                         if (showResults) {
                             SearchStatus(search, posting::refresh)
                         } else if (state.posts.isEmpty() && !state.busy && state.error == null) {
-                            Text(emptyPostsMessage(state), Modifier.padding(vertical = 18.dp))
+                            val message = if (type == null) emptyPostsMessage(state) else stringResource(R.string.custom_posts_empty)
+                            Text(message, Modifier.padding(vertical = 18.dp))
                         }
                     }
                     else -> {
@@ -1027,6 +1034,28 @@ private fun SearchStatus(search: PostSearch, retry: () -> Unit) {
         }
         search.searched && search.results.isEmpty() -> {
             Text("No posts match \u201c${search.term}\u201d.", Modifier.padding(vertical = 18.dp))
+        }
+    }
+}
+
+@Composable
+private fun CustomPostAuthorMenu(mine: Boolean, busy: Boolean, select: (Boolean) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val everyone = stringResource(R.string.custom_posts_author_everyone)
+    val onlyMine = stringResource(R.string.custom_posts_author_mine)
+    Box {
+        TextButton({ expanded = true }, enabled = !busy) {
+            Text(stringResource(R.string.custom_posts_author_filter, if (mine) onlyMine else everyone))
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text(everyone) }, onClick = {
+                expanded = false
+                select(false)
+            })
+            DropdownMenuItem(text = { Text(onlyMine) }, onClick = {
+                expanded = false
+                select(true)
+            })
         }
     }
 }
