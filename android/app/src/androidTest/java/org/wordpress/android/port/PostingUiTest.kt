@@ -118,7 +118,10 @@ class PostingUiTest {
         node("Application password").assertDoesNotExist()
         click("Cancel", scroll = true)
         openDemo()
+        click("Back")
+        click("Me")
         click("Exit demo")
+        compose.onNode(hasText("Exit demo") and hasAnyAncestor(isDialog())).performClick()
         node("Connect your site").assertIsDisplayed()
     }
 
@@ -235,6 +238,9 @@ class PostingUiTest {
         node("WordPress.com sign-in isn't configured in this build.").assertIsDisplayed()
         openDemo()
         device.pressBack()
+        click("Me")
+        click("Exit demo")
+        compose.onNode(hasText("Exit demo") and hasAnyAncestor(isDialog())).performClick()
         node("Sign in to WordPress.com").assertIsDisplayed().assertIsNotEnabled()
     }
 
@@ -325,6 +331,9 @@ class PostingUiTest {
         waitFor("Discard changes?")
         click("Keep editing")
         caption.assertTextContains("Site media notes")
+        click("Back")
+        waitFor("Discard changes?")
+        click("Keep editing")
         click("Back to library")
         waitFor("Discard changes?")
         click("Keep editing")
@@ -391,6 +400,9 @@ class PostingUiTest {
             openDemo()
             assertSingleLine("Stats")
             assertSingleLine("Refresh")
+            click("Back")
+            click("Me")
+            node("Exit demo").performScrollTo()
             assertSingleLine("Exit demo")
         }
     }
@@ -595,17 +607,23 @@ class PostingUiTest {
         content.assertTextContains("Unsaved demo text")
 
         val scenario = compose.activityRule.scenario
-        scenario.onActivity { it.viewModelStore.clear() }
-        scenario.recreate()
+        val store = SelfHostedSessionStore(instrumentation.targetContext)
+        store.save(SelfHostedCredentials("https://127.0.0.1:1/wp-json/", "test-user", "test-password"))
+        try {
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
 
-        compose.waitUntil("the demo editor is restored", 10_000) {
-            compose.onAllNodes(hasSetTextAction() and hasText("Title")).fetchSemanticsNodes().size == 1
+            compose.waitUntil("the demo editor is restored", 10_000) {
+                compose.onAllNodes(hasSetTextAction() and hasText("Title")).fetchSemanticsNodes().size == 1
+            }
+            compose.onNode(hasSetTextAction() and hasText("Unsaved demo title")).assertExists()
+            compose.onNode(hasSetTextAction() and hasText("Unsaved demo text")).assertExists()
+            click("Save draft", scroll = true)
+            waitFor("Back to posts")
+            node("Unsaved demo title").assertIsDisplayed()
+        } finally {
+            store.clear()
         }
-        compose.onNode(hasSetTextAction() and hasText("Unsaved demo title")).assertExists()
-        compose.onNode(hasSetTextAction() and hasText("Unsaved demo text")).assertExists()
-        click("Save draft", scroll = true)
-        waitFor("Back to posts")
-        node("Unsaved demo title").assertIsDisplayed()
     }
 
     @Test
@@ -690,6 +708,8 @@ class PostingUiTest {
 
     private fun openDemo() {
         click("Try demo", scroll = true)
+        waitFor("My Site")
+        click("Posts")
         waitFor("Posts")
     }
 

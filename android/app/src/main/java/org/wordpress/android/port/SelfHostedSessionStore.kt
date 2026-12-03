@@ -12,8 +12,8 @@ internal class SelfHostedCredentials(
 ) {
     fun verifyAccount(posts: WordPressPosts, persist: (SelfHostedCredentials) -> Unit): WordPressPosts {
         if (!posts.needsSelfHostedUserId) return posts
-        return posts.withVerifiedUser().also { verified ->
-            persist(SelfHostedCredentials(siteRoot, username, password, verified.userId))
+        return posts.withVerifiedUser(password).also { verified ->
+            persist(verified.credentials(password))
         }
     }
 

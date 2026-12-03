@@ -10,7 +10,7 @@
     <string name="sign_in_enter_wordpress_address">Enter the address of the WordPress site you’d like to connect.</string>
     <string name="sign_in_continue">Continue</string>
     <string name="sign_in_cancel">Cancel</string>
-    <string name="sign_in_back">Back</string>
+    <string name="sign_in_edit_address">Edit site address</string>
     <string name="notifications_title">Notifications</string>
     <string name="notifications_back_posts">Back to posts</string>
     <string name="notifications_back_sites">Back to sites</string>
