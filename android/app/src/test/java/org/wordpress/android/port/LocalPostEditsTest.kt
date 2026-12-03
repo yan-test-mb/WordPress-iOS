@@ -12,6 +12,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -201,6 +202,24 @@ class LocalPostEditsTest {
         assertEquals("Updated remotely", synced.title)
         assertEquals(latest.body, synced.body)
         assertFalse(synced.hasOfflineChanges)
+    }
+
+    @Test
+    fun conflictingOrganizationEditsOpenTheConflictResolver() {
+        val original = posts.open(7).copy(categoryIds = listOf(1), tagIds = listOf(2), authorId = 3)
+        posts.server[7] = original
+        posts.failure = IOException()
+        val options = PostSaveOptions(categoryIds = emptyList(), tagIds = listOf(4, 5), authorId = 6)
+        sync.save(posts, original, original.title, original.body, options)
+        posts.failure = null
+        val local = original.copy(categoryIds = emptyList(), tagIds = listOf(5, 4), authorId = 6, modifiedGmt = newer)
+        val competing = listOf(local.copy(categoryIds = listOf(7)), local.copy(tagIds = listOf(8)), local.copy(authorId = 9))
+        for (remote in competing) {
+            posts.server[7] = remote
+            assertEquals(remote, sync.open(posts, 7).conflict?.remote)
+        }
+        posts.server[7] = local
+        assertNull(sync.open(posts, 7).conflict)
     }
 
     @Test
