@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -899,7 +900,9 @@ class SelfHostedSessionUiTest {
                 scenario.recreate()
 
                 waitFor("Newer unsaved garden revision")
-                title.assertTextContains("Newer unsaved garden revision")
+                title.assert(SemanticsMatcher.expectValue(
+                    SemanticsProperties.EditableText, AnnotatedString("Newer unsaved garden revision"),
+                ))
             } finally {
                 edits.remove("https://example.org/wp-json/:user:1", 42)
             }
