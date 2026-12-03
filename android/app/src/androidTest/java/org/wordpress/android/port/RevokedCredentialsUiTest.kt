@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -230,6 +231,11 @@ class RevokedCredentialsUiTest {
     @Test
     fun addingPasswordClearsStickyOnSave() {
         openPendingPostSettings("Pending review · Public")
+        field("Post password (optional)").performTextReplacement("temporary")
+        field("Post password (optional)").performTextReplacement("")
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Pending review · Public").performClick()
+        compose.onNodeWithText("Stick to the top of the blog").performScrollTo().assertIsOn()
         field("Post password (optional)").performTextReplacement("post-password")
         compose.onNodeWithText("Done").performClick()
         compose.onNodeWithText("Update pending post").performScrollTo().performClick()

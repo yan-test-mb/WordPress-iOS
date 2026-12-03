@@ -158,9 +158,7 @@ internal fun PostSettingsDialog(
                 if (draft.status != "private") {
                     OutlinedTextField(
                         value = draft.password,
-                        onValueChange = { password ->
-                            draft = draft.copy(password = password, sticky = draft.sticky && password.isBlank())
-                        },
+                        onValueChange = { draft = draft.copy(password = it) },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Post password (optional)") },
                         singleLine = true,
@@ -210,7 +208,10 @@ internal fun PostSettingsDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onApply(draft) },
+                onClick = {
+                    val addsPassword = initial.password.isBlank() && draft.password.isNotBlank()
+                    onApply(if (addsPassword) draft.copy(sticky = false) else draft)
+                },
                 enabled = validationError == null,
             ) {
                 Text("Done")
