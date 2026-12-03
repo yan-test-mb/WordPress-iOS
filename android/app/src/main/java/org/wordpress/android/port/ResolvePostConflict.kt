@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,13 +49,17 @@ internal fun ResolvePostConflict(
     ) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column {
-                Row(
+                Text(
+                    "Resolve Conflict",
+                    modifier = Modifier.padding(start = 24.dp, top = 12.dp, end = 24.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                FlowRow(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(cancel, enabled = !busy) { Text("Cancel") }
-                    Text("Resolve Conflict", style = MaterialTheme.typography.titleMedium)
                     TextButton(
                         { keepLocal?.let(resolve) },
                         enabled = keepLocal != null && !busy,
