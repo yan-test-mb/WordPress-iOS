@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -22,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
@@ -38,9 +40,12 @@ import kotlin.math.roundToInt
 
 enum class PreviewDevice(val label: String, val width: Dp?) {
     Mobile("Mobile", null),
-    Tablet("Tablet", 768.dp),
+    Tablet("Tablet", 800.dp),
     Desktop("Desktop", 1200.dp),
 }
+
+// The content column width of WordPress block themes such as Twenty Twenty-Five.
+private val ContentWidth = 645.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,16 +78,16 @@ fun EditorPreview(title: String, summary: String, html: String, onClose: () -> U
                             .testTag("editorPreview")
                             .semantics { contentDescription = "${device.label} preview" },
                     ) {
-                        Box(Modifier.scaledToFit(viewport, scale)) {
+                        Box(Modifier.scaledToFit(viewport, scale), contentAlignment = Alignment.TopCenter) {
                             PostContent(
                                 html.ifBlank { "<p>This post has no content.</p>" },
-                                Modifier.padding(16.dp),
+                                Modifier.widthIn(max = ContentWidth).padding(16.dp),
                             )
                         }
                     }
                 }
                 HorizontalDivider()
-                TextButton(onClick = onClose, modifier = Modifier.padding(8.dp).align(androidx.compose.ui.Alignment.End)) {
+                TextButton(onClick = onClose, modifier = Modifier.padding(8.dp).align(Alignment.End)) {
                     Text("Close")
                 }
             }
