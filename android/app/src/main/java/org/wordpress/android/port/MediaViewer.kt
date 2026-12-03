@@ -4,6 +4,7 @@ import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,6 +35,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -77,9 +80,34 @@ private fun ZoomableImage(item: MediaItem) {
 }
 
 @Composable
-internal fun ZoomableImage(onTap: (() -> Unit)? = null, content: @Composable (Modifier) -> Unit) {
+internal fun ZoomableImage(
+    onTap: (() -> Unit)? = null,
+    onSwipeDown: (() -> Unit)? = null,
+    content: @Composable (Modifier) -> Unit,
+) {
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
+    val tap by rememberUpdatedState(onTap)
+    val swipeDown by rememberUpdatedState(onSwipeDown)
+    val dismissGesture = if (onSwipeDown != null && zoom == 1f) {
+        Modifier.pointerInput(Unit) {
+            val tracker = VelocityTracker()
+            var distance = 0f
+            detectVerticalDragGestures(
+                onDragStart = {
+                    tracker.resetTracking()
+                    distance = 0f
+                },
+                onVerticalDrag = { change, amount ->
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    distance += amount
+                },
+                onDragEnd = {
+                    if (distance >= 72.dp.toPx() && tracker.calculateVelocity().y >= 500.dp.toPx()) swipeDown?.invoke()
+                },
+            )
+        }
+    } else Modifier
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val transform = rememberTransformableState { zoomChange, panChange, _ ->
             val nextZoom = (zoom * zoomChange).coerceIn(1f, 3f)
@@ -89,8 +117,8 @@ internal fun ZoomableImage(onTap: (() -> Unit)? = null, content: @Composable (Mo
             zoom = nextZoom
         }
         content(
-            Modifier.fillMaxSize().pointerInput(onTap) {
-                detectTapGestures(onTap = onTap?.let { action -> { action() } }, onDoubleTap = { point ->
+            Modifier.fillMaxSize().then(dismissGesture).pointerInput(onTap != null) {
+                detectTapGestures(onTap = if (tap != null) ({ tap?.invoke() }) else null, onDoubleTap = { point ->
                     if (zoom > 1f) {
                         zoom = 1f
                         pan = Offset.Zero

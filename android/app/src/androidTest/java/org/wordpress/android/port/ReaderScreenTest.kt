@@ -20,6 +20,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -77,12 +78,21 @@ class ReaderScreenTest {
             image != null
         }
         photo.click()
-        compose.onNodeWithText("Close viewer").assertIsDisplayed()
-        compose.onNodeWithText("2 of 2").assertIsDisplayed()
+        val close = compose.onNodeWithContentDescription("Close viewer")
+        close.assertIsDisplayed()
+        compose.onNodeWithText("2 / 2").assertIsDisplayed()
         device.swipe(device.displayWidth / 5, device.displayHeight / 2, device.displayWidth * 4 / 5, device.displayHeight / 2, 30)
-        waitFor("1 of 2")
-        compose.onNodeWithText("Close viewer").performClick()
-        compose.onNodeWithText("Close viewer").assertDoesNotExist()
+        waitFor("1 / 2")
+        val x = device.displayWidth / 2
+        val y = device.displayHeight / 3
+        device.swipe(x, y, x, y + device.displayHeight / 20, 60)
+        close.assertIsDisplayed()
+        device.swipe(x, y, x, y * 2, 20)
+        close.assertDoesNotExist()
+        compose.onNodeWithText("Photo article").assertIsDisplayed()
+        photo.click()
+        close.performClick()
+        close.assertDoesNotExist()
         compose.onNodeWithText("Photo article").assertIsDisplayed()
     }
 
