@@ -1,6 +1,9 @@
 package org.wordpress.android.port
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -76,7 +79,26 @@ class MainActivity : ComponentActivity() {
                 posting.restoreDemo(screen, postId, savedInstanceState.getString(DEMO_CREATION_TOKEN))
             }
         }
-        setContent { WordPressApp(posting) }
+        handleWordPressComCallback(intent)
+        setContent { WordPressApp(posting, ::openWordPressComSignIn) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleWordPressComCallback(intent)
+    }
+
+    private fun handleWordPressComCallback(intent: Intent) {
+        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(posting::finishWordPressCom)
+    }
+
+    private fun openWordPressComSignIn() {
+        val url = posting.startWordPressCom() ?: return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toString())).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: ActivityNotFoundException) {
+            posting.cancelWordPressCom("Install a web browser to sign in to WordPress.com.")
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -102,7 +124,7 @@ private val WordPressColors = lightColorScheme(
 )
 
 @Composable
-private fun WordPressApp(posting: PostingViewModel) {
+private fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () -> Unit) {
     val state = posting.state
     MaterialTheme(colorScheme = WordPressColors) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -122,7 +144,11 @@ private fun WordPressApp(posting: PostingViewModel) {
                         )
                     }
                     when (state.screen) {
-                        Screen.Connect -> ConnectScreen(state.busy, posting::connect, posting::openDemo)
+                        Screen.Connect -> ConnectScreen(
+                            state, posting.wordPressComConfigured, openWordPressComSignIn,
+                            { posting.cancelWordPressCom() }, posting::connect, posting::openDemo,
+                        )
+                        Screen.WordPressComSites -> WordPressComSitesScreen(state, posting)
                         Screen.Posts -> PostsScreen(state, posting)
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                         Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
@@ -167,7 +193,15 @@ private fun AppHeader(state: PostingState) {
 }
 
 @Composable
-private fun ConnectScreen(busy: Boolean, connect: (String, String, String) -> Unit, openDemo: () -> Unit) {
+private fun ConnectScreen(
+    state: PostingState,
+    wordPressComConfigured: Boolean,
+    signIn: () -> Unit,
+    cancelSignIn: () -> Unit,
+    connect: (String, String, String) -> Unit,
+    openDemo: () -> Unit,
+) {
+    val busy = state.busy || state.waitingForWordPressCom
     var site by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -176,6 +210,16 @@ private fun ConnectScreen(busy: Boolean, connect: (String, String, String) -> Un
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text("Connect your site", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Button(signIn, Modifier.fillMaxWidth(), enabled = wordPressComConfigured && !state.busy) {
+            Text("Sign in to WordPress.com")
+        }
+        if (!wordPressComConfigured) {
+            Text("WordPress.com sign-in isn't configured in this build.", style = MaterialTheme.typography.bodySmall)
+        } else if (state.waitingForWordPressCom) {
+            Text("Finish signing in in your browser, or cancel to use another option.")
+            TextButton(cancelSignIn) { Text("Cancel sign-in") }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 5.dp))
         Text("Manage posts on a self-hosted WordPress site that uses HTTPS.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
             site, { site = it }, Modifier.fillMaxWidth(),
@@ -210,18 +254,55 @@ private fun ConnectScreen(busy: Boolean, connect: (String, String, String) -> Un
 }
 
 @Composable
+private fun WordPressComSitesScreen(state: PostingState, posting: PostingViewModel) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+        item {
+            Spacer(Modifier.height(24.dp))
+            Text("Your WordPress.com sites", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Row {
+                TextButton(posting::refreshWordPressComSites, enabled = !state.busy) { Text("Refresh sites") }
+                TextButton(posting::disconnect, enabled = !state.busy) { Text("Sign out") }
+            }
+            if (!state.busy && state.error == null && state.wordPressComSites.isEmpty()) {
+                Text("No sites were found for this account.")
+            }
+        }
+        items(state.wordPressComSites, key = WordPressComSite::id) { site ->
+            HorizontalDivider()
+            Column(
+                Modifier.fillMaxWidth()
+                    .clickable(enabled = !state.busy) { posting.openWordPressComSite(site) }
+                    .padding(vertical = 16.dp),
+            ) {
+                Text(site.name, style = MaterialTheme.typography.titleMedium)
+                Text(site.address, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+@Composable
 private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         item {
             Spacer(Modifier.height(24.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Posts", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Button(posting::create, enabled = !state.busy) { Text("New post") }
+                if (state.canCreatePost) {
+                    Button(posting::create, enabled = !state.busy) { Text("New post") }
+                }
             }
             Row {
                 TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
+                if (state.isWordPressCom) {
+                    TextButton(posting::leavePosts, enabled = !state.busy) { Text("Sites") }
+                }
                 TextButton(posting::disconnect, enabled = !state.busy) {
-                    Text(if (state.isDemo) "Exit demo" else "Disconnect")
+                    Text(when {
+                        state.isDemo -> "Exit demo"
+                        state.isWordPressCom -> "Sign out"
+                        else -> "Disconnect"
+                    })
                 }
             }
             if (state.posts.isEmpty()) {
