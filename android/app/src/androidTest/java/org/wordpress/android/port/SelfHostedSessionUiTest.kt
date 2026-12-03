@@ -255,6 +255,29 @@ class SelfHostedSessionUiTest {
         }
     }
 
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun signingBackInAsTheSameUserRecoversDraftAfterPasswordRejection() {
+        val rejectPassword = AtomicBoolean()
+        val transport = customPostTransport(rejectPassword = rejectPassword::get)
+        withRestoredSession(transport) { scenario ->
+            openNewBook()
+            rejectPassword.set(true)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("Reconnect your site")
+            compose.onNodeWithText("Reconnect").performClick()
+            waitFor("Connect your site")
+            rejectPassword.set(false)
+            scenario.onActivity {
+                ViewModelProvider(it)[PostingViewModel::class]
+                    .connect("https://example.org", "test-user", "new-test-password")
+            }
+            waitFor("New item in Books")
+            compose.onNodeWithText("Unsaved manuscript").assertIsDisplayed()
+        }
+    }
+
     private val bookResponse = """
         {"id":42,"status":"draft","title":{"raw":"Unsaved manuscript","rendered":"Unsaved manuscript"},
         "content":{"raw":"","rendered":""}}
@@ -262,10 +285,12 @@ class SelfHostedSessionUiTest {
 
     private fun customPostTransport(
         bookRequest: (String, String) -> String = { _, _ -> "[]" },
+        rejectPassword: () -> Boolean = { false },
         hasBooks: () -> Boolean = { true },
     ) =
         OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
+            val status = if (request.url.encodedPath == "/wp-json/wp/v2/posts" && rejectPassword()) 401 else 200
             val body = when (request.url.encodedPath) {
                 "/wp-json/wp/v2/posts" -> "[]"
                 "/wp-json/wp/v2/books", "/wp-json/wp/v2/books/42" -> bookRequest(request.method, request.url.encodedPath)
@@ -277,7 +302,8 @@ class SelfHostedSessionUiTest {
                 else -> error("Unexpected route: ${request.url.encodedPath}")
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
-                .header("Allow", "GET, POST").code(200).message("OK").body(body.toResponseBody()).build()
+                .header("Allow", "GET, POST").code(status).message(if (status == 200) "OK" else "Unauthorized")
+                .body(body.toResponseBody()).build()
         }.build()
 
     private fun openNewBook() {

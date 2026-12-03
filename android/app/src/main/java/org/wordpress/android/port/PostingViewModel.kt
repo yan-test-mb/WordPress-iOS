@@ -218,8 +218,6 @@ class PostingViewModel internal constructor(
                 restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft)
                 activeWork?.join()
                 if (state.screen == Screen.SiteSettings) loadSiteSettings()
-            } else {
-                pendingCustomPostDraft = null
             }
             restoreWordPressCom()
         }
@@ -407,6 +405,10 @@ class PostingViewModel internal constructor(
             session
         },
         update = {
+            val signedInUsername = (it.posts as? WordPressPosts)?.selfHostedUsername
+            pendingCustomPostDraft = pendingCustomPostDraft?.takeIf { draft ->
+                draft.siteId == it.summary.id && draft.username == signedInUsername
+            }
             savedSelfHostedId = it.summary.id
             addSite(it)
         },
@@ -1115,7 +1117,6 @@ class PostingViewModel internal constructor(
             sessions.replaceWordPressCom(emptyList())
         } else {
             if (clearSavedSite) savedSelfHostedId = null
-            if (pendingCustomPostDraft?.siteId == state.site?.id) pendingCustomPostDraft = null
             state.site?.id?.let(sessions::remove)
         }
         statsSource = null
