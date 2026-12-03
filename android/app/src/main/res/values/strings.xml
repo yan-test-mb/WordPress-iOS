@@ -13,6 +13,9 @@
     <string name="custom_posts_item">item</string>
     <string name="custom_posts_publish_confirmation">Publish this %1$s?</string>
     <string name="custom_posts_empty">No items in this filter.</string>
+    <string name="custom_posts_author_filter">Author filter: %1$s</string>
+    <string name="custom_posts_author_everyone">Everyone</string>
+    <string name="custom_posts_author_mine">Mine</string>
     <string name="custom_posts_load_more">Load more</string>
     <string name="custom_posts_filter_all">All</string>
     <string name="custom_posts_filter_published">Published</string>
@@ -24,6 +27,11 @@
     <string name="editor_format_strikethrough">Strikethrough</string>
     <string name="editor_format_code">Inline code</string>
     <string name="clear_site_address">Clear site address</string>
+    <string name="clear_post_search">Clear post search</string>
+    <string name="schedule_hour">Hour</string>
+    <string name="schedule_minute">Minute</string>
+    <string name="schedule_period">AM or PM</string>
+    <string name="schedule_time_value">%1$s: %2$s</string>
     <string name="site_row_view">View</string>
     <string name="site_row_share">Share</string>
     <string name="site_row_copy_link">Copy Link</string>

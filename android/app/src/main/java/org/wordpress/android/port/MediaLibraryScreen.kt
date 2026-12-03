@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -104,6 +105,9 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     var viewing by rememberSaveable(selected?.id) { mutableStateOf(false) }
     var gridViewerId by rememberSaveable { mutableStateOf<Long?>(null) }
     val grid = key(state.filter) { rememberLazyGridState() }
+    var search by rememberSaveable { mutableStateOf(state.query) }
+    val pinSearch = LocalDensity.current.fontScale >= 1.5f &&
+        LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
     var originalAspect by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable(selected?.id) { mutableStateOf(false) }
     var confirmDiscardUploads by rememberSaveable { mutableStateOf(false) }
@@ -311,8 +315,21 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
             else -> null
         }
         if (selected == null) {
+            LaunchedEffect(search, state.busy, state.selecting) {
+                if (!state.busy && !state.selecting && search.trim() != state.query) {
+                    delay(300)
+                    if (pinSearch) grid.requestScrollToItem(0)
+                    library.search(search)
+                }
+            }
+            if (pinSearch && !state.selecting) {
+                MediaSearchField(search, { search = it }, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp))
+            }
             Box(Modifier.weight(1f)) {
-                MediaGrid(state, grid, library, status, sharing, shareFailed, originalAspect, { originalAspect = !originalAspect }) {
+                MediaGrid(
+                    state, grid, library, status, sharing, shareFailed, search, { search = it },
+                    pinSearch, originalAspect, { originalAspect = !originalAspect },
+                ) {
                     if (it.kind == MediaKind.Image) gridViewerId = it.id else library.select(it)
                 }
             }
@@ -477,17 +494,13 @@ private fun MediaGrid(
     status: String?,
     sharing: Boolean,
     shareFailed: Boolean,
+    search: String,
+    onSearchChange: (String) -> Unit,
+    pinSearch: Boolean,
     originalAspect: Boolean,
     onToggleAspect: () -> Unit,
     onOpen: (MediaItem) -> Unit,
 ) {
-    var search by rememberSaveable { mutableStateOf(state.query) }
-    LaunchedEffect(search, state.busy, state.selecting) {
-        if (!state.busy && !state.selecting && search.trim() != state.query) {
-            delay(300)
-            library.search(search)
-        }
-    }
     var showFilter by rememberSaveable { mutableStateOf(false) }
     val labels = MediaKind.entries.map { stringResource(it.labelRes()) }
     val labelStyle = MaterialTheme.typography.labelMedium
@@ -521,17 +534,8 @@ private fun MediaGrid(
                 if (status != null) {
                     item(span = { GridItemSpan(maxLineSpan) }) { MediaStatus(status, state.error != null || shareFailed) }
                 }
-                if (!state.selecting) item(span = { GridItemSpan(maxLineSpan) }) {
-                    OutlinedTextField(
-                        value = search,
-                        onValueChange = { search = it },
-                        label = { Text(stringResource(R.string.media_search_filename)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        trailingIcon = if (search.isNotEmpty()) {
-                            { TextButton(onClick = { search = "" }) { Text(stringResource(R.string.media_clear_search)) } }
-                        } else null,
-                    )
+                if (!pinSearch && !state.selecting) item(span = { GridItemSpan(maxLineSpan) }) {
+                    MediaSearchField(search, onSearchChange)
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -636,6 +640,20 @@ private fun MediaGrid(
             }
         }
     }
+}
+
+@Composable
+private fun MediaSearchField(search: String, onSearchChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    OutlinedTextField(
+        value = search,
+        onValueChange = onSearchChange,
+        label = { Text(stringResource(R.string.media_search_filename)) },
+        modifier = modifier.fillMaxWidth(),
+        singleLine = true,
+        trailingIcon = if (search.isNotEmpty()) {
+            { TextButton(onClick = { onSearchChange("") }) { Text(stringResource(R.string.media_clear_search)) } }
+        } else null,
+    )
 }
 
 @Composable
@@ -764,7 +782,14 @@ internal fun MediaPreview(
         mutableStateOf<Bitmap?>(MediaThumbnails.cached(item, fullSize, videoHeaders))
     }
     LaunchedEffect(item.thumbnail, item.sourceUrl, item.kind, fullSize, videoHeaders) {
-        if (bitmap == null) bitmap = withContext(Dispatchers.IO) { MediaThumbnails.load(context, item, fullSize, videoHeaders) }
+        if (bitmap == null) {
+            suspend fun load() = withContext(Dispatchers.IO) { MediaThumbnails.load(context, item, fullSize, videoHeaders) }
+            bitmap = load()
+            if (bitmap == null && !fullSize && item.kind == MediaKind.Image && (item.thumbnail != null || item.sourceUrl != null)) {
+                delay(1_500)
+                bitmap = load()
+            }
+        }
     }
     val aspect = if (originalAspect) {
         val width = item.width ?: bitmap?.width

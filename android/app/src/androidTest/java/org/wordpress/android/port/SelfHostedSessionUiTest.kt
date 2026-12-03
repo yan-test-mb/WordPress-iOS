@@ -247,7 +247,17 @@ class SelfHostedSessionUiTest {
     @Test
     @SdkSuppress(minSdkVersion = 29)
     fun restoringWithoutAViewModelReopensMediaWithItsSearch() {
-        withRestoredSession(customPostTransport()) { scenario ->
+        val holdRestore = AtomicBoolean(false)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val transport = customPostTransport(postRequest = { _, _ ->
+            if (holdRestore.compareAndSet(true, false)) {
+                started.countDown()
+                check(release.await(15, TimeUnit.SECONDS))
+            }
+            "[]"
+        })
+        withRestoredSession(transport) { scenario ->
             waitFor("My Site")
             compose.onNodeWithText("Posts").performClick()
             waitFor("Media library")
@@ -256,11 +266,21 @@ class SelfHostedSessionUiTest {
             compose.onNode(hasText("Search media") and hasSetTextAction()).performTextReplacement("portrait")
             waitFor("No Results for “portrait”")
 
-            scenario.onActivity { it.viewModelStore.clear() }
-            scenario.recreate()
+            holdRestore.set(true)
+            try {
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                capturePostRegressionScreenshot("round4-restore")
+                compose.onNodeWithText("Connect your site").assertDoesNotExist()
+                compose.onNodeWithText("Restoring media library…").assertIsDisplayed()
+            } finally {
+                release.countDown()
+            }
 
             waitFor("No Results for “portrait”")
             compose.onNode(hasText("portrait") and hasSetTextAction()).assertExists()
+            capturePostRegressionScreenshot("round4-restored-search")
         }
     }
 
@@ -988,6 +1008,46 @@ class SelfHostedSessionUiTest {
             assertEquals("Edited tagline", submitted.getString("description"))
             assertEquals(setOf("description"), submitted.keys().asSequence().toSet())
             compose.onAllNodesWithText("Renamed elsewhere")[0].assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun categoryLoadFailureIsAnnouncedAndCanBeRetried() {
+        val offline = AtomicBoolean(true)
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val response = when (val path = request.url.encodedPath) {
+                "/wp-json/wp/v2/categories" -> {
+                    if (offline.get()) throw IOException("Offline")
+                    """[{"id":42,"name":"News","parent":0}]"""
+                }
+                "/wp-json/wp/v2/posts" -> "[]"
+                "/wp-json/wp/v2/settings" -> """{"title":"Category site","timezone":"UTC"}"""
+                "/wp-json/wp/v2/types" -> "{}"
+                "/wp-json/wp/v2/users/me" -> """{"id":1,"capabilities":{}}"""
+                else -> error("Unexpected route: $path")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build()
+        withRestoredSession(transport) {
+            waitFor("My Site")
+            compose.onNodeWithText("Posts").performScrollTo().performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            compose.onNodeWithText("Draft · Public").performClick()
+            compose.onNodeWithText("Categories: None").performScrollTo().performClick()
+            waitFor("Couldn't load categories.")
+            capturePostRegressionScreenshot("category-load-failure")
+            compose.onNodeWithText("Couldn't load categories.")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+            offline.set(false)
+            compose.onNodeWithText("Retry").performClick()
+            waitFor("News")
+            compose.onNodeWithText("News").assertIsDisplayed()
+            compose.onNodeWithText("Couldn't load categories.").assertDoesNotExist()
         }
     }
 

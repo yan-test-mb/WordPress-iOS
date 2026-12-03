@@ -30,6 +30,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -112,6 +113,53 @@ class PostPreviewUiTest {
         compose.waitForIdle()
         assertTrue(compose.onAllNodesWithText("Discard unsaved changes?").fetchSemanticsNodes().isEmpty())
         compose.onNode(hasSetTextAction() and hasText("Editor preview")).assertIsDisplayed()
+    }
+
+    @Test
+    fun desktopPreviewKeepsBodyTextReadableAtMaximumFontSize() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val previousFontScale = device.executeShellCommand("settings get system font_scale").trim()
+        try {
+            device.executeShellCommand("settings put system font_scale 2.0")
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
+            compose.onNodeWithText("Try demo").performScrollTo().performClick()
+            compose.onNodeWithText("Posts").performScrollTo().performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            field("Title").performTextReplacement("Post preview")
+            val description = "A description of the unavailable image. ".repeat(8).trim()
+            field("Content").performTextReplacement(
+                """<p>Readable preview text.</p><img src="data:image/png;base64,AA==" alt="$description"/>""",
+            )
+            openPreview()
+            waitForDescription("Mobile preview")
+
+            val paragraph = compose.onNodeWithText("Readable preview text.")
+            fun displayedLineHeight(): Float {
+                paragraph.assertIsDisplayed()
+                val layouts = mutableListOf<TextLayoutResult>()
+                paragraph.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                return paragraph.fetchSemanticsNode().boundsInRoot.height / layouts.single().lineCount
+            }
+
+            val mobileLineHeight = displayedLineHeight()
+            compose.onNodeWithText("Desktop").performClick()
+            waitForDescription("Desktop preview")
+            capturePostRegressionScreenshot("desktop-preview-large-text")
+            val desktopLineHeight = displayedLineHeight()
+            assertTrue("Desktop line height $desktopLineHeight vs mobile $mobileLineHeight", desktopLineHeight >= mobileLineHeight * .85f)
+
+            val placeholder = compose.onNodeWithContentDescription(description)
+            val loadingHeight = with(compose.density) { 160.dp.roundToPx() }
+            compose.waitUntil("Broken image expands beyond its loading height", 10_000) {
+                placeholder.fetchSemanticsNode().size.height > loadingHeight
+            }
+        } finally {
+            device.executeShellCommand(
+                if (previousFontScale == "null") "settings delete system font_scale"
+                else "settings put system font_scale $previousFontScale",
+            )
+        }
     }
 
     @Test
