@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
+import org.wordpress.android.port.CustomPostType
 import org.wordpress.android.port.Post
 import org.wordpress.android.port.PostEditDraft
 import org.wordpress.android.port.PostSaveOptions
@@ -60,8 +61,10 @@ internal fun BlockEditorScreen(
     busy: Boolean,
     back: () -> Unit,
     save: (String, String, PostSaveOptions) -> Unit,
-    customTypeName: String? = null,
+    customType: CustomPostType? = null,
 ) {
+    val customTypeName = customType?.name
+    val hasTitle = customType?.features?.contains("title") != false
     val initialTitle = post?.title.orEmpty()
     val initialBody = post?.body.orEmpty()
     val initialSettings = remember(post) { PostSettingsDraft.fromPost(post) }
@@ -289,14 +292,16 @@ internal fun BlockEditorScreen(
             }
         }
 
-        OutlinedTextField(
-            value = draft.title,
-            onValueChange = { draft = draft.copy(title = it) },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Title") },
-            singleLine = true,
-            enabled = !busy,
-        )
+        if (hasTitle) {
+            OutlinedTextField(
+                value = draft.title,
+                onValueChange = { draft = draft.copy(title = it) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Title") },
+                singleLine = true,
+                enabled = !busy,
+            )
+        }
 
         if (draft.codeMode) {
             Text(

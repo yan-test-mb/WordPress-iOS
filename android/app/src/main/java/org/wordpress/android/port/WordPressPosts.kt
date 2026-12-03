@@ -40,6 +40,7 @@ class WordPressPosts private constructor(
     private var scheduledCursor: ScheduledCursor? = null
     private val postsRoute get() = customType?.restBase ?: "posts"
     private val postsNamespace get() = customType?.restNamespace ?: "wp/v2"
+    private val hasTitle get() = customType?.features?.contains("title") != false
     private val readClient = client.newBuilder().retryOnConnectionFailure(true).build()
     private val writeClient = if (wordpressComId != null) client else client.newBuilder()
         .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
@@ -200,7 +201,7 @@ class WordPressPosts private constructor(
         }
         val data = JSONArray(response.body)
         return ListedPosts(
-            List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
+            List(data.length()) { index -> parsePost(data.getJSONObject(index), hasTitle, isEditable = false) },
             response.totalPages,
         )
     }
@@ -219,10 +220,10 @@ class WordPressPosts private constructor(
     override fun open(id: Long): Post {
         val route = "$postsRoute/$id"
         return try {
-            parsePost(JSONObject(request(route, "context" to "edit", namespace = postsNamespace).body))
+            parsePost(JSONObject(request(route, "context" to "edit", namespace = postsNamespace).body), hasTitle)
         } catch (error: WordPressRequestException) {
             if (error.status != 401 && error.status != 403) throw error
-            parsePost(JSONObject(request(route, "context" to "view", namespace = postsNamespace).body), isEditable = false)
+            parsePost(JSONObject(request(route, "context" to "view", namespace = postsNamespace).body), hasTitle, isEditable = false)
         }
     }
 
@@ -232,7 +233,7 @@ class WordPressPosts private constructor(
     override fun save(previous: Post?, title: String, body: String, options: PostSaveOptions): Post {
         val params = JSONObject()
         val status = options.status
-        if (title != previous?.title) params.put("title", title)
+        if (hasTitle && title != previous?.title) params.put("title", title)
         if (body != previous?.body) params.put("content", body)
         if (status != null || previous == null) params.put("status", status ?: "draft")
 
@@ -279,7 +280,7 @@ class WordPressPosts private constructor(
             "context" to "edit",
             body = params,
             namespace = postsNamespace,
-        ).body))
+        ).body), hasTitle)
     }
 
     private fun siteEndpoint(route: String, namespace: String = "wp/v2"): HttpUrl =
@@ -440,8 +441,8 @@ class WordPressPosts private constructor(
                 root.resolve(route)!!
             }
 
-        private fun parsePost(data: JSONObject, isEditable: Boolean = true): Post {
-            val title = data.getJSONObject("title")
+        private fun parsePost(data: JSONObject, hasTitle: Boolean, isEditable: Boolean = true): Post {
+            val title = if (hasTitle) data.getJSONObject("title") else null
             val content = data.getJSONObject("content")
             val excerptObj = data.optJSONObject("excerpt")
             val excerpt = when {
@@ -451,11 +452,11 @@ class WordPressPosts private constructor(
             }
             return Post(
                 id = data.getLong("id"),
-                title = if (isEditable) title.getString("raw") else "",
+                title = if (isEditable) title?.getString("raw").orEmpty() else "",
                 body = if (isEditable) content.getString("raw") else "",
                 status = data.getString("status"),
                 preview = content.getString("rendered"),
-                displayTitle = title.getString("rendered"),
+                displayTitle = title?.getString("rendered").orEmpty(),
                 isEditable = isEditable,
                 dateGmt = if (data.isNull("date_gmt")) null else parseDateGmt(data.getString("date_gmt")),
                 modifiedGmt = if (data.isNull("modified_gmt")) null else parseDateGmt(data.getString("modified_gmt")),

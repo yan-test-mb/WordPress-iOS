@@ -7,6 +7,7 @@ data class CustomPostType internal constructor(
     val name: String,
     internal val restBase: String,
     internal val restNamespace: String,
+    internal val features: Set<String>,
 )
 
 enum class CustomPostFilter(internal val label: Int, internal val statuses: String) {
@@ -30,10 +31,11 @@ internal fun JSONObject.customPostTypes(): List<CustomPostType> =
     keys().asSequence().mapNotNull { key ->
         val details = optJSONObject(key) ?: return@mapNotNull null
         val slug = details.optString("slug", key)
-        val editor = details.optJSONObject("supports")?.opt("editor")
+        val supports = details.optJSONObject("supports") ?: return@mapNotNull null
+        val features = supports.keys().asSequence().filter { supports.opt(it) != false && !supports.isNull(it) }.toSet()
         if (slug.isBlank() || slug in coreTypes || !details.optBoolean("viewable") ||
             details.optJSONObject("visibility")?.optBoolean("show_ui") != true ||
-            editor == null || editor == JSONObject.NULL || editor == false
+            "editor" !in features
         ) return@mapNotNull null
 
         val restBase = details.optString("rest_base").ifBlank { slug }
@@ -41,5 +43,5 @@ internal fun JSONObject.customPostTypes(): List<CustomPostType> =
         if (!routeSegment.matches(restBase) || !restNamespace.split('/').all(routeSegment::matches)) {
             return@mapNotNull null
         }
-        CustomPostType(slug, details.optString("name").ifBlank { slug }, restBase, restNamespace)
+        CustomPostType(slug, details.optString("name").ifBlank { slug }, restBase, restNamespace, features)
     }.distinctBy(CustomPostType::slug).sortedBy(CustomPostType::name).toList()

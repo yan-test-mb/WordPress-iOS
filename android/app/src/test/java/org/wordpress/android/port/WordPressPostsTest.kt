@@ -54,7 +54,10 @@ class WordPressPostsTest {
         val site = WordPressPosts.connect("example.org", "writer", "token", transport)
 
         assertEquals(
-            listOf(CustomPostType("album", "Albums", "album", "music/v1"), CustomPostType("book", "Books", "library", "wp/v2")),
+            listOf(
+                CustomPostType("album", "Albums", "album", "music/v1", setOf("editor")),
+                CustomPostType("book", "Books", "library", "wp/v2", setOf("editor")),
+            ),
             site.customPostTypes(),
         )
     }
@@ -86,7 +89,7 @@ class WordPressPostsTest {
             reply(request, 200, body, pages = "3")
         }
         val site = WordPressPosts.connect("https://example.org/?rest_route=/", "writer", "token", transport)
-        val type = CustomPostType("book", "Books", "titles", "library/v1")
+        val type = CustomPostType("book", "Books", "titles", "library/v1", setOf("title", "editor"))
         for (filter in CustomPostFilter.entries) {
             assertTrue(site.forType(type, filter).list(2).hasMore)
         }
@@ -98,6 +101,30 @@ class WordPressPostsTest {
         assertEquals("publish", books.save(created, created.title, created.body, "publish").status)
         assertEquals(expectedQueries, queries)
         assertEquals(listOf("/library/v1/titles" to "draft", "/library/v1/titles/7" to "publish"), writes)
+    }
+
+    @Test
+    fun titlelessCustomPostsCanBeListedOpenedAndSaved() {
+        val data = JSONObject(draft).apply { remove("title") }.toString()
+        val transport = transport { request ->
+            when {
+                request.url.encodedPath.endsWith("/users/me") -> reply(request, 200, """{"id":1}""")
+                request.method == "POST" -> {
+                    val payload = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+                    assertFalse(payload.has("title"))
+                    assertEquals("New body", payload.getString("content"))
+                    reply(request, 200, data)
+                }
+                request.url.encodedPath.endsWith("/notes") -> reply(request, 200, "[$data]")
+                request.url.encodedPath.endsWith("/notes/7") -> reply(request, 200, data)
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+        val site = WordPressPosts.connect("example.org", "writer", "token", transport)
+        val notes = site.forType(CustomPostType("note", "Notes", "notes", "wp/v2", setOf("editor")), CustomPostFilter.All)
+        assertEquals("", notes.list(1).posts.single().displayTitle)
+        assertEquals("", notes.open(7).title)
+        assertEquals(7L, notes.save(null, "", "New body", "draft").id)
     }
 
     @Test

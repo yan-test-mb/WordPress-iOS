@@ -269,7 +269,7 @@ internal fun WordPressApp(
                                 checkNotNull(state.current), posting::back, posting::edit, clockPreference, state.customPostType?.name,
                             )
                             Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
-                                BlockEditorScreen(state.current, state.busy, posting::back, posting::save, state.customPostType?.name)
+                                BlockEditorScreen(state.current, state.busy, posting::back, posting::save, state.customPostType)
                             }
                         }
                     }
