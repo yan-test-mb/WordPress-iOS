@@ -417,7 +417,7 @@ private fun MediaKind?.labelRes(): Int = when (this) {
     MediaKind.Document -> R.string.media_filter_documents
 }
 
-private fun ContentResolver.mediaUpload(uri: Uri): MediaUpload {
+internal fun ContentResolver.mediaUpload(uri: Uri): MediaUpload {
     val info = query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
         if (!cursor.moveToFirst()) return@use null
         val nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)

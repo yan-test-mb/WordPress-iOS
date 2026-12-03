@@ -26,16 +26,24 @@ internal object MediaThumbnails {
         val source = if (fullSize && item.kind == MediaKind.Image) item.sourceUrl ?: thumbnail else thumbnail
         source ?: return null
         val size = if (fullSize) 1024 else IMAGE_SIZE
-        val result = loadSource(resolver, item, source, size)
-        return result ?: if (thumbnail != null && thumbnail != source) loadSource(resolver, item, thumbnail, IMAGE_SIZE) else null
+        val result = loadSource(resolver, source, item.kind, item.sourceUrl, size)
+        return result ?: thumbnail?.takeIf { it != source }?.let {
+            loadSource(resolver, it, item.kind, item.sourceUrl, IMAGE_SIZE)
+        }
     }
 
-    private fun loadSource(resolver: ContentResolver, item: MediaItem, source: String, size: Int): Bitmap? {
+    fun loadImageUrl(resolver: ContentResolver, source: String): Bitmap? {
+        val trimmed = source.trim()
+        if (trimmed.isEmpty()) return null
+        return loadSource(resolver, trimmed, MediaKind.Image, trimmed, IMAGE_SIZE)
+    }
+
+    private fun loadSource(resolver: ContentResolver, source: String, kind: MediaKind, sourceUrl: String?, size: Int): Bitmap? {
         val key = "$size:$source"
         return cache.get(key) ?: try {
             val uri = Uri.parse(source)
-            val decoded = if (uri.scheme == "content") loadLocal(resolver, uri, item.kind, size) else {
-                if (item.kind == MediaKind.Video && source == item.sourceUrl) null else loadRemote(source, size)
+            val decoded = if (uri.scheme == "content") loadLocal(resolver, uri, kind, size) else {
+                if (kind == MediaKind.Video && source == sourceUrl) null else loadRemote(source, size)
             }
             decoded?.also { cache.put(key, it) }
         } catch (_: IOException) {
