@@ -3,6 +3,7 @@ package org.wordpress.android.port
 import android.content.ClipboardManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -42,6 +43,18 @@ class ReaderScreenTest {
             val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
             assertEquals(url, clipboard?.primaryClip?.getItemAt(0)?.text)
         }
+    }
+
+    @Test
+    fun emptyFollowingLinksToDiscover() {
+        launchReader("test") { path ->
+            if (path.endsWith("/following")) """{"posts":[]}""" else """{"cards":[]}"""
+        }
+        waitFor("No articles found.")
+        compose.onNodeWithText("Following").performClick()
+        waitFor("Explore Discover")
+        compose.onNodeWithText("Explore Discover").performClick()
+        compose.onNodeWithText("Discover").assertIsSelected()
     }
 
     private fun launchReader(token: String? = null, response: (String) -> String) {

@@ -124,6 +124,11 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                             },
                             Modifier.padding(16.dp),
                         )
+                        if (state.feed == ReaderFeed.Following) {
+                            TextButton({ reader.select(ReaderFeed.Discover) }, Modifier.padding(horizontal = 8.dp)) {
+                                Text("Explore Discover")
+                            }
+                        }
                     }
                 }
                 items(state.posts, key = ReaderPost::key) { post ->
