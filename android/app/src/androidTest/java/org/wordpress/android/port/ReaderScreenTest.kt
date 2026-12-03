@@ -16,8 +16,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithText
@@ -281,27 +283,38 @@ class ReaderScreenTest {
     @Test
     fun commentReplyKeepsItsTargetAcrossRestorationAndPostsToTheThread() {
         val restoration = StateRestorationTester(compose)
+        val releaseComments = CountDownLatch(1)
         launchReader("test", restoration = restoration) { path ->
             when (path) {
                 "/wpcom/v2/read/streams/discover" ->
                     """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"An article","content":"Body",
                         "discussion":{"comments_open":true,"comment_count":1}}}]}"""
-                "/rest/v1.1/sites/2/posts/1/replies" ->
+                "/rest/v1.1/sites/2/posts/1/replies" -> {
+                    check(releaseComments.await(10, TimeUnit.SECONDS))
                     """{"found":1,"comments":[{"ID":9,"author":{"name":"Alice"},"content":"First comment"}]}"""
+                }
                 "/rest/v1.1/sites/2/comments/9/replies/new", "/rest/v1.3/read/menu" -> "{}"
                 "/wpcom/v2/read/saved/keys" -> """{"keys":[]}"""
                 else -> error("Unexpected Reader request: $path")
             }
         }
         waitFor("Comments (1)")
-        compose.onNodeWithText("Comments (1)").performClick()
-        waitFor("Reply to Alice")
-        compose.onNodeWithText("Reply to Alice").performClick()
+        try {
+            compose.onNodeWithText("Comments (1)").performClick()
+            compose.onNodeWithText("Comments").assertIsDisplayed()
+        } finally {
+            releaseComments.countDown()
+        }
+        val replyToAlice = hasText("Reply to Alice") and hasClickAction()
+        compose.waitUntil(5_000) { compose.onAllNodes(replyToAlice).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(replyToAlice).performClick()
         compose.onNodeWithText("Cancel reply to Alice").assertIsDisplayed()
         restoration.emulateSavedInstanceStateRestore()
         waitFor("Cancel reply to Alice")
         compose.onNode(hasSetTextAction()).performTextInput("Thread reply")
-        compose.onNodeWithText("Post reply").performClick()
+        val postReply = hasText("Post reply") and isEnabled()
+        compose.waitUntil(5_000) { compose.onAllNodes(postReply).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(postReply).performClick()
         waitFor("Write a comment")
         compose.onNodeWithText("Cancel reply to Alice").assertDoesNotExist()
     }
