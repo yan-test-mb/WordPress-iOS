@@ -26,6 +26,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,11 +44,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -104,10 +107,12 @@ fun EditorPreview(title: String, summary: String, html: String, onClose: () -> U
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         Box(Modifier.scaledToFit(viewport, scale), contentAlignment = Alignment.TopCenter) {
-                            PostContent(
-                                html.ifBlank { "<p>This post has no content.</p>" },
-                                Modifier.widthIn(max = ContentWidth).padding(16.dp),
-                            )
+                            MaterialTheme(typography = previewTypography(scale)) {
+                                PostContent(
+                                    html.ifBlank { "<p>This post has no content.</p>" },
+                                    Modifier.widthIn(max = ContentWidth).padding(16.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -197,6 +202,26 @@ private fun PreviewDevicePicker(device: PreviewDevice, selectDevice: (PreviewDev
             }
         }
     }
+}
+
+@Composable
+private fun previewTypography(scale: Float): Typography {
+    val density = LocalDensity.current
+    val type = MaterialTheme.typography
+    val compensation = 1f + (1f / scale - 1f) * (density.fontScale - 1f).coerceIn(0f, 1f)
+    if (compensation == 1f) return type
+
+    fun TextUnit.compensated() = with(density) { (toDp() * compensation).toSp() }
+    fun TextStyle.compensated() = copy(fontSize = fontSize.compensated(), lineHeight = lineHeight.compensated())
+    return type.copy(
+        headlineSmall = type.headlineSmall.compensated(),
+        titleLarge = type.titleLarge.compensated(),
+        titleMedium = type.titleMedium.compensated(),
+        titleSmall = type.titleSmall.compensated(),
+        bodyLarge = type.bodyLarge.compensated(),
+        bodyMedium = type.bodyMedium.compensated(),
+        bodySmall = type.bodySmall.compensated(),
+    )
 }
 
 private fun Modifier.scaledToFit(viewport: Dp, scale: Float): Modifier = layout { measurable, constraints ->

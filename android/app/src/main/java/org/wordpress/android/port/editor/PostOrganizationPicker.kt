@@ -41,6 +41,7 @@ import org.wordpress.android.port.PostChoice
 import org.wordpress.android.port.PostChoiceKind
 import org.wordpress.android.port.PostOrganization
 import org.wordpress.android.port.categoryHierarchy
+import org.wordpress.android.port.displayCount
 
 internal class PostChoiceCatalog(private val source: PostOrganization?) {
     val available = source != null
@@ -78,10 +79,11 @@ internal class PostChoiceCatalog(private val source: PostOrganization?) {
         }
     }
 
+    @Composable
     fun summary(kind: PostChoiceKind, selected: List<Long>, empty: String = "None"): String {
         if (selected.isEmpty()) return empty
         val names = entries[kind].orEmpty().associate { it.id to it.displayName() }
-        if (selected.any { it !in names }) return "${selected.size} selected"
+        if (selected.any { it !in names }) return "${displayCount(selected.size)} selected"
         return selected.mapNotNull(names::get).joinToString(", ")
     }
 }
@@ -109,11 +111,15 @@ internal fun PostOrganizationPicker(
         text = {
             Column {
                 val loadError = catalog.errors[kind]
-                if (loadError != null) {
-                    Text(loadError)
-                    TextButton(onClick = { scope.launch { catalog.load(kind) } }) { Text("Retry") }
-                } else if (choices == null) {
-                    Text("Loading…")
+                if (choices == null) {
+                    Text(
+                        loadError ?: "Loading…",
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = if (loadError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (loadError != null) {
+                        TextButton(onClick = { scope.launch { catalog.load(kind) } }) { Text("Retry") }
+                    }
                 } else {
                     OutlinedTextField(
                         value = query, onValueChange = { query = it; addError = null },

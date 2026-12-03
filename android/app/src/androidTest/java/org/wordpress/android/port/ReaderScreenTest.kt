@@ -85,9 +85,11 @@ class ReaderScreenTest {
     fun arabicDateKeepsItsOrderInAnEnglishByline() {
         launchReader(locale = Locale.forLanguageTag("ar")) {
             """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Dated article",
-                "author":{"name":"A writer"},"date":"2026-12-03T10:00:00Z"}}]}"""
+                "author":{"name":"A writer"},"date":"2026-12-03T10:00:00Z",
+                "discussion":{"comment_count":26}}}]}"""
         }
         waitFor("Dated article")
+        compose.onNodeWithText("Comments (٢٦)").assertIsDisplayed()
         val results = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText("By A writer", substring = true, useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
@@ -95,6 +97,7 @@ class ReaderScreenTest {
         val label = layout.layoutInput.text.text
         val fields = label.indices.filter { label[it].isDigit() && (it == 0 || !label[it - 1].isDigit()) }
         assertEquals(label, 3, fields.size)
+        assertTrue("The date should use Arabic-Indic digits: $label", label.filter(Char::isDigit).all { it in '٠'..'٩' })
         val (day, month, year) = fields.map { layout.getBoundingBox(it).left }
         assertTrue("The Arabic date should read day/month/year from right to left", day > month && month > year)
     }
@@ -326,15 +329,27 @@ class ReaderScreenTest {
         waitFor("Site parent article")
         compose.onNodeWithText("Site parent article").performScrollTo().performClick()
         val parent = compose.runOnIdle { checkNotNull(reader.state.article) }
-        compose.waitUntil(10_000) {
-            compose.runOnUiThread {
-                currentWebView()?.let { webView ->
-                    if (reader.articleScroll(parent).first > 0 && webView.scrollY > 0) true
-                    else {
-                        webView.pageDown(true)
-                        false
+        var scrollRequested = false
+        compose.waitUntil("parent WebView scroll is saved", 10_000) {
+            val view = compose.runOnUiThread { currentWebView() } ?: return@waitUntil false
+            if (!scrollRequested && evaluateWebScript(
+                    view, "document.readyState === 'complete' && !!document.querySelector('footer a.reader-related')",
+                ) == "true"
+            ) {
+                compose.runOnUiThread {
+                    if (currentWebView() === view && view.canScrollVertically(1)) {
+                        scrollRequested = true
+                        view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+                            override fun onComplete(requestId: Long) {
+                                if (currentWebView() === view) view.scrollTo(0, view.height)
+                            }
+                        })
                     }
-                } ?: false
+                }
+            }
+            compose.runOnUiThread {
+                val savedScrollY = reader.articleScroll(parent).first
+                currentWebView() === view && savedScrollY > 0 && view.scrollY == savedScrollY
             }
         }
         val previousScrollY = compose.runOnIdle { reader.articleScroll(parent).first }
@@ -405,31 +420,17 @@ class ReaderScreenTest {
     }
 
     private fun webTargetPoint(view: WebView, selector: String): Point? {
-        val result = CompletableFuture<String>()
-        val javascriptWasEnabled = compose.runOnUiThread {
-            view.settings.javaScriptEnabled.also {
-                view.settings.javaScriptEnabled = true
-                view.evaluateJavascript(
-                    """(() => {
-                        const target = document.querySelector(${JSONObject.quote(selector)});
-                        if (!target) return null;
-                        target.scrollIntoView({block: 'center'});
-                        const {left, top, width, height} = target.getBoundingClientRect();
-                        const x = left + width / 2, y = top + height / 2;
-                        return target.contains(document.elementFromPoint(x, y)) ? [x, y, innerWidth] : null;
-                    })()""",
-                ) { value -> result.complete(value) }
-            }
-        }
-        val coordinates = try {
-            result.get(1, TimeUnit.SECONDS)
-        } catch (_: TimeoutException) {
-            return null
-        } finally {
-            compose.runOnUiThread {
-                if (view.isAttachedToWindow) view.settings.javaScriptEnabled = javascriptWasEnabled
-            }
-        }
+        val coordinates = evaluateWebScript(
+            view,
+            """(() => {
+                const target = document.querySelector(${JSONObject.quote(selector)});
+                if (!target) return null;
+                target.scrollIntoView({block: 'center'});
+                const {left, top, width, height} = target.getBoundingClientRect();
+                const x = left + width / 2, y = top + height / 2;
+                return target.contains(document.elementFromPoint(x, y)) ? [x, y, innerWidth] : null;
+            })()""",
+        ) ?: return null
         if (coordinates == "null") return null
         val point = JSONArray(coordinates)
         return compose.runOnUiThread {
@@ -437,6 +438,25 @@ class ReaderScreenTest {
             val origin = IntArray(2).also(view::getLocationOnScreen)
             val scale = view.width / point.getDouble(2)
             Point(origin[0] + (point.getDouble(0) * scale).roundToInt(), origin[1] + (point.getDouble(1) * scale).roundToInt())
+        }
+    }
+
+    private fun evaluateWebScript(view: WebView, script: String): String? {
+        val result = CompletableFuture<String>()
+        val javascriptWasEnabled = compose.runOnUiThread {
+            view.settings.javaScriptEnabled.also {
+                view.settings.javaScriptEnabled = true
+                view.evaluateJavascript(script) { value -> result.complete(value) }
+            }
+        }
+        return try {
+            result.get(1, TimeUnit.SECONDS)
+        } catch (_: TimeoutException) {
+            null
+        } finally {
+            compose.runOnUiThread {
+                if (view.isAttachedToWindow) view.settings.javaScriptEnabled = javascriptWasEnabled
+            }
         }
     }
 

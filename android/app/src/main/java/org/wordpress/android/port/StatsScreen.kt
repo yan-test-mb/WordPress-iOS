@@ -40,6 +40,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -54,7 +55,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
-import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -201,7 +201,7 @@ private fun Traffic(
                             FilterChip(
                                 selected = item == metric,
                                 onClick = { onSelectMetric(item) },
-                                label = { Text("${stringResource(item.label)} ${formattedCount(count)}") },
+                                label = { Text("${stringResource(item.label)} ${displayCount(count)}") },
                             )
                         }
                     }
@@ -252,7 +252,7 @@ private fun Insights(source: StatsSource, refresh: Int, onCredentialsRejected: (
             StatsContent(overview, { overviewRetry++ }) { data ->
                 data.totals.forEach { (metric, count) -> StatsValue(stringResource(metric.label), count) }
                 if (data.bestDay != null && data.bestDayViews != null && data.bestDayViews > 0) {
-                    Text(stringResource(R.string.stats_best_day, formatDate(data.bestDay), formattedCount(data.bestDayViews)))
+                    Text(stringResource(R.string.stats_best_day, formatDate(data.bestDay), displayCount(data.bestDayViews)))
                 } else if (data.totals.isEmpty()) {
                     Text(stringResource(R.string.stats_empty_insight))
                 }
@@ -264,7 +264,7 @@ private fun Insights(source: StatsSource, refresh: Int, onCredentialsRejected: (
                     Text(stringResource(R.string.stats_popular_day, it.getDisplayName(TextStyle.FULL, Locale.getDefault())))
                 }
                 data.hour?.let {
-                    val hour = LocalTime.of(it, 0).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+                    val hour = formatTime(LocalTime.of(it, 0))
                     Text(stringResource(R.string.stats_popular_hour, hour))
                 }
                 if (data.weekday == null && data.hour == null) {
@@ -302,16 +302,14 @@ private fun StatsChart(points: List<StatsPoint>, range: StatsRange, selectedTime
         }
     }
     val label = when (range.period) {
-        StatsPeriod.Day -> selected.time.toLocalTime().format(
-            DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT),
-        )
+        StatsPeriod.Day -> formatTime(selected.time.toLocalTime())
         StatsPeriod.Year -> selected.time.month.getDisplayName(TextStyle.FULL, Locale.getDefault())
         else -> formatDate(selected.time.toLocalDate())
     }
     val previousPoint = stringResource(R.string.stats_previous_point)
     val nextPoint = stringResource(R.string.stats_next_point)
     Text(
-        stringResource(R.string.stats_chart_point, label, formattedCount(selected.value)),
+        stringResource(R.string.stats_chart_point, label, displayCount(selected.value)),
         Modifier.semantics {
             liveRegion = LiveRegionMode.Polite
             customActions = buildList {
@@ -378,7 +376,7 @@ private fun StatsValue(label: String, count: Long, modifier: Modifier = Modifier
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, Modifier.weight(1f))
-        Text(formattedCount(count), fontWeight = FontWeight.SemiBold)
+        Text(displayCount(count), fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -428,6 +426,12 @@ private fun dateRangeLabel(range: StatsRange): String {
     )
 }
 
-private fun formatDate(date: LocalDate): String = date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+@Composable
+private fun formatDate(date: LocalDate): String = date.format(
+    DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withDisplayLocale(LocalConfiguration.current.locales[0]),
+)
 
-private fun formattedCount(count: Long): String = NumberFormat.getIntegerInstance().format(count)
+@Composable
+private fun formatTime(time: LocalTime): String = time.format(
+    DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withDisplayLocale(LocalConfiguration.current.locales[0]),
+)

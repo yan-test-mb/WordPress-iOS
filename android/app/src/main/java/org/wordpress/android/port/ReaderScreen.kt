@@ -532,9 +532,9 @@ private fun ReaderCard(
             if (state.signedIn && !post.isPrivate && onReblog != null) {
                 TextButton({ onReblog(post) }, enabled = !state.updating) { Text("Reblog") }
             }
-            if (post.canReadComments) TextButton(showComments) { Text("Comments (${post.commentCount})") }
+            if (post.canReadComments) TextButton(showComments) { Text("Comments (${displayCount(post.commentCount)})") }
             if (state.signedIn && post.canLike) TextButton({ reader.toggleLike(post) }, enabled = !state.updating) {
-                Text(if (post.liked) "Unlike (${post.likeCount})" else "Like (${post.likeCount})")
+                Text("${if (post.liked) "Unlike" else "Like"} (${displayCount(post.likeCount)})")
             }
             if (state.signedIn || !post.isPrivate) TextButton(
                 { reader.toggleSave(post) },
@@ -579,7 +579,7 @@ private fun ReaderByline(post: ReaderPost, showTime: Boolean) {
         post.publishedAt?.let {
             val formatter = if (showTime) DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
             else DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-            val date = it.format(formatter.withLocale(locale))
+            val date = it.format(formatter.withDisplayLocale(locale))
             add(if (author.isBlank()) date else BidiFormatter.getInstance(Locale.ENGLISH).unicodeWrap(date))
         }
     }.joinToString(" · ")
@@ -649,7 +649,7 @@ private fun ReaderArticle(
                 TextButton({ onReblog(post) }, enabled = canUpdate) { Text("Reblog") }
             }
             if (post.canLike) TextButton({ reader.toggleLike(post) }, enabled = canUpdate) {
-                Text(if (post.liked) "Unlike (${post.likeCount})" else "Like (${post.likeCount})")
+                Text("${if (post.liked) "Unlike" else "Like"} (${displayCount(post.likeCount)})")
             }
             if (post.canFollow) TextButton({ reader.toggleFollow(post) }, enabled = canUpdate) {
                 Text(if (post.following) "Unfollow site" else "Follow site")
@@ -661,7 +661,7 @@ private fun ReaderArticle(
                 Text(if (state.isSaved(post)) "Remove save" else "Save")
             }
             if (webUrl(post.url)) TextButton({ openReaderLink(context, post.url) }) { Text("Open original") }
-            if (post.canReadComments) TextButton(showComments) { Text("Comments (${post.commentCount})") }
+            if (post.canReadComments) TextButton(showComments) { Text("Comments (${displayCount(post.commentCount)})") }
             if (webUrl(post.url)) {
                 TextButton({
                     val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, post.url)
@@ -821,7 +821,8 @@ private fun ReaderArticleBody(
     }
     val currentOpenTag by rememberUpdatedState(openTag)
     val currentOpenRelated by rememberUpdatedState(openRelated)
-    val extras = remember(post.key, post.tags, related) { ReaderArticleExtras(post, related) }
+    val locale = LocalConfiguration.current.locales[0]
+    val extras = remember(post.key, post.tags, related, locale) { ReaderArticleExtras(post, related, locale) }
     key(post.key, post.url, content, font, palette, extras) {
         AndroidView(
             modifier = modifier,

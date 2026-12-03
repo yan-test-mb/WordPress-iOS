@@ -29,21 +29,29 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import java.time.Instant
+import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import org.wordpress.android.port.CustomPostType
 import org.wordpress.android.port.MediaRepository
 import org.wordpress.android.port.R
+import org.wordpress.android.port.displayCount
 import org.wordpress.android.port.postSettingsDraftSaver
 import org.wordpress.android.port.PostChoiceKind
 import org.wordpress.android.port.supports
+import org.wordpress.android.port.withDisplayLocale
+
+private val tomorrowShortcutTime = LocalTime.of(9, 0)
+private val shortcutTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable
 internal fun PostSettingsDialog(
@@ -140,23 +148,22 @@ internal fun PostSettingsDialog(
                             status = "future",
                         )
                     }) {
-                        Text("+1 hour")
+                        Text("+${displayCount(1)} hour")
                     }
                     OutlinedButton(onClick = {
                         val tomorrow = Instant.now()
                             .atZone(zone)
                             .plusDays(1)
-                            .withHour(9)
-                            .withMinute(0)
-                            .withSecond(0)
-                            .withNano(0)
+                            .with(tomorrowShortcutTime)
                             .toInstant()
                         draft = draft.copy(
                             scheduledDateGmt = PostSettingsDraft.formatUtc(tomorrow),
                             status = "future",
                         )
                     }) {
-                        Text("Tomorrow 09:00")
+                        val time = shortcutTimeFormatter.withDisplayLocale(LocalConfiguration.current.locales[0])
+                            .format(tomorrowShortcutTime)
+                        Text("Tomorrow $time")
                     }
                 }
 

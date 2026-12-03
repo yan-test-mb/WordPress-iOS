@@ -135,6 +135,7 @@ internal data class PostSyncResult(val post: Post, val conflict: PostConflict? =
 internal data class OfflinePostPage(
     val page: PostPage,
     val conflicts: List<PostConflict> = emptyList(),
+    val fromOfflineCache: Boolean = false,
 )
 
 internal class OfflinePostSync(
@@ -144,14 +145,17 @@ internal class OfflinePostSync(
 ) {
     fun hasPending(posts: Posts): Boolean = posts.offlineEditsKey?.let { edits.list(it).isNotEmpty() } == true
 
-    fun list(posts: Posts, page: Int, fallback: PostPage? = null): OfflinePostPage {
+    fun list(posts: Posts, page: Int, fallback: PostPage? = null, allowEmptyOfflineFallback: Boolean = false): OfflinePostPage {
         val pending = posts.offlineEditsKey?.let(edits::list).orEmpty()
         val listed = try {
             posts.list(page)
         } catch (error: IOException) {
-            if (!error.isConnectionFailure() || page != 1 || pending.isEmpty()) throw error
+            if (!error.isConnectionFailure() || page != 1 || (pending.isEmpty() && !allowEmptyOfflineFallback)) throw error
             val cached = fallback ?: PostPage(emptyList())
-            return OfflinePostPage(cached.copy(posts = merge(cached.posts, pending.map { it.asPost() })))
+            return OfflinePostPage(
+                cached.copy(posts = merge(cached.posts, pending.map { it.asPost() })),
+                fromOfflineCache = true,
+            )
         }
         if (page != 1 || pending.isEmpty()) return OfflinePostPage(listed)
         val synced = pending.map { edit ->
@@ -176,9 +180,18 @@ internal class OfflinePostSync(
         )
     }
 
-    fun search(posts: Posts, page: Int, term: String): PostPage {
-        val listed = posts.list(page, term)
+    fun search(posts: Posts, page: Int, term: String, cachedResults: List<Post> = emptyList()): PostPage {
         val pending = posts.offlineEditsKey?.let(edits::list).orEmpty().map(LocalPostEdit::asPost)
+        val listed = try {
+            posts.list(page, term)
+        } catch (error: IOException) {
+            if (!error.isConnectionFailure() || page != 1 ||
+                pending.none { edit -> edit.matchesSearch(term) || cachedResults.any { it.id == edit.id } }
+            ) {
+                throw error
+            }
+            PostPage(cachedResults)
+        }
         if (pending.isEmpty()) return listed
         val local = pending.associateBy(Post::id)
         val found = listed.posts.map { local[it.id] ?: it }.filter { it.id !in local || it.matchesSearch(term) }
@@ -193,6 +206,8 @@ internal class OfflinePostSync(
 
     fun queuedCreation(posts: Posts, token: String): Post? =
         posts.offlineEditsKey?.let(edits::list)?.firstOrNull { it.creationToken == token }?.asPost()
+
+    fun queuedCreationToken(posts: Posts, id: Long): String? = pending(posts, id)?.creationToken
 
     fun save(
         posts: Posts,

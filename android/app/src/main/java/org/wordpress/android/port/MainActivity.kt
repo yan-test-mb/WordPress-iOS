@@ -49,6 +49,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,6 +61,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
@@ -91,6 +93,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -315,7 +318,8 @@ internal fun WordPressApp(
     LaunchedEffect(savedReblogId) {
         if (savedReblogId != null && reblogDraft?.id == savedReblogId) reblogDraft = null
     }
-    SideEffect { onConnectVisibilityChanged(state.screen == Screen.Connect && !showReader) }
+    val restoringMediaSearch = posting.restoringMediaSearch
+    SideEffect { onConnectVisibilityChanged(state.screen == Screen.Connect && !showReader && !restoringMediaSearch) }
     val connectionForm = if (state.screen == Screen.Connect) {
         key(state.connectionId) { rememberSaveable(saver = connectionFormSaver) { ConnectionForm() } }
     } else null
@@ -386,6 +390,17 @@ internal fun WordPressApp(
                 modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
                 contentAlignment = Alignment.TopCenter,
             ) {
+                if (restoringMediaSearch) {
+                    Column(
+                        Modifier.align(Alignment.Center).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        CircularProgressIndicator()
+                        Text(stringResource(R.string.media_restore_search))
+                    }
+                    return@Box
+                }
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
                     if (showReader) {
                         val draft = reblogDraft?.takeUnless { it.id == savedReblogId }
@@ -885,9 +900,15 @@ private fun PostsScreen(
                     }
                 }
                 when {
-                    type != null -> {
+                    type != null && search == null -> {
                         CustomPostFilters(state.customPostFilter, state.busy, posting::filterCustomPosts)
-                        TextButton(posting::refresh, enabled = !state.busy) { Text("Refresh") }
+                        FlowRow(Modifier.fillMaxWidth()) {
+                            TextButton(posting::refresh, enabled = !state.busy) { Text("Refresh") }
+                            TextButton(posting::startSearch, enabled = !state.busy) { Text("Search") }
+                            if (posting.customAuthorUserId != null) {
+                                CustomPostAuthorMenu(state.customAuthorId != null, state.busy, posting::filterCustomPostAuthor)
+                            }
+                        }
                         if (posts.isEmpty() && !state.busy && state.error == null) {
                             Text(stringResource(R.string.custom_posts_empty), Modifier.padding(vertical = 18.dp))
                         }
@@ -897,7 +918,8 @@ private fun PostsScreen(
                         if (showResults) {
                             SearchStatus(search, posting::refresh)
                         } else if (state.posts.isEmpty() && !state.busy && state.error == null) {
-                            Text(emptyPostsMessage(state), Modifier.padding(vertical = 18.dp))
+                            val message = if (type == null) emptyPostsMessage(state) else stringResource(R.string.custom_posts_empty)
+                            Text(message, Modifier.padding(vertical = 18.dp))
                         }
                     }
                     else -> {
@@ -911,10 +933,7 @@ private fun PostsScreen(
                             }
                         }
                         TextButton(openNotifications, enabled = !state.busy) { Text(stringResource(R.string.notifications_title)) }
-                        SecondaryTabRow(selectedTabIndex = if (scheduledOnly) 1 else 0) {
-                            Tab(selected = !scheduledOnly, onClick = { onTabSelected(false) }, text = { Text("All posts") })
-                            Tab(selected = scheduledOnly, onClick = { onTabSelected(true) }, text = { Text("Scheduled") })
-                        }
+                        PostListTabs(scheduledOnly, onTabSelected)
                         if (posts.isEmpty() && !state.busy && state.error == null) {
                             val message = when {
                                 scheduledOnly && state.hasMore -> "No scheduled posts on the loaded pages."
@@ -982,6 +1001,21 @@ private fun PostsScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PostListTabs(scheduledOnly: Boolean, onTabSelected: (Boolean) -> Unit) {
+    val selectedIndex = if (scheduledOnly) 1 else 0
+    val tabs: @Composable () -> Unit = {
+        Tab(selected = !scheduledOnly, onClick = { onTabSelected(false) }, text = { Text("All posts") })
+        Tab(selected = scheduledOnly, onClick = { onTabSelected(true) }, text = { Text("Scheduled") })
+    }
+    if (LocalDensity.current.fontScale >= 1.5f) {
+        SecondaryScrollableTabRow(selectedTabIndex = selectedIndex, edgePadding = 0.dp, tabs = tabs)
+    } else {
+        SecondaryTabRow(selectedTabIndex = selectedIndex, tabs = tabs)
+    }
+}
+
 private fun emptyPostsMessage(state: PostingState) =
     if (state.site?.canCreatePost == true) "No posts yet. Create a post to get started." else "No published posts yet."
 
@@ -990,18 +1024,33 @@ private fun PostSearchField(search: PostSearch, update: (String) -> Unit, cancel
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) { if (search.query.isEmpty()) focus.requestFocus() }
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val input: @Composable (Modifier) -> Unit = { modifier ->
         OutlinedTextField(
-            search.query, update, Modifier.weight(1f).focusRequester(focus),
+            search.query, update, modifier.focusRequester(focus),
             placeholder = { Text("Search") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
             trailingIcon = if (search.query.isNotEmpty()) {
-                { TextButton({ update("") }) { Text("Clear") } }
+                {
+                    IconButton(onClick = { update("") }) {
+                        Icon(painterResource(R.drawable.ic_clear), stringResource(R.string.clear_post_search))
+                    }
+                }
             } else null,
         )
-        TextButton(cancel) { Text("Cancel") }
+    }
+    val container = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+    if (LocalDensity.current.fontScale > 1f) {
+        Column(container) {
+            input(Modifier.fillMaxWidth())
+            TextButton(cancel, Modifier.align(Alignment.End)) { Text("Cancel") }
+        }
+    } else {
+        Row(container, verticalAlignment = Alignment.CenterVertically) {
+            input(Modifier.weight(1f))
+            TextButton(cancel) { Text("Cancel") }
+        }
     }
 }
 
@@ -1017,6 +1066,28 @@ private fun SearchStatus(search: PostSearch, retry: () -> Unit) {
         }
         search.searched && search.results.isEmpty() -> {
             Text("No posts match \u201c${search.term}\u201d.", Modifier.padding(vertical = 18.dp))
+        }
+    }
+}
+
+@Composable
+private fun CustomPostAuthorMenu(mine: Boolean, busy: Boolean, select: (Boolean) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val everyone = stringResource(R.string.custom_posts_author_everyone)
+    val onlyMine = stringResource(R.string.custom_posts_author_mine)
+    Box {
+        TextButton({ expanded = true }, enabled = !busy) {
+            Text(stringResource(R.string.custom_posts_author_filter, if (mine) onlyMine else everyone))
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text(everyone) }, onClick = {
+                expanded = false
+                select(false)
+            })
+            DropdownMenuItem(text = { Text(onlyMine) }, onClick = {
+                expanded = false
+                select(true)
+            })
         }
     }
 }

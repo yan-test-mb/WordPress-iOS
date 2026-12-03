@@ -73,6 +73,20 @@ class SiteRowActionsUiTest {
     }
 
     @Test
+    fun longPressCanViewTheSiteInTheBrowserWithoutSelectingSite() {
+        openSitePicker()
+        compose.onNodeWithText(site).performTouchInput { longClick() }
+        compose.onNodeWithText("View").assertIsDisplayed().performClick()
+        compose.onNodeWithText("View").assertDoesNotExist()
+        compose.onNodeWithText("My Sites").assertIsDisplayed()
+        compose.runOnIdle {
+            val intent = launched.single()
+            assertEquals(Intent.ACTION_VIEW, intent.action)
+            assertEquals(url, intent.dataString)
+        }
+    }
+
+    @Test
     fun longPressCanCopyAndShareTheSiteLinkWithoutSelectingSite() {
         openSitePicker()
         val row = compose.onNodeWithText(site)
