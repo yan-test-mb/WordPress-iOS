@@ -4,12 +4,7 @@ import android.content.Context
 import org.json.JSONException
 import org.json.JSONObject
 
-internal class SelfHostedCredentials(
-    val siteRoot: String,
-    val username: String,
-    val password: String,
-    val canCreatePost: Boolean = true,
-)
+internal class SelfHostedCredentials(val siteRoot: String, val username: String, val password: String)
 
 internal class SelfHostedSessionStore(context: Context) {
     private val credentials = EncryptedSessionPreference(
@@ -24,10 +19,7 @@ internal class SelfHostedSessionStore(context: Context) {
         val value = credentials.read() ?: return null
         return try {
             val json = JSONObject(value)
-            SelfHostedCredentials(
-                json.getString("siteRoot"), json.getString("username"), json.getString("password"),
-                json.optBoolean("canCreatePost", true),
-            )
+            SelfHostedCredentials(json.getString("siteRoot"), json.getString("username"), json.getString("password"))
         } catch (_: JSONException) {
             clear()
             null
@@ -38,7 +30,6 @@ internal class SelfHostedSessionStore(context: Context) {
         .put("siteRoot", value.siteRoot)
         .put("username", value.username)
         .put("password", value.password)
-        .put("canCreatePost", value.canCreatePost)
         .toString())
 
     fun clear() = credentials.clear()

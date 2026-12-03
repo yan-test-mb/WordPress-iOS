@@ -30,10 +30,9 @@ class WordPressPosts private constructor(
 
     val siteLabel: String get() = site.host
     val siteAddress: String get() = site.toString()
-    internal val canCreatePost: Boolean get() = listStatus == "any"
 
     internal fun credentials(password: String): SelfHostedCredentials =
-        SelfHostedCredentials(root.toString(), checkNotNull(selfHostedUsername), password, canCreatePost)
+        SelfHostedCredentials(root.toString(), checkNotNull(selfHostedUsername), password)
 
     internal fun siteMetadata(): SiteMetadata {
         var canManageSite = true
@@ -83,20 +82,29 @@ class WordPressPosts private constructor(
     }
 
     override fun list(page: Int): PostPage {
+        var status = listStatus
         val response = try {
-            request("posts", "context" to "view", "status" to listStatus, "per_page" to "20", "page" to page.toString())
+            requestPosts(page, status)
         } catch (error: WordPressRequestException) {
             if (error.legacyStatusError && currentUserRejectsCredentials()) {
                 throw WordPressRequestException(error.status, credentialsRejected = true)
             }
-            throw error
+            if (wordpressComId != null || error.credentialsRejected ||
+                !(error.postStatusForbidden || error.legacyStatusError)
+            ) throw error
+            status = "publish"
+            requestPosts(page, status)
         }
         val data = JSONArray(response.body)
         return PostPage(
             List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
             page < response.totalPages,
+            canCreatePost = if (wordpressComId == null) status == "any" else null,
         )
     }
+
+    private fun requestPosts(page: Int, status: String): Reply =
+        request("posts", "context" to "view", "status" to status, "per_page" to "20", "page" to page.toString())
 
     private fun currentUserRejectsCredentials(): Boolean = try {
         request("users/me", "context" to "edit")
@@ -197,6 +205,7 @@ class WordPressPosts private constructor(
                     credentialsRejected(response.code, error, wordpressCom),
                     !wordpressCom && legacyStatusError(response.code, error),
                     wordpressCom,
+                    postStatusForbidden = response.code == 403 || forbiddenPostStatus(error) == 403,
                 )
             }
             return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
@@ -229,10 +238,9 @@ class WordPressPosts private constructor(
                     val authenticatedLogin = if ('@' in login && canonicalLogin.isNotBlank() && ':' !in canonicalLogin) {
                         canonicalLogin
                     } else login
-                    val canEditPosts = account.optJSONObject("capabilities")?.optBoolean("edit_posts") != false
                     return WordPressPosts(
                         posts.site, root, authorization(authenticatedLogin, password), noRedirects,
-                        listStatus = postListStatus(canEditPosts), selfHostedUsername = authenticatedLogin,
+                        selfHostedUsername = authenticatedLogin,
                     )
                 } catch (error: WordPressRequestException) {
                     if (error.status != 404 || index == roots.lastIndex) throw error
@@ -247,8 +255,7 @@ class WordPressPosts private constructor(
             requireSiteUrl(credentials.siteRoot).let { root ->
                 WordPressPosts(
                     siteAddress(root), root, authorization(credentials.username, credentials.password),
-                    noRedirects(client), listStatus = postListStatus(credentials.canCreatePost),
-                    selfHostedUsername = credentials.username,
+                    noRedirects(client), selfHostedUsername = credentials.username,
                 )
             }
 
@@ -352,6 +359,7 @@ class WordPressRequestException(
     val credentialsRejected: Boolean = status == 401,
     internal val legacyStatusError: Boolean = false,
     wordpressCom: Boolean = false,
+    internal val postStatusForbidden: Boolean = false,
 ) : IOException(
     when {
         credentialsRejected -> if (wordpressCom) "WordPress.com rejected this session. Sign out and sign in again."
@@ -380,12 +388,15 @@ private fun credentialsRejected(status: Int, error: JSONObject?, wordpressCom: B
     if (status == 401 || wordpressCom && rejectedWordPressComToken(error)) return true
     return when (error?.optString("code")) {
         "incorrect_password", "invalid_username", "invalid_email", "rest_not_logged_in" -> !wordpressCom
-        "rest_invalid_param" -> {
-            val detail = error.optJSONObject("data")?.optJSONObject("details")?.optJSONObject("status")
-            detail?.optString("code") == "rest_forbidden_status" && detail.optJSONObject("data")?.optInt("status") == 401
-        }
+        "rest_invalid_param" -> forbiddenPostStatus(error) == 401
         else -> false
     }
+}
+
+private fun forbiddenPostStatus(error: JSONObject?): Int? {
+    if (error?.optString("code") != "rest_invalid_param") return null
+    val detail = error.optJSONObject("data")?.optJSONObject("details")?.optJSONObject("status")
+    return if (detail?.optString("code") == "rest_forbidden_status") detail.optJSONObject("data")?.optInt("status") else null
 }
 
 private fun legacyStatusError(status: Int, error: JSONObject?): Boolean {

@@ -36,7 +36,7 @@ data class PostSaveOptions(
     val password: String? = null,
 )
 
-data class PostPage(val posts: List<Post>, val hasMore: Boolean = false)
+data class PostPage(val posts: List<Post>, val hasMore: Boolean = false, val canCreatePost: Boolean? = null)
 
 interface Posts {
     fun list(page: Int): PostPage

@@ -144,7 +144,8 @@ class WordPressPostsTest {
             val error = assertThrows(WordPressRequestException::class.java) { posts.list(1) }
             assertEquals(400, error.status)
             assertEquals(rejected, error.credentialsRejected)
-            assertEquals(listOf("/wp-json/wp/v2/users/me", "/wp-json/wp/v2/posts", "/wp-json/wp/v2/users/me"), routes)
+            val firstAttempt = listOf("/wp-json/wp/v2/users/me", "/wp-json/wp/v2/posts", "/wp-json/wp/v2/users/me")
+            assertEquals(if (rejected) firstAttempt else firstAttempt + "/wp-json/wp/v2/posts", routes)
         }
     }
 
@@ -328,7 +329,7 @@ class WordPressPostsTest {
             reply(request, 200, "[]")
         }
 
-        val credentials = SelfHostedCredentials("https://example.org/blog/?rest_route=/", "writer", "abcd efgh", canCreatePost = false)
+        val credentials = SelfHostedCredentials("https://example.org/blog/?rest_route=/", "writer", "abcd efgh")
         val posts = WordPressPosts.restore(credentials, transport)
         assertTrue(requests.isEmpty())
 
@@ -336,7 +337,6 @@ class WordPressPostsTest {
         val request = requests.single()
         assertEquals("/blog/", request.url.encodedPath)
         assertEquals("/wp/v2/posts", request.url.queryParameter("rest_route"))
-        assertEquals("publish", request.url.queryParameter("status"))
         assertEquals(Credentials.basic("writer", "abcdefgh"), request.header("Authorization"))
     }
 

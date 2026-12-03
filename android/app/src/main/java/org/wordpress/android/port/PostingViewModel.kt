@@ -193,7 +193,7 @@ class PostingViewModel internal constructor(
     private fun selfHostedSite(posts: WordPressPosts): SiteSession {
         val metadata = posts.siteMetadata()
         return SiteSession(
-            SiteSummary(posts.siteAddress, metadata.title, posts.siteAddress, canCreatePost = posts.canCreatePost),
+            SiteSummary(posts.siteAddress, metadata.title, posts.siteAddress),
             posts,
             preferences = posts,
             canManageSite = metadata.canManageSite,
@@ -412,15 +412,25 @@ class PostingViewModel internal constructor(
     }
 
     fun loadPosts(more: Boolean = false) {
-        val posts = activeSession?.posts ?: return
+        val session = activeSession ?: return
+        val posts = session.posts
         val page = if (more) state.page + 1 else 1
         work(
             reconnectOnRejection = true,
-            load = { posts.list(page) },
-            update = { result ->
+            load = {
+                val result = posts.list(page)
+                if (more && result.canCreatePost != null && result.canCreatePost != session.summary.canCreatePost) {
+                    1 to posts.list(1)
+                } else page to result
+            },
+            update = { (loadedPage, result) ->
+                val site = result.canCreatePost?.let { session.summary.copy(canCreatePost = it) } ?: session.summary
+                sessions.put(session.copy(summary = site))
                 state = state.copy(
-                    page = page,
-                    posts = if (more) (state.posts + result.posts).distinctBy(Post::id) else result.posts,
+                    site = site,
+                    sites = sessions.summaries,
+                    page = loadedPage,
+                    posts = if (loadedPage > 1) (state.posts + result.posts).distinctBy(Post::id) else result.posts,
                     hasMore = result.hasMore,
                 )
             },

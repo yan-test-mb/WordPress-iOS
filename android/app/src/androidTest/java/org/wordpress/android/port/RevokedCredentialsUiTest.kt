@@ -33,6 +33,7 @@ class RevokedCredentialsUiTest {
     private val selfHostedSession get() = SelfHostedSessionStore(compose.activity.application)
     private val revoked = AtomicBoolean()
     private val offline = AtomicBoolean()
+    private val canListAllPosts = AtomicBoolean()
     private val transport = OkHttpClient.Builder().addInterceptor { chain ->
         if (offline.get()) throw IOException("Test connection is offline")
         val request = chain.request()
@@ -48,6 +49,8 @@ class RevokedCredentialsUiTest {
             "/wp-json/wp/v2/posts" -> if (subscriber) {
                 if (request.url.queryParameter("status") == "publish") {
                     200 to """[{"id":1,"status":"publish","title":{"rendered":"Published post"},"content":{"rendered":"Hello"}}]"""
+                } else if (canListAllPosts.get()) {
+                    200 to """[{"id":2,"status":"draft","title":{"rendered":"Draft post"},"content":{"rendered":"Hello"}}]"""
                 } else {
                     400 to """{"code":"rest_invalid_param","data":{"details":{"status":{"code":"rest_forbidden_status","data":{"status":403}}}}}"""
                 }
@@ -78,13 +81,16 @@ class RevokedCredentialsUiTest {
     }
 
     @Test
-    fun subscriberSeesPublishedPostsWithoutANewPostAction() {
+    fun postListingPermissionIsReevaluatedOnRefreshEvenWithoutEditPostsInCapabilities() {
         setUpSelfHostedApp()
         connect("test-password", username = "subscriber")
         openPosts()
         waitFor("Published post")
         compose.onNodeWithText("New post").assertDoesNotExist()
-        check(selfHostedSession.read()?.canCreatePost == false)
+        canListAllPosts.set(true)
+        compose.onNodeWithText("Refresh").performClick()
+        waitFor("Draft post")
+        compose.onNodeWithText("New post").assertIsDisplayed()
     }
 
     @Test
