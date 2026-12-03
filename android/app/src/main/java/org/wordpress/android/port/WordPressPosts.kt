@@ -163,7 +163,7 @@ class WordPressPosts private constructor(
 
         private fun siteAddress(url: HttpUrl): HttpUrl {
             val path = url.encodedPath.trimEnd('/')
-            val sitePath = if (url.query == null) path.removeSuffix("/wp-json") else path
+            val sitePath = if (url.query == null) path.removeSuffix("/wp-json") else path.removeSuffix("/index.php")
             return url.newBuilder().query(null).encodedPath("$sitePath/").build()
         }
 

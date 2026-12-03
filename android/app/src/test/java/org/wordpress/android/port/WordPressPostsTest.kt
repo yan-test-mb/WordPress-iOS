@@ -223,7 +223,12 @@ class WordPressPostsTest {
     @Test
     fun normalizesSiteIdentityAcrossRestRootFormatsButDistinguishesSubdirectories() {
         val transport = transport { request -> reply(request, 200, """{"id":1}""") }
-        val addresses = listOf("EXAMPLE.org/blog", "https://example.org/blog/wp-json/", "https://example.org/blog/?rest_route=/")
+        val addresses = listOf(
+            "EXAMPLE.org/blog",
+            "https://example.org/blog/wp-json/",
+            "https://example.org/blog/?rest_route=/",
+            "https://example.org/blog/index.php?rest_route=/",
+        )
 
         assertTrue(addresses.all {
             WordPressPosts.connect(it, "writer", "token", transport).siteAddress == "https://example.org/blog/"
@@ -232,6 +237,17 @@ class WordPressPostsTest {
             "https://example.org/another/",
             WordPressPosts.connect("example.org/another", "writer", "token", transport).siteAddress,
         )
+    }
+
+    @Test
+    fun preservesExplicitIndexPhpForApiRequestsButNotAsThePublicSiteAddress() {
+        val transport = transport { request ->
+            assertEquals("/index.php", request.url.encodedPath)
+            assertEquals("/wp/v2/users/me", request.url.queryParameter("rest_route"))
+            reply(request, 200, """{"id":1}""")
+        }
+        val posts = WordPressPosts.connect("example.org/index.php?rest_route=/", "writer", "token", transport)
+        assertEquals("https://example.org/", posts.siteAddress)
     }
 
     @Test
