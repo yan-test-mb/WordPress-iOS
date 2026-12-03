@@ -118,6 +118,8 @@ internal data class OfflinePostPage(
 )
 
 internal class OfflinePostSync(private val edits: LocalPostEdits) {
+    fun hasPending(posts: Posts): Boolean = posts.offlineEditsKey?.let { edits.list(it).isNotEmpty() } == true
+
     fun list(posts: Posts, page: Int, fallback: PostPage? = null): OfflinePostPage {
         val pending = posts.offlineEditsKey?.let(edits::list).orEmpty()
         val listed = try {

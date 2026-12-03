@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">WordPress</string>
-    <string name="custom_posts_back_to_posts">Back to posts</string>
     <string name="custom_posts_back_to_type">Back to %1$s</string>
     <string name="custom_posts_add_new">Add new</string>
     <string name="custom_posts_new_editor">New item in %1$s</string>

@@ -28,6 +28,7 @@ class StatsUiTest {
     fun trafficKeepsItsFiltersAndChartPointsCanBeSelectedWithAccessibilityActions() {
         compose.onNodeWithText("Try demo").performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Posts").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Posts").performClick()
         compose.onNodeWithText("Stats").performClick()
         compose.onNodeWithText("Month").performScrollTo().performClick()
         compose.onNodeWithText("Previous period").performScrollTo().performClick()

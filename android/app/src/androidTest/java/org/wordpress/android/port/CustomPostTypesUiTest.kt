@@ -48,6 +48,7 @@ class CustomPostTypesUiTest {
             val status = request.url.queryParameter("status")
             val response = when (request.url.encodedPath) {
                 "/wp-json/wp/v2/users/me" -> """{"id":1}"""
+                "/wp-json/wp/v2/settings" -> """{"title":"Bookstore"}"""
                 "/wp-json/wp/v2/types" -> """
                     {"book":{"name":"Books","slug":"book","rest_base":"books","rest_namespace":"wp/v2",
                     "viewable":true,"visibility":{"show_ui":true},"supports":{"title":true,"editor":true}}}
@@ -88,7 +89,11 @@ class CustomPostTypesUiTest {
         compose.runOnIdle { viewModel.connect("books.example", "writer", "test-app-password") }
 
         waitFor("Books")
+        node("Posts").performClick()
+        waitFor("Regular post")
         node("Regular post").assertIsDisplayed()
+        node("My Site").performClick()
+        waitFor("Books")
         node("Books").performClick()
         waitFor("Published novel")
         node("All").assertIsSelected()
@@ -128,7 +133,9 @@ class CustomPostTypesUiTest {
         node("A new book").assertDoesNotExist()
         node("Published").performClick()
         waitFor("A new book")
-        node("Back to posts").performClick()
+        node("My Site").performClick()
+        waitFor("Books")
+        node("Posts").performClick()
         waitFor("Regular post")
         node("A new book").assertDoesNotExist()
     }
