@@ -68,7 +68,7 @@ internal object MediaShare {
                 } catch (error: Exception) {
                     if (error !is IOException && error !is SecurityException && error !is IllegalArgumentException) throw error
                     directory.deleteRecursively()
-                    url?.let { links += it.toString() }
+                    fallbackLink(url)?.let { links += it }
                 }
             }
             ensureActive()
@@ -80,6 +80,9 @@ internal object MediaShare {
             throw error
         }
     }
+
+    internal fun fallbackLink(url: HttpUrl?): String? =
+        url?.takeIf { it.encodedQuery == null && it.encodedFragment == null }?.toString()
 
     internal fun shareMimeType(types: List<String>): String {
         val normalized = types.map { it.ifBlank { "application/octet-stream" } }.distinct()
