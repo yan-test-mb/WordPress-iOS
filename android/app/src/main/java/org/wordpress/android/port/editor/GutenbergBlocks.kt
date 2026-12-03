@@ -337,8 +337,11 @@ object GutenbergCodec {
     private fun parseFreeform(raw: String): EditorBlock {
         val simpleParagraph = SIMPLE_PARAGRAPH_REGEX.matchEntire(raw)
         if (simpleParagraph != null) {
-            val inner = simpleParagraph.groupValues[1].replace(BR_REGEX, "\n")
-            return EditorBlock.Paragraph(nextId(), inner, originalRaw = raw)
+            val captured = simpleParagraph.groupValues[1]
+            if (!PARAGRAPH_TAG_REGEX.containsMatchIn(captured)) {
+                val inner = captured.replace(BR_REGEX, "\n")
+                return EditorBlock.Paragraph(nextId(), inner, originalRaw = raw)
+            }
         }
         if ('<' !in raw && '>' !in raw) {
             return EditorBlock.Paragraph(nextId(), raw, originalRaw = raw)
@@ -477,6 +480,7 @@ object GutenbergCodec {
 
     private val OPEN_COMMENT_REGEX = Regex("""<!--\s*wp:([a-z0-9-]+(?:/[a-z0-9-]+)?)(?:\s+(\{[\s\S]*?\}))?\s*(/?)-->""")
     private val SIMPLE_PARAGRAPH_REGEX = Regex("""^<p>([\s\S]*?)</p>$""", RegexOption.IGNORE_CASE)
+    private val PARAGRAPH_TAG_REGEX = Regex("""</?p(?:\s[^>]*)?>""", RegexOption.IGNORE_CASE)
     private val PARAGRAPH_INNER_REGEX = Regex("""<p(?:\s[^>]*)?>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
     private val HEADING_INNER_REGEX = Regex("""<h([1-6])(?:\s[^>]*)?>([\s\S]*?)</h\1>""", RegexOption.IGNORE_CASE)
     private val LIST_CONTAINER_TAG_REGEX = Regex("""<(?:ul|ol)(?:\s[^>]*)?>""", RegexOption.IGNORE_CASE)

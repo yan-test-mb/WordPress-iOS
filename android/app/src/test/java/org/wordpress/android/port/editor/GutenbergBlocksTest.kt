@@ -182,4 +182,14 @@ class GutenbergBlocksTest {
         assertTrue(parsed[2] is EditorBlock.Unsupported)
         assertEquals("$linkedImage\n\n$nestedList\n\n$richQuote", GutenbergCodec.serialize(parsed))
     }
+
+    @Test
+    fun keepsMultiParagraphClassicHtmlAsFreeformBlock() {
+        val classic = "<p>First paragraph</p>\n<p>Second paragraph</p>"
+        val parsed = GutenbergCodec.parse(classic)
+        assertEquals(1, parsed.size)
+        val block = parsed.single() as EditorBlock.Unsupported
+        assertEquals("core/freeform", block.blockName)
+        assertEquals(classic, GutenbergCodec.serialize(parsed))
+    }
 }
