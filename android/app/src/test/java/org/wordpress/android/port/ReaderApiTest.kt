@@ -273,6 +273,17 @@ class ReaderApiTest {
         assertEquals("prior", prompts.queryParameter("before"))
     }
 
+    @Test
+    fun listsOpenTheSubscribedListStream() {
+        respond("""{"subscribed":{"one":{"type":"list","owner":"alice","slug":"design","title":"Design"},"two":{"type":"tag","slug":"art"}}}""")
+        respond("""{"posts":[$article]}""")
+        val list = api.page(ReaderFeed.Lists, "test").lists.single()
+        assertEquals("Design", list.title)
+        assertEquals(125073L, api.page(ReaderFeed.ListStream(list), "test").posts.single().id)
+        assertEquals("/rest/v1.3/read/menu", server.takeRequest().requestUrl!!.encodedPath)
+        assertEquals("/rest/v1.2/read/list/alice/design/posts", server.takeRequest().requestUrl!!.encodedPath)
+    }
+
     private fun respond(body: String) = server.enqueue(MockResponse().setBody(body))
 
     private val article = """{"ID":125073,"site_ID":70135762,"site_name":"Longreads",

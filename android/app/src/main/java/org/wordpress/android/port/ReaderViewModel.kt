@@ -19,6 +19,7 @@ internal data class ReaderState(
     val feed: ReaderFeed = ReaderFeed.Discover,
     val posts: List<ReaderPost> = emptyList(),
     val sites: List<ReaderSite> = emptyList(),
+    val lists: List<ReaderList> = emptyList(),
     val followedTags: List<ReaderTag>? = null,
     val loadingTags: Boolean = false,
     val tagError: String? = null,
@@ -86,7 +87,7 @@ internal class ReaderViewModel(
     fun select(feed: ReaderFeed) {
         articleJob?.cancel()
         state = state.copy(
-            feed = feed, posts = emptyList(), sites = emptyList(), next = null, article = null,
+            feed = feed, posts = emptyList(), sites = emptyList(), lists = emptyList(), next = null, article = null,
             error = null, offline = false, articleError = null, feedActionError = null, loadingArticle = false,
         )
         load()
@@ -119,7 +120,8 @@ internal class ReaderViewModel(
                 val page = withContext(Dispatchers.IO) { api.page(feed, accessToken, cursor) }
                 val posts = if (more) state.posts + page.posts else page.posts
                 val sites = if (more) state.sites + page.sites else page.sites
-                state = state.copy(loading = false, posts = posts.distinctBy(ReaderPost::key), sites = sites.distinct(), next = page.next)
+                state = state.copy(loading = false, posts = posts.distinctBy(ReaderPost::key), sites = sites.distinct(),
+                    lists = page.lists, next = page.next)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

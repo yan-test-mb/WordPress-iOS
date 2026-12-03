@@ -26,8 +26,11 @@ internal sealed interface ReaderFeed {
     data class Search(val query: String, val sites: Boolean) : ReaderFeed
     data class Site(val site: ReaderSite) : ReaderFeed
     data object Subscriptions : ReaderFeed
+    data object Lists : ReaderFeed
+    data class ListStream(val list: ReaderList) : ReaderFeed
 
-    val requiresAccount: Boolean get() = this == Following || this == Liked || this == Saved || this == Subscriptions
+    val requiresAccount: Boolean get() = this == Following || this == Liked || this == Saved ||
+        this == Subscriptions || this == Lists || this is ListStream
 }
 
 internal enum class ReaderDiscoverChannel(val label: String) {
@@ -185,7 +188,14 @@ internal data class ReaderSite(val blogId: Long, val feedId: Long, val title: St
     }
 }
 
-internal data class ReaderPage(val posts: List<ReaderPost>, val next: String?, val sites: List<ReaderSite> = emptyList())
+internal data class ReaderList(val owner: String, val slug: String, val title: String)
+
+internal data class ReaderPage(
+    val posts: List<ReaderPost>,
+    val next: String?,
+    val sites: List<ReaderSite> = emptyList(),
+    val lists: List<ReaderList> = emptyList(),
+)
 
 internal data class ReaderTag(val slug: String, val title: String)
 
@@ -197,6 +207,15 @@ internal class ReaderApi(
 
     fun page(feed: ReaderFeed, token: String?, cursor: String? = null): ReaderPage {
         if (feed.requiresAccount && token.isNullOrBlank()) throw ReaderSignInRequired()
+        if (feed == ReaderFeed.Lists) {
+            val subscribed = subscribedTopics(checkNotNull(token))
+            val lists = subscribed.keys().asSequence().mapNotNull { subscribed.optJSONObject(it) }
+                .filter { it.string("type") == "list" }
+                .map { ReaderList(it.string("owner"), it.string("slug"), it.string("title")) }
+                .filter { it.owner.isNotBlank() && it.slug.isNotBlank() }
+                .sortedBy { it.title.lowercase() }.toList()
+            return ReaderPage(emptyList(), null, lists = lists)
+        }
         val channel = (feed as? ReaderFeed.DiscoverStream)?.channel
         val cardsFeed = feed == ReaderFeed.Discover || channel == ReaderDiscoverChannel.Latest ||
             channel == ReaderDiscoverChannel.FirstPosts
@@ -210,16 +229,20 @@ internal class ReaderApi(
             is ReaderFeed.Search -> (if (feed.sites) "rest/v1.1/read/feed" else "rest/v1.2/read/search") to null
             is ReaderFeed.Site -> feed.site.path to null
             ReaderFeed.Subscriptions -> "rest/v1.2/read/following/mine" to null
+            is ReaderFeed.ListStream -> "rest/v1.2/read/list" to null
             is ReaderFeed.DiscoverStream -> when (feed.channel) {
                 ReaderDiscoverChannel.FreshlyPressed -> "rest/v1.2/freshly-pressed" to null
                 ReaderDiscoverChannel.Latest -> "wpcom/v2/read/streams/discover" to null
                 ReaderDiscoverChannel.FirstPosts -> "wpcom/v2/read/streams/first-posts" to null
                 ReaderDiscoverChannel.DailyPrompts -> "rest/v1.2/read/tags" to tagSlug
             }
-            ReaderFeed.TagPicker, ReaderFeed.SearchPicker -> error("No Reader stream selected.")
+            ReaderFeed.TagPicker, ReaderFeed.SearchPicker, ReaderFeed.Lists -> error("No Reader stream selected.")
         }
         val url = root.newBuilder().addPathSegments(path).apply {
             if (tag != null) addPathSegment(tag).addPathSegment("posts")
+            if (feed is ReaderFeed.ListStream) {
+                addPathSegment(feed.list.owner).addPathSegment(feed.list.slug).addPathSegment("posts")
+            }
             if (feed is ReaderFeed.Search) {
                 addQueryParameter("q", feed.query)
                 if (feed.sites) {
@@ -313,13 +336,16 @@ internal class ReaderApi(
             .getJSONArray("keys").readerObjects().mapNotNull(ReaderSaveKey::fromJson).toSet()
 
     fun followedTags(token: String): List<ReaderTag> {
-        val subscribed = call(root.newBuilder().addPathSegments("rest/v1.3/read/menu").build(), token)
-            .optJSONObject("subscribed") ?: return emptyList()
+        val subscribed = subscribedTopics(token)
         return subscribed.keys().asSequence().mapNotNull { subscribed.optJSONObject(it) }
             .filter { it.string("type") == "tag" }
             .map { ReaderTag(it.string("slug"), it.string("title")) }
             .filter { it.slug.isNotBlank() }.distinctBy(ReaderTag::slug).sortedBy { it.title.lowercase() }.toList()
     }
+
+    private fun subscribedTopics(token: String): JSONObject =
+        call(root.newBuilder().addPathSegments("rest/v1.3/read/menu").build(), token)
+            .optJSONObject("subscribed") ?: JSONObject()
 
     fun setTagFollowed(slug: String, follow: Boolean, token: String) {
         val action = if (follow) "new" else "delete"

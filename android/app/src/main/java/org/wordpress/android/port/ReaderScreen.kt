@@ -122,7 +122,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                     }
                 } else if (state.error != null) {
                     item { Text(state.error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-                } else if (!state.loading && state.posts.isEmpty() && state.sites.isEmpty()) {
+                } else if (!state.loading && state.posts.isEmpty() && state.sites.isEmpty() && state.lists.isEmpty()) {
                     item {
                         Text(
                             when (state.feed) {
@@ -134,6 +134,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                                 ReaderFeed.SearchPicker -> "Search for posts or sites."
                                 is ReaderFeed.Search -> "No search results."
                                 ReaderFeed.Subscriptions -> "You haven’t subscribed to any sites yet."
+                                ReaderFeed.Lists -> "No Reader lists."
                                 else -> "No articles found."
                             },
                             Modifier.padding(16.dp),
@@ -148,6 +149,11 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                 items(state.sites) { site ->
                     TextButton({ reader.select(ReaderFeed.Site(site)) }, Modifier.padding(horizontal = 8.dp)) {
                         Text(readerText(site.title).ifBlank { "Untitled site" })
+                    }
+                }
+                items(state.lists) { list ->
+                    TextButton({ reader.select(ReaderFeed.ListStream(list)) }, Modifier.padding(horizontal = 8.dp)) {
+                        Text(readerText(list.title).ifBlank { list.slug })
                     }
                 }
                 if (state.signedIn && (state.feed == ReaderFeed.TagPicker || state.feed is ReaderFeed.Tag)) {
@@ -217,6 +223,7 @@ private fun ReaderFeedPicker(feed: ReaderFeed, select: (ReaderFeed) -> Unit) {
         FilterChip(showTags, { select(if (showTags) ReaderFeed.Discover else ReaderFeed.TagPicker) }, { Text("Tags") })
         FilterChip(showSearch, { select(if (showSearch) ReaderFeed.Discover else ReaderFeed.SearchPicker) }, { Text("Search") })
         FilterChip(feed == ReaderFeed.Subscriptions, { select(ReaderFeed.Subscriptions) }, { Text("Subscriptions") })
+        FilterChip(feed == ReaderFeed.Lists || feed is ReaderFeed.ListStream, { select(ReaderFeed.Lists) }, { Text("Lists") })
     }
     if (showDiscover) {
         Row(
@@ -232,6 +239,9 @@ private fun ReaderFeedPicker(feed: ReaderFeed, select: (ReaderFeed) -> Unit) {
     }
     if (feed is ReaderFeed.Site) {
         Text(readerText(feed.site.title), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
+    }
+    if (feed is ReaderFeed.ListStream) {
+        Text(readerText(feed.list.title), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
     }
     if (showSearch) {
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
