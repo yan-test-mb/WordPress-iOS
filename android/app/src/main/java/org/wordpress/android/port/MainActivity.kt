@@ -117,6 +117,7 @@ import org.wordpress.android.port.editor.BlockEditorScreen
 private const val DEMO_SCREEN = "demoScreen"
 private const val DEMO_POST_ID = "demoPostId"
 private const val DEMO_CREATION_TOKEN = "demoCreationToken"
+private const val DEMO_SEARCH_QUERY = "demoSearchQuery"
 private const val SITE_SETTINGS_ID = "siteSettingsId"
 private const val SITE_SETTINGS_TITLE = "siteSettingsTitle"
 private const val SITE_SETTINGS_TAGLINE = "siteSettingsTagline"
@@ -132,7 +133,12 @@ class MainActivity : ComponentActivity() {
         savedInstanceState?.getString(DEMO_SCREEN)?.let { name ->
             Screen.entries.firstOrNull { it.name == name }?.let { screen ->
                 val postId = savedInstanceState.getLong(DEMO_POST_ID).takeIf { savedInstanceState.containsKey(DEMO_POST_ID) }
-                posting.restoreDemo(screen, postId, savedInstanceState.getString(DEMO_CREATION_TOKEN))
+                posting.restoreDemo(
+                    screen,
+                    postId,
+                    savedInstanceState.getString(DEMO_CREATION_TOKEN),
+                    savedInstanceState.getString(DEMO_SEARCH_QUERY),
+                )
             }
         }
         handleWordPressComCallback(intent)
@@ -192,6 +198,7 @@ class MainActivity : ComponentActivity() {
             outState.putString(DEMO_SCREEN, state.screen.name)
             state.current?.let { outState.putLong(DEMO_POST_ID, it.id) }
             state.demoCreationToken?.let { outState.putString(DEMO_CREATION_TOKEN, it) }
+            state.search?.let { outState.putString(DEMO_SEARCH_QUERY, it.query) }
         }
         if (state.screen == Screen.SiteSettings) {
             outState.putString(SITE_SETTINGS_ID, state.site?.id)

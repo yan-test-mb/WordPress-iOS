@@ -393,7 +393,7 @@ class PostingViewModel internal constructor(
         if (!state.busy) addSite(SiteSession(DemoSite, demo, connectionId = DemoSite.id))
     }
 
-    fun restoreDemo(screen: Screen, postId: Long?, creationToken: String?) {
+    fun restoreDemo(screen: Screen, postId: Long?, creationToken: String?, searchQuery: String?) {
         if (activeSession != null || state.busy || screen == Screen.Connect) return
         val session = SiteSession(DemoSite, demo, connectionId = DemoSite.id)
         if (screen !in setOf(Screen.Posts, Screen.Preview, Screen.Edit, Screen.Stats, Screen.Media)) {
@@ -421,6 +421,10 @@ class PostingViewModel internal constructor(
                         screen = Screen.Edit,
                         demoCreationToken = creationToken ?: UUID.randomUUID().toString(),
                     )
+                }
+                if (searchQuery != null) {
+                    state = state.copy(search = PostSearch())
+                    updateSearch(searchQuery)
                 }
             },
         )

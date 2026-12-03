@@ -984,6 +984,27 @@ class PostingUiTest {
     }
 
     @Test
+    fun restoringDemoWithNoRetainedViewModelKeepsPostSearch() {
+        openDemo()
+        click("Search")
+        compose.onNode(hasSetTextAction()).performTextReplacement("hello")
+        waitUntilGone("Your first draft")
+        waitFor("Hello, WordPress!")
+        hideKeyboard()
+
+        val scenario = compose.activityRule.scenario
+        scenario.onActivity { it.viewModelStore.clear() }
+        scenario.recreate()
+
+        waitFor("Cancel")
+        compose.onNode(hasSetTextAction() and hasText("hello")).assertExists()
+        hideKeyboard()
+        waitFor("Hello, WordPress!")
+        waitUntilGone("Your first draft")
+        node("Hello, WordPress!").assertIsDisplayed()
+    }
+
+    @Test
     fun savingASearchResultThatNoLongerMatchesRemovesItFromTheResults() {
         openDemo()
         click("Search")
