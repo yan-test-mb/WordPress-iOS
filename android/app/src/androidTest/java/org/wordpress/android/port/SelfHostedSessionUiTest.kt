@@ -163,6 +163,9 @@ class SelfHostedSessionUiTest {
             online.set(true)
             compose.onNodeWithText("Refresh").performClick()
             waitFor("No Results for “portrait”")
+            compose.onNodeWithText("Back to posts").performClick()
+            waitFor("New post")
+            compose.onNodeWithText("No published posts yet.").assertDoesNotExist()
         }
     }
 

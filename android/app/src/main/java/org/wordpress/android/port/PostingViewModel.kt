@@ -153,6 +153,7 @@ class PostingViewModel internal constructor(
     private var activeWork: Job? = null
     private var customTypeDiscovery: Job? = null
     private var pendingCustomPostDraft: CustomPostDraftLocation? = null
+    private var loadPostsOnMediaExit = false
     internal val mediaLibrary = MediaLibraryViewModel(viewModelScope)
     internal var statsSource: StatsSource? = null
         private set
@@ -479,7 +480,7 @@ class PostingViewModel internal constructor(
                                 hasMore = result?.page?.hasMore == true,
                                 postConflicts = result?.conflicts.orEmpty().associateBy { it.local.id },
                             )
-                            showMedia(media, mediaSearch.second)
+                            showMedia(media, mediaSearch.second, loadPostsOnExit = result == null)
                             return@work
                         }
                     }
@@ -734,7 +735,8 @@ class PostingViewModel internal constructor(
         return site.id to mediaLibrary.state.query
     }
 
-    private fun showMedia(media: MediaRepository, query: String = "") {
+    private fun showMedia(media: MediaRepository, query: String = "", loadPostsOnExit: Boolean = false) {
+        loadPostsOnMediaExit = loadPostsOnExit
         state = state.copy(screen = Screen.Media, error = null)
         mediaLibrary.open(media, query)
     }
@@ -1108,6 +1110,11 @@ class PostingViewModel internal constructor(
             Screen.Media -> {
                 if (mediaLibrary.back()) state else {
                     mediaLibrary.close()
+                    if (loadPostsOnMediaExit) {
+                        loadPostsOnMediaExit = false
+                        showPosts()
+                        return
+                    }
                     state.copy(screen = Screen.Posts)
                 }
             }
