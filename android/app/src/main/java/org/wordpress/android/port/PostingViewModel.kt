@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -763,16 +764,20 @@ class PostingViewModel internal constructor(
     }
 
     private fun changePostList(type: CustomPostType, filter: CustomPostFilter) {
-        val posts = activeSession?.posts as? WordPressPosts
-        val author = posts?.offlineEditsKey?.takeIf { type.supports("author") && customPostAuthors.getBoolean(it, false) }
-            ?.let { posts.userId }
         state = state.copy(
-            customPostType = type, customPostFilter = filter, customAuthorId = author, posts = emptyList(), page = 1,
+            customPostType = type, customPostFilter = filter,
+            customAuthorId = savedCustomAuthor(type, activeSession?.posts), posts = emptyList(), page = 1,
             canCreateCustomPost = activeSession?.customTypesWithCreatePermission?.contains(type.slug) == true,
             hasMore = false, conflict = null, postConflicts = emptyMap(),
             customPostSaveNotice = null,
         )
         loadPosts()
+    }
+
+    private fun savedCustomAuthor(type: CustomPostType?, posts: Posts?): Long? {
+        if (type == null || !type.supports("author") || posts !is WordPressPosts) return null
+        val key = posts.offlineEditsKey ?: return null
+        return posts.userId.takeIf { customPostAuthors.getBoolean(key, false) }
     }
 
     internal fun filterCustomPostAuthor(mine: Boolean) {
@@ -897,6 +902,14 @@ class PostingViewModel internal constructor(
         }
     }
 
+    private data class LoadedPosts(
+        val repository: Posts,
+        val page: Int,
+        val result: OfflinePostPage,
+        val zone: ZoneId?,
+        val authorId: Long?,
+    )
+
     fun loadPosts(more: Boolean = false, pulled: Boolean = false) {
         val session = activeSession ?: return
         if (state.busy) return
@@ -905,7 +918,6 @@ class PostingViewModel internal constructor(
         state = state.copy(refreshing = pulled)
         val type = state.customPostType
         val filter = state.customPostFilter
-        val author = state.customAuthorId
         val cached = PostPage(state.posts, state.hasMore, canCreatePost = state.canCreateCustomPost.takeIf { type != null })
         work(
             reconnectOnRejection = true,
@@ -920,6 +932,7 @@ class PostingViewModel internal constructor(
                         selfHostedSession.read()?.verifyAccount(posts, selfHostedSession::save) ?: posts
                     else -> posts
                 }
+                val author = savedCustomAuthor(type, verified)
                 val collection = verified.forCurrentType(type, filter, author)
                 val listed = offline.list(collection, page, cached)
                 val canCreatePost = listed.page.canCreatePost
@@ -931,11 +944,10 @@ class PostingViewModel internal constructor(
                 val zone = if (loadedPage == 1 && verified is WordPressPosts &&
                     session.summary.wordpressComId == null && loaded.page.posts.any(Post::isScheduled)
                 ) verified.siteMetadata().timeZone else null
-                Triple(verified, loadedPage to loaded, zone)
+                LoadedPosts(verified, loadedPage, loaded, zone, author)
             },
-            update = { (verified, pageResult, zone) ->
-                val (loadedPage, firstPage) = pageResult
-                val (result, conflicts) = firstPage
+            update = { (verified, loadedPage, loaded, zone, author) ->
+                val (result, conflicts) = loaded
                 val site = session.summary.copy(
                     canCreatePost = result.canCreatePost.takeIf { type == null } ?: session.summary.canCreatePost,
                     timeZone = zone ?: session.summary.timeZone,
@@ -957,6 +969,7 @@ class PostingViewModel internal constructor(
                     page = loadedPage,
                     posts = listed,
                     hasMore = result.hasMore,
+                    customAuthorId = author,
                     canCreateCustomPost = type != null && result.canCreatePost == true,
                     postConflicts = state.postConflicts.filterKeys { id ->
                         listed.any { it.id == id && it.hasOfflineChanges }

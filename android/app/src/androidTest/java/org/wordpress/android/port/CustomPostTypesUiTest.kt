@@ -1,6 +1,7 @@
 package org.wordpress.android.port
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -12,7 +13,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
@@ -41,6 +44,64 @@ class CustomPostTypesUiTest {
 
     @After
     fun clearSession() = session.clear()
+
+    @Test
+    fun restoresSavedMineOnFirstBooksRequestAfterWordPressComRelaunch() {
+        val activity = compose.activity
+        val wpComSession = WordPressComSessionStore(activity)
+        val authorPreferences = activity.getSharedPreferences("custom-post-authors", 0)
+        val authorKey = "wordpress.com:7:user:99"
+        val requests = mutableListOf<String?>()
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val response = when (request.url.encodedPath) {
+                "/rest/v1.1/me/sites" -> """{"sites":[{"ID":7,"name":"Bookstore","URL":"https://books.example","capabilities":{"edit_posts":true}}]}"""
+                "/rest/v1.1/me" -> """{"ID":99}"""
+                "/wp/v2/sites/7/types" -> """
+                    {"book":{"name":"Books","rest_base":"books","viewable":true,
+                    "visibility":{"show_ui":true},"supports":{"title":true,"editor":true,"author":true}}}
+                """.trimIndent()
+                "/wp/v2/sites/7/books" -> {
+                    val author = request.url.queryParameter("author")
+                    synchronized(requests) { requests += author }
+                    val mine = post(2, "My novel", "publish").put("author", 99)
+                    val other = post(3, "Another author's novel", "publish").put("author", 100)
+                    if (author == "99") "[$mine]" else "[$mine,$other]"
+                }
+                else -> error("Unexpected request: ${request.url}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response.toResponseBody()).build()
+        }.build()
+        session.clear()
+        wpComSession.saveToken("test-token")
+        check(authorPreferences.edit().putBoolean(authorKey, true).commit())
+        try {
+            val factory = viewModelFactory {
+                initializer {
+                    PostingViewModel(activity.application, WordPressComOAuth("id", "secret", "https://books.example/callback", transport))
+                }
+            }
+            val posting = compose.runOnUiThread {
+                ViewModelProvider(activity, factory)[PostingViewModel::class].also { it.restoreSavedConnections() }
+            }
+            val reader = ViewModelProvider(activity)[ReaderViewModel::class]
+            val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
+            compose.setContent { WordPressApp(posting, reader, notifications) {} }
+
+            waitFor("Bookstore")
+            node("Bookstore").performClick()
+            waitFor("Books")
+            node("Books").performClick()
+            waitFor("My novel")
+            assertEquals(listOf("99"), synchronized(requests) { requests.toList() })
+            node("Author filter: Mine").assertIsDisplayed()
+            node("Another author's novel").assertDoesNotExist()
+        } finally {
+            wpComSession.clearToken()
+            authorPreferences.edit().remove(authorKey).apply()
+        }
+    }
 
     @Test
     fun listsFiltersCreatesAndPublishesBooksWithoutChangingPosts() {
@@ -167,6 +228,7 @@ class CustomPostTypesUiTest {
         node("Search").performClick()
         val search = compose.onNode(hasSetTextAction())
         search.performTextReplacement("n")
+        search.performImeAction()
         waitFor("Published novel")
         search.performTextReplacement("no matching book")
         waitFor("No posts match “no matching book”.")
@@ -203,7 +265,7 @@ class CustomPostTypesUiTest {
         node("Allow comments").assertDoesNotExist()
         node("Done").performClick()
         compose.onNode(hasText("Title") and hasSetTextAction()).performTextReplacement("A new book")
-        node("+ Add block").performScrollTo().performClick()
+        node("+ Add block").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         node("Heading").performClick()
         node("Save draft").performScrollTo().performClick()
         waitFor("Draft saved.")
