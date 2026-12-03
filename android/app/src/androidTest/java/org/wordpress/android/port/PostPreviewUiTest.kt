@@ -46,6 +46,7 @@ class PostPreviewUiTest {
     @Test
     fun previewRendersInlineFormattingQuotesListsAndImagesInsteadOfPlainText() {
         compose.onNodeWithText("Try demo").performScrollTo().performClick()
+        compose.onNodeWithText("Posts").performScrollTo().performClick()
         waitFor("New post")
         compose.onNodeWithText("New post").performClick()
         field("Title").performTextReplacement("Formatting preview")
@@ -59,6 +60,7 @@ class PostPreviewUiTest {
     @Test
     fun editorPreviewRendersRichContentAndSwitchesDeviceWidths() {
         compose.onNodeWithText("Try demo").performScrollTo().performClick()
+        compose.onNodeWithText("Posts").performScrollTo().performClick()
         waitFor("New post")
         compose.onNodeWithText("New post").performClick()
         field("Title").performTextReplacement("Editor preview")
@@ -92,8 +94,8 @@ class PostPreviewUiTest {
         fun node(matcher: SemanticsMatcher) = compose.onNode(scope?.let { matcher and hasAnyAncestor(it) } ?: matcher)
         fun nodes(matcher: SemanticsMatcher) =
             compose.onAllNodes(scope?.let { matcher and hasAnyAncestor(it) } ?: matcher).fetchSemanticsNodes()
-        node(hasText("Formatting check")).assertIsDisplayed()
-        val paragraph = node(hasText("This has bold, italic, inline code and a link.")).assertIsDisplayed()
+        node(hasText("Formatting check")).performScrollTo().assertIsDisplayed()
+        val paragraph = node(hasText("This has bold, italic, inline code and a link.")).performScrollTo().assertIsDisplayed()
         val text = paragraph.annotatedText()
         fun styleOf(word: String) = text.spanStyles.first { it.start == text.text.indexOf(word) }.item
         assertEquals(FontWeight.Bold, styleOf("bold").fontWeight)
@@ -102,7 +104,7 @@ class PostPreviewUiTest {
         assertEquals("link", text.getLinkAnnotations(0, text.length).single().let { text.text.substring(it.start, it.end) })
 
         for (label in listOf("A quoted line.", "Someone", "First item", "Second item")) {
-            node(hasText(label)).assertIsDisplayed()
+            node(hasText(label)).performScrollTo().assertIsDisplayed()
         }
         node(hasContentDescription("Sample image")).performScrollTo().assertIsDisplayed()
         node(hasText("Image caption")).performScrollTo().assertIsDisplayed()
