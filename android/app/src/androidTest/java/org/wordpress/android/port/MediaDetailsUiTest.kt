@@ -25,7 +25,7 @@ class MediaDetailsUiTest {
     fun opensAndSwipesViewerThenSavesDescription() {
         val library = MediaLibraryViewModel(compose.activity.lifecycleScope)
         compose.runOnUiThread { library.open(DemoMedia()) }
-        compose.setContent { MediaLibraryScreen(library) {} }
+        compose.setContent { MediaLibraryScreen(library, onBack = { library.back() }) }
         compose.waitUntil(5_000) { !library.state.busy && library.state.items.isNotEmpty() }
         compose.onNodeWithText("Site photos").performClick()
         compose.onNodeWithText("Open viewer").performScrollTo().performClick()
