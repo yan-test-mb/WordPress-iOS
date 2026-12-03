@@ -1,6 +1,8 @@
 package org.wordpress.android.port
 
 import java.io.IOException
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -8,6 +10,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 internal class WordPressNotifications(
@@ -30,6 +33,14 @@ internal class WordPressNotifications(
         return notes.objects().mapNotNull(::parseNotification).distinctBy(InboxNotification::id)
     }
 
+    override fun fetchCommentStatus(comment: NotificationComment): CommentStatus? = try {
+        CommentStatus.fromRest(request(comment.route, "context" to "edit").text("status"))
+    } catch (_: IOException) {
+        null
+    } catch (_: JSONException) {
+        null
+    }
+
     override fun setRead(ids: List<String>, read: Boolean) {
         if (ids.isEmpty()) return
         val counts = JSONObject()
@@ -45,8 +56,18 @@ internal class WordPressNotifications(
     }
 
     override fun setApproved(comment: NotificationComment, approved: Boolean) {
-        val body = JSONObject().put("status", if (approved) "approved" else "unapproved").put("context", "edit")
-        request(comment.route, body = body)
+        setCommentStatus(comment, if (approved) "approved" else "unapproved")
+    }
+
+    override fun moderate(comment: NotificationComment, moderation: CommentModeration) {
+        if (setCommentStatus(comment, moderation.status).optString("status") != moderation.status) {
+            throw IOException("WordPress.com did not acknowledge the requested comment status.")
+        }
+    }
+
+    private fun setCommentStatus(comment: NotificationComment, status: String): JSONObject {
+        val body = JSONObject().put("status", status).put("context", "edit")
+        return request(comment.route, body = body)
     }
 
     override fun reply(comment: NotificationComment, content: String) {
@@ -96,6 +117,13 @@ private fun parseNotification(note: JSONObject): InboxNotification? {
         title = note.text("title"),
         body = body.mapNotNull { it.text("text") },
         comment = comment,
+        timestamp = note.text("timestamp")?.let {
+            try {
+                OffsetDateTime.parse(it).toInstant()
+            } catch (_: DateTimeParseException) {
+                null
+            }
+        },
     )
 }
 
@@ -107,10 +135,13 @@ private fun parseComment(note: JSONObject, block: JSONObject): NotificationComme
     val site = id("site") ?: return null
     val comment = id("comment") ?: return null
     val actions = block.optJSONObject("actions") ?: return null
-    return NotificationComment(
+    val parsed = NotificationComment(
         site, comment, actions.flag("like-comment"), actions.flag("approve-comment"),
         actions.flag("replyto-comment") == true,
+        canTrash = actions.has("trash-comment"),
+        canSpam = actions.has("spam-comment"),
     )
+    return CommentStatus.fromRest(block.text("status"))?.let(parsed::withServerStatus) ?: parsed
 }
 
 private fun JSONArray?.objects(): List<JSONObject> =
