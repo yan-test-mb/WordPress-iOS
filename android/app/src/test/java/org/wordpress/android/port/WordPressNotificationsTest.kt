@@ -1,6 +1,14 @@
 package org.wordpress.android.port
 
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.Call
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
@@ -21,7 +29,7 @@ class WordPressNotificationsTest {
     fun startServer() {
         server = MockWebServer()
         server.start()
-        api = WordPressNotifications({ "test-token" }, server.url("/rest/v1.1/"))
+        api = WordPressNotifications("test-token", server.url("/rest/v1.1/"))
     }
 
     @After
@@ -30,7 +38,7 @@ class WordPressNotificationsTest {
     }
 
     @Test
-    fun listParsesReadStateAndCommentCapabilitiesWithLargeNoteIds() {
+    fun listParsesReadStateAndCommentCapabilitiesWithLargeNoteIds() = runBlocking {
         respond(
             """
             {"notes":[
@@ -71,7 +79,7 @@ class WordPressNotificationsTest {
     }
 
     @Test
-    fun filtersMatchIosCategoriesAndKeepUnknownKindsInAll() {
+    fun filtersMatchIosCategoriesAndKeepUnknownKindsInAll() = runBlocking {
         val notes = DemoNotifications().list()
         val commentLike = notes[0].copy(id = "6", type = "comment_like")
         val state = NotificationsState(notes = notes + commentLike)
@@ -84,7 +92,7 @@ class WordPressNotificationsTest {
     }
 
     @Test
-    fun demoReadChangesAreVisibleWhenTheInboxIsReloaded() {
+    fun demoReadChangesAreVisibleWhenTheInboxIsReloaded() = runBlocking {
         val demo = DemoNotifications()
         val notes = demo.list()
         demo.setRead(listOf(notes[0].id), true)
@@ -93,11 +101,11 @@ class WordPressNotificationsTest {
     }
 
     @Test
-    fun readWritesUseSignedCountsAndRequireAcknowledgement() {
+    fun readWritesUseSignedCountsAndRequireAcknowledgement() = runBlocking {
         respond("""{"success":true}""")
         respond("""{"success":false}""")
         api.setRead(listOf("4937363362", "4937363649"), true)
-        assertThrows(IOException::class.java) { api.setRead(listOf("4937363362"), false) }
+        assertThrows(IOException::class.java) { runBlocking { api.setRead(listOf("4937363362"), false) } }
         val markRead = nextPost("/rest/v1.1/notifications/read").getJSONObject("counts")
         assertEquals(9999, markRead.getInt("4937363362"))
         assertEquals(9999, markRead.getInt("4937363649"))
@@ -106,7 +114,7 @@ class WordPressNotificationsTest {
     }
 
     @Test
-    fun commentActionsUseTheNotificationCommentAndSiteIds() {
+    fun commentActionsUseTheNotificationCommentAndSiteIds() = runBlocking {
         repeat(4) { respond("{}") }
         respond("""{"ID":3}""")
         val comment = NotificationComment(181977606, 2, false, false, true)
@@ -128,22 +136,61 @@ class WordPressNotificationsTest {
     @Test
     fun authenticationFailureIsNotAnEmptyInbox() {
         server.enqueue(MockResponse().setResponseCode(401))
-        assertEquals(401, assertThrows(WordPressRequestException::class.java, api::list).status)
+        val error = assertThrows(WordPressRequestException::class.java) { runBlocking { api.list() } }
+        assertEquals(401, error.status)
     }
 
     @Test
-    fun requestsReadTheCurrentSessionToken() {
+    fun signOutCancelsPendingNotificationMutationBeforeSwitchingBearer() = runBlocking {
+        val pendingMutation = CompletableDeferred<Call>()
+        val releaseMutation = CountDownLatch(1)
+        val finishMutation = CountDownLatch(1)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            if (chain.request().method != "POST") return@addInterceptor chain.proceed(chain.request())
+            pendingMutation.complete(chain.call())
+            try {
+                check(releaseMutation.await(5, TimeUnit.SECONDS))
+                chain.proceed(chain.request())
+            } finally {
+                finishMutation.countDown()
+            }
+        }.build()
+        val inbox = NotificationsViewModel(this) { token ->
+            WordPressNotifications(token, server.url("/rest/v1.1/"), client)
+        }
+        suspend fun awaitInbox() = withTimeout(5000) {
+            while (inbox.state.busy) delay(5)
+        }
+        respond("""{"notes":[{"id":1,"type":"follow","read":0}]}""")
+        respond("""{"notes":[]}""")
         var token = "first-test-token"
-        val authenticated = WordPressNotifications({ token }, server.url("/rest/v1.1/"))
-        respond("""{"notes":[]}""")
-        respond("""{"notes":[]}""")
+        val readToken = { token }
+        try {
+            inbox.enter(false, readToken)
+            awaitInbox()
+            assertEquals(1, inbox.state.notes.count(InboxNotification::unread))
+            inbox.markAllRead()
+            val call = withTimeout(5000) { pendingMutation.await() }
+            assertEquals("Bearer first-test-token", call.request().header("Authorization"))
 
-        authenticated.list()
-        token = "second-test-token"
-        authenticated.list()
+            inbox.close()
+            token = "second-test-token"
+            assertTrue(call.isCanceled())
+            releaseMutation.countDown()
+            assertTrue(finishMutation.await(5, TimeUnit.SECONDS))
+            inbox.enter(false, readToken)
+            awaitInbox()
 
-        assertEquals("Bearer first-test-token", server.takeRequest().getHeader("Authorization"))
-        assertEquals("Bearer second-test-token", server.takeRequest().getHeader("Authorization"))
+            for (bearer in listOf("Bearer first-test-token", "Bearer second-test-token")) {
+                val request = server.takeRequest(5, TimeUnit.SECONDS)
+                assertEquals("GET", request?.method)
+                assertEquals(bearer, request?.getHeader("Authorization"))
+            }
+            assertEquals(2, server.requestCount)
+        } finally {
+            releaseMutation.countDown()
+            inbox.close()
+        }
     }
 
     private fun respond(json: String) = server.enqueue(MockResponse().setBody(json.trimIndent()))

@@ -32,9 +32,9 @@ internal enum class NotificationFilter {
 }
 
 internal interface Notifications {
-    fun list(): List<InboxNotification>
-    fun setRead(ids: List<String>, read: Boolean)
-    fun setLiked(comment: NotificationComment, liked: Boolean)
-    fun setApproved(comment: NotificationComment, approved: Boolean)
-    fun reply(comment: NotificationComment, content: String)
+    suspend fun list(): List<InboxNotification>
+    suspend fun setRead(ids: List<String>, read: Boolean)
+    suspend fun setLiked(comment: NotificationComment, liked: Boolean)
+    suspend fun setApproved(comment: NotificationComment, approved: Boolean)
+    suspend fun reply(comment: NotificationComment, content: String)
 }

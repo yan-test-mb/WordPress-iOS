@@ -61,6 +61,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -196,6 +197,10 @@ internal fun WordPressApp(
     val demoNotifications = !fromSites && state.isDemo
     val wordPressComNotifications = state.signedInToWordPressCom && (fromSites || state.site?.wordpressComId != null)
     val openNotifications = { showNotifications = true }
+    DisposableEffect(posting, notifications) {
+        posting.onWordPressComSessionEnded = notifications::close
+        onDispose { posting.onWordPressComSessionEnded = null }
+    }
     LaunchedEffect(inNotifications, demoNotifications, wordPressComNotifications) {
         if (inNotifications) {
             val accessToken = if (wordPressComNotifications) posting::readWordPressComToken else null
@@ -206,7 +211,12 @@ internal fun WordPressApp(
         }
     }
     fun backFromNotifications() {
-        if (notifications.state.selected != null) notifications.back() else showNotifications = false
+        if (notifications.state.selected != null) {
+            notifications.back()
+        } else {
+            notifications.close()
+            showNotifications = false
+        }
     }
     val handlesBack = when (state.screen) {
         Screen.Connect -> state.sites.isNotEmpty() || state.busy || state.waitingForWordPressCom || state.signedInToWordPressCom

@@ -96,6 +96,7 @@ class PostingViewModel internal constructor(
     private var restoredConnections = false
     private var activeWork: Job? = null
     internal val mediaLibrary = MediaLibraryViewModel(viewModelScope)
+    internal var onWordPressComSessionEnded: (() -> Unit)? = null
     internal var statsSource: StatsSource? = null
         private set
 
@@ -224,18 +225,21 @@ class PostingViewModel internal constructor(
             )
         },
         onFailure = {
-            if (!hasWordPressComToken) removeWordPressComSites()
-            else state = state.copy(signedInToWordPressCom = true)
+            if (!hasWordPressComToken) {
+                onWordPressComSessionEnded?.invoke()
+                removeWordPressComSites()
+            } else state = state.copy(signedInToWordPressCom = true)
         },
     )
 
     internal fun readWordPressComToken(): String = wordPressComSession.readToken()
         ?: throw WordPressComAuthException(401)
 
-    fun signOutWordPressCom() = work(
-        load = wordPressComSession::clearToken,
-        update = { removeWordPressComSites() },
-    )
+    fun signOutWordPressCom() {
+        if (state.busy) return
+        onWordPressComSessionEnded?.invoke()
+        work(load = wordPressComSession::clearToken) { removeWordPressComSites() }
+    }
 
     private fun removeWordPressComSites() {
         hasLoadedWordPressComSites = false
@@ -713,6 +717,7 @@ class PostingViewModel internal constructor(
     }
 
     private suspend fun showReconnect(wordPressComRejected: Boolean) {
+        if (wordPressComRejected) onWordPressComSessionEnded?.invoke()
         val clearSavedSite = !wordPressComRejected && savedSelfHostedId != null && state.site?.id == savedSelfHostedId
         try {
             withContext(Dispatchers.IO) {

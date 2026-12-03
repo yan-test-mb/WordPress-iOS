@@ -6,7 +6,9 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONException
@@ -24,31 +26,41 @@ internal data class NotificationsState(
     val selected: InboxNotification? get() = notes.firstOrNull { it.id == selectedId }
 }
 
-internal class NotificationsViewModel : ViewModel() {
+internal class NotificationsViewModel(
+    private val scope: CoroutineScope? = null,
+    private val wordPressNotifications: (String) -> Notifications = { WordPressNotifications(it) },
+) : ViewModel() {
     private val demo = DemoNotifications()
     private var repository: Notifications? = null
     private var loadGeneration = 0
+    private var activeWork: Job? = null
 
     var state by mutableStateOf(NotificationsState())
         private set
 
-    fun enter(isDemo: Boolean, accessToken: (() -> String)?) {
-        val source = when {
-            isDemo -> demo
-            accessToken == null -> null
-            repository is WordPressNotifications -> repository
-            else -> WordPressNotifications(accessToken)
+    suspend fun enter(isDemo: Boolean, accessToken: (() -> String)?) {
+        close()
+        val generation = loadGeneration
+        val source = try {
+            when {
+                isDemo -> demo
+                accessToken == null -> null
+                else -> wordPressNotifications(withContext(Dispatchers.IO) { accessToken() })
+            }
+        } catch (_: IOException) {
+            if (loadGeneration == generation) state = NotificationsState(error = R.string.notifications_load_error)
+            return
         }
-        if (source !== repository) {
-            loadGeneration++
-            repository = source
-            state = NotificationsState(available = source != null)
-        }
+        if (loadGeneration != generation) return
+        repository = source
+        state = NotificationsState(available = source != null)
         refresh()
     }
 
     fun close() {
         loadGeneration++
+        activeWork?.cancel()
+        activeWork = null
         repository = null
         state = NotificationsState()
     }
@@ -122,14 +134,14 @@ internal class NotificationsViewModel : ViewModel() {
         state = state.copy(notes = state.notes.map { if (it.id == note.id) note else it })
     }
 
-    private fun <T> work(error: Int, load: Notifications.() -> T, update: (T) -> Unit) {
+    private fun <T> work(error: Int, load: suspend Notifications.() -> T, update: (T) -> Unit) {
         val source = repository ?: return
         if (state.busy) return
         val generation = loadGeneration
         state = state.copy(busy = true, error = null)
-        viewModelScope.launch {
+        activeWork = (scope ?: viewModelScope).launch {
             try {
-                val result = withContext(Dispatchers.IO) { source.load() }
+                val result = source.load()
                 if (loadGeneration == generation) update(result)
             } catch (_: IOException) {
                 if (loadGeneration == generation) state = state.copy(error = error)

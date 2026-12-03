@@ -1,17 +1,21 @@
 package org.wordpress.android.port
 
 import java.io.IOException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal class WordPressNotifications(
-    private val accessToken: () -> String,
+    private val accessToken: String,
     private val root: HttpUrl = "https://public-api.wordpress.com/rest/v1.1/".toHttpUrl(),
     client: OkHttpClient = OkHttpClient(),
 ) : Notifications {
@@ -21,7 +25,7 @@ internal class WordPressNotifications(
         .retryOnConnectionFailure(false)
         .build()
 
-    override fun list(): List<InboxNotification> {
+    override suspend fun list(): List<InboxNotification> {
         val notes = request(
             "notifications/",
             "number" to "100",
@@ -30,7 +34,7 @@ internal class WordPressNotifications(
         return notes.objects().mapNotNull(::parseNotification).distinctBy(InboxNotification::id)
     }
 
-    override fun setRead(ids: List<String>, read: Boolean) {
+    override suspend fun setRead(ids: List<String>, read: Boolean) {
         if (ids.isEmpty()) return
         val counts = JSONObject()
         ids.forEach { counts.put(it, if (read) 9999 else -9999) }
@@ -39,36 +43,50 @@ internal class WordPressNotifications(
         }
     }
 
-    override fun setLiked(comment: NotificationComment, liked: Boolean) {
+    override suspend fun setLiked(comment: NotificationComment, liked: Boolean) {
         val action = if (liked) "likes/new" else "likes/mine/delete"
         request("${comment.route}/$action", body = JSONObject())
     }
 
-    override fun setApproved(comment: NotificationComment, approved: Boolean) {
+    override suspend fun setApproved(comment: NotificationComment, approved: Boolean) {
         val body = JSONObject().put("status", if (approved) "approved" else "unapproved").put("context", "edit")
         request(comment.route, body = body)
     }
 
-    override fun reply(comment: NotificationComment, content: String) {
+    override suspend fun reply(comment: NotificationComment, content: String) {
         val body = JSONObject().put("content", content).put("context", "edit")
         request("${comment.route}/replies/new", body = body).getLong("ID")
     }
 
     private val NotificationComment.route: String get() = "sites/$siteId/comments/$commentId"
 
-    private fun request(path: String, vararg query: Pair<String, String>, body: JSONObject? = null): JSONObject {
+    private suspend fun request(path: String, vararg query: Pair<String, String>, body: JSONObject? = null): JSONObject {
         val url = checkNotNull(root.resolve(path)).newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
         val request = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
-            .header("Authorization", "Bearer ${accessToken()}")
+            .header("Authorization", "Bearer $accessToken")
             .apply { body?.let { post(it.toString().toRequestBody(JSON)) } }
             .build()
-        return http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw WordPressRequestException(response.code)
-            JSONObject(response.body?.string().orEmpty())
+        return suspendCancellableCoroutine { continuation ->
+            val call = http.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWith(Result.failure(e))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    continuation.resumeWith(runCatching {
+                        response.use {
+                            if (!it.isSuccessful) throw WordPressRequestException(it.code)
+                            JSONObject(it.body?.string().orEmpty())
+                        }
+                    })
+                }
+            })
         }
     }
 

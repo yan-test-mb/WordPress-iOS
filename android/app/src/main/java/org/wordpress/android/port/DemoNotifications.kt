@@ -27,21 +27,21 @@ internal class DemoNotifications : Notifications {
         ),
     )
 
-    override fun list(): List<InboxNotification> = notes
+    override suspend fun list(): List<InboxNotification> = notes
 
-    override fun setRead(ids: List<String>, read: Boolean) {
+    override suspend fun setRead(ids: List<String>, read: Boolean) {
         notes = notes.map { if (it.id in ids) it.copy(unread = !read) else it }
     }
 
-    override fun setLiked(comment: NotificationComment, liked: Boolean) {
+    override suspend fun setLiked(comment: NotificationComment, liked: Boolean) {
         updateComment(comment) { copy(liked = liked) }
     }
 
-    override fun setApproved(comment: NotificationComment, approved: Boolean) {
+    override suspend fun setApproved(comment: NotificationComment, approved: Boolean) {
         updateComment(comment) { copy(approved = approved) }
     }
 
-    override fun reply(comment: NotificationComment, content: String) = Unit
+    override suspend fun reply(comment: NotificationComment, content: String) = Unit
 
     private fun updateComment(target: NotificationComment, update: NotificationComment.() -> NotificationComment) {
         notes = notes.map { note ->
