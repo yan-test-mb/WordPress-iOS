@@ -116,6 +116,40 @@ class PostingViewModel internal constructor(
     var appearance by mutableStateOf(AppAppearance.fromPreference(appPreferences.getString("appearance", null)))
         private set
 
+    internal var readerReblogDraft by mutableStateOf<ReaderReblogDraft?>(null)
+        private set
+
+    internal val readerReblogSites: List<SiteSummary>
+        get() = state.sites.filter { it.wordpressComId != null && it.canCreatePost }
+
+    internal val readerReblogSitesLoaded: Boolean get() = hasLoadedWordPressComSites
+
+    internal fun prepareReaderReblogSites() {
+        if (!hasLoadedWordPressComSites) refreshWordPressComSites()
+    }
+
+    internal fun openReaderReblog(post: ReaderPost, siteId: String) {
+        if (state.busy || !state.signedInToWordPressCom || post.isPrivate) return
+        val site = readerReblogSites.firstOrNull { it.id == siteId } ?: return
+        state = state.copy(error = null)
+        readerReblogDraft = ReaderReblogDraft.from(post, site)
+    }
+
+    internal fun closeReaderReblog() {
+        if (state.busy) return
+        readerReblogDraft = null
+        state = state.copy(error = null)
+    }
+
+    internal fun saveReaderReblog(title: String, body: String, options: PostSaveOptions) {
+        val draft = readerReblogDraft ?: return
+        val site = readerReblogSites.firstOrNull { it.id == draft.site.id } ?: return
+        val posts = sessions[site.id]?.posts ?: return
+        work(load = { offline.save(posts, null, title, body, options) }) {
+            readerReblogDraft = null
+        }
+    }
+
     internal fun restoreSavedConnections() {
         if (restoredConnections) return
         restoredConnections = true

@@ -60,9 +60,9 @@ internal fun BlockEditorScreen(
     busy: Boolean,
     back: () -> Unit,
     save: (String, String, PostSaveOptions) -> Unit,
+    initialTitle: String = post?.title.orEmpty(),
+    initialBody: String = post?.body.orEmpty(),
 ) {
-    val initialTitle = post?.title.orEmpty()
-    val initialBody = post?.body.orEmpty()
     val initialSettings = remember(post) { PostSettingsDraft.fromPost(post) }
 
     var draft by rememberSaveable(post?.id, stateSaver = postEditDraftSaver(post?.id)) {
