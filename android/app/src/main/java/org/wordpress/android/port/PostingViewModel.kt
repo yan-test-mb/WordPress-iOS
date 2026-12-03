@@ -65,6 +65,7 @@ data class PostingState(
     val error: String? = null,
     val conflict: PostConflict? = null,
     val postConflicts: Map<Long, PostConflict> = emptyMap(),
+    val publishedPost: Post? = null,
     val customPostTypes: List<CustomPostType> = emptyList(),
     val customPostType: CustomPostType? = null,
     val customPostFilter: CustomPostFilter = CustomPostFilter.All,
@@ -96,6 +97,12 @@ class PostingViewModel internal constructor(
     private val wordPressComSession = WordPressComSessionStore(application)
     private val sessions = SiteSessions()
     private val activeSession get() = sessions[state.site?.id]
+    internal val postOrganization: PostOrganization?
+        get() = if (state.customPostType != null) null else when (val posts = activeSession?.posts) {
+            is WordPressPosts -> posts.organization
+            is DemoPosts -> posts.organization
+            else -> null
+        }
     private var searchJob: Job? = null
     private var hasLoadedWordPressComSites = false
     private var meParent = Screen.Connect
@@ -857,6 +864,8 @@ class PostingViewModel internal constructor(
                         else -> null
                     }
                 } else null
+                val newlyPublished = state.customPostType == null && saved.status == "publish" && !isUpdatingPublished &&
+                    !saved.hasOfflineChanges && conflict == null
                 when {
                     keepEditorOpen -> state = state.copy(
                         screen = Screen.Edit,
@@ -865,12 +874,13 @@ class PostingViewModel internal constructor(
                         demoCreationToken = null,
                         customPostSaveNotice = notice,
                     )
-                    notice != null -> state = state.copy(
+                    notice != null || newlyPublished -> state = state.copy(
                         screen = Screen.Posts,
                         current = null,
                         posts = updatedPosts(saved, previousId),
                         demoCreationToken = null,
                         customPostSaveNotice = notice,
+                        publishedPost = saved.takeIf { newlyPublished },
                     )
                     else -> showPost(saved, previousId)
                 }
@@ -883,8 +893,12 @@ class PostingViewModel internal constructor(
     private fun showPost(post: Post, previousId: Long) {
         state = state.copy(
             screen = Screen.Preview, current = post, posts = updatedPosts(post, previousId),
-            demoCreationToken = null, customPostSaveNotice = null,
+            demoCreationToken = null, customPostSaveNotice = null, publishedPost = null,
         )
+    }
+
+    fun dismissPublishSuccess() {
+        state = state.copy(publishedPost = null)
     }
 
     private fun updatedPosts(post: Post, previousId: Long): List<Post> {

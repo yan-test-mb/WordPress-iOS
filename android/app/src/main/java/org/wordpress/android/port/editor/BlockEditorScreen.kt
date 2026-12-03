@@ -64,6 +64,7 @@ import org.wordpress.android.port.MediaItem
 import org.wordpress.android.port.MediaRepository
 import org.wordpress.android.port.Post
 import org.wordpress.android.port.PostEditDraft
+import org.wordpress.android.port.PostOrganization
 import org.wordpress.android.port.PostSaveOptions
 import org.wordpress.android.port.R
 import org.wordpress.android.port.mediaUpload
@@ -77,6 +78,7 @@ internal fun BlockEditorScreen(
     busy: Boolean,
     back: () -> Unit,
     save: (String, String, PostSaveOptions) -> Unit,
+    organization: PostOrganization? = null,
     customType: CustomPostType? = null,
     mediaRepository: MediaRepository? = null,
     initialTitle: String = post?.title.orEmpty(),
@@ -86,6 +88,7 @@ internal fun BlockEditorScreen(
     val customTypeName = customType?.name
     val hasTitle = customType.supports("title")
     val initialSettings = remember(post) { PostSettingsDraft.fromPost(post) }
+    val choices = remember(organization) { PostChoiceCatalog(organization) }
 
     var draft by rememberSaveable(stateSaver = postEditDraftSaver(post?.id)) {
         mutableStateOf(
@@ -214,6 +217,9 @@ internal fun BlockEditorScreen(
             commentStatus = if (settings.allowComments) "open" else "closed",
             pingStatus = if (settings.allowPings) "open" else "closed",
             password = if (effectiveStatus == "private") "" else settings.password,
+            categoryIds = settings.categoryIds.takeUnless { it.toSet() == post?.categoryIds.orEmpty().toSet() },
+            tagIds = settings.tagIds.takeUnless { it.toSet() == post?.tagIds.orEmpty().toSet() },
+            authorId = settings.authorId.takeUnless { it == post?.authorId },
             explicitlySticksWithPassword = settings.sticky && settings.password.isNotBlank() &&
                 initialSettings.sticky && initialSettings.password.isBlank() && effectiveStatus != "private",
             featuredMediaId = settings.featuredMediaId,
@@ -225,7 +231,6 @@ internal fun BlockEditorScreen(
         val effectiveSettings = draft.settings.copy(status = effectiveStatus)
         val validationError = effectiveSettings.validate()
         if (validationError != null) {
-            draft = draft.copy(settings = effectiveSettings)
             showSettings = true
         } else if (effectiveSettings.needsPrepublishingConfirmation(post?.status)) {
             publishOverrideStatus = effectiveStatus
@@ -553,6 +558,7 @@ internal fun BlockEditorScreen(
             initial = publishOverrideDate?.let {
                 draft.settings.copy(status = "future", scheduledDateGmt = it)
             } ?: draft.settings,
+            choices = choices,
             savedSettings = initialSettings,
             customType = customType,
             mediaRepository = mediaRepository,
@@ -701,6 +707,7 @@ internal fun BlockEditorScreen(
                 publishOverrideStatus = "future"
                 publishOverrideDate = PostSettingsDraft.formatUtc(it)
             },
+            choices = choices,
             customType = customType,
             mediaRepository = mediaRepository,
             onFeaturedMediaChange = { mediaId ->

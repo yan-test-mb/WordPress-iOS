@@ -22,6 +22,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,12 +42,14 @@ import org.wordpress.android.port.CustomPostType
 import org.wordpress.android.port.MediaRepository
 import org.wordpress.android.port.R
 import org.wordpress.android.port.postSettingsDraftSaver
+import org.wordpress.android.port.PostChoiceKind
 import org.wordpress.android.port.supports
 
 @Composable
 internal fun PostSettingsDialog(
     initial: PostSettingsDraft,
     zone: ZoneId,
+    choices: PostChoiceCatalog,
     savedSettings: PostSettingsDraft,
     customType: CustomPostType?,
     mediaRepository: MediaRepository? = null,
@@ -55,6 +58,7 @@ internal fun PostSettingsDialog(
 ) {
     var draft by rememberSaveable(initial, stateSaver = postSettingsDraftSaver) { mutableStateOf(initial) }
     var pickingDate by rememberSaveable(initial) { mutableStateOf(false) }
+    var picker by rememberSaveable { mutableStateOf<PostChoiceKind?>(null) }
     var confirmDiscard by rememberSaveable(initial) { mutableStateOf(false) }
     var stickyOverride by rememberSaveable(initial) { mutableStateOf<Boolean?>(null) }
     val unpinForNewPassword = savedSettings.sticky && savedSettings.password.isBlank() &&
@@ -157,6 +161,18 @@ internal fun PostSettingsDialog(
                 }
 
                 HorizontalDivider()
+
+                if (choices.available) {
+                    LaunchedEffect(choices) { choices.loadAuthorPermission() }
+                    Text("Organization", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    PostChoiceKind.entries.filter { it != PostChoiceKind.Author || choices.canAssignAuthor }.forEach { kind ->
+                        val selected = draft.selected(kind)
+                        LaunchedEffect(kind, selected) { if (selected.isNotEmpty()) choices.load(kind) }
+                        OutlinedButton(onClick = { picker = kind }, modifier = Modifier.fillMaxWidth()) {
+                            Text("${kind.label}: ${choices.summary(kind, selected, if (kind == PostChoiceKind.Author) "Default" else "None")}")
+                        }
+                    }
+                }
 
                 if (customType.supports("excerpt")) {
                     OutlinedTextField(
@@ -263,6 +279,19 @@ internal fun PostSettingsDialog(
             },
         )
     }
+    picker?.takeIf { it != PostChoiceKind.Author || choices.canAssignAuthor }?.let { kind ->
+        PostOrganizationPicker(
+            kind, draft.selected(kind), choices,
+            onSelect = { selected ->
+                draft = when (kind) {
+                    PostChoiceKind.Categories -> draft.copy(categoryIds = selected)
+                    PostChoiceKind.Tags -> draft.copy(tagIds = selected)
+                    PostChoiceKind.Author -> draft.copy(authorId = selected.single())
+                }
+            },
+            dismiss = { picker = null },
+        )
+    }
 
     if (confirmDiscard) {
         AlertDialog(
@@ -280,6 +309,7 @@ internal fun PrepublishingDialog(
     settings: PostSettingsDraft,
     zone: ZoneId,
     onScheduleDate: (Instant) -> Unit,
+    choices: PostChoiceCatalog,
     customType: CustomPostType?,
     mediaRepository: MediaRepository? = null,
     onFeaturedMediaChange: (Long) -> Unit = {},
@@ -325,6 +355,13 @@ internal fun PrepublishingDialog(
                     }
                 } else {
                     SummaryRow("Publish date", publishDate ?: "Immediately")
+                }
+                if (choices.available) {
+                    listOf(PostChoiceKind.Categories, PostChoiceKind.Tags).forEach { kind ->
+                        val selected = settings.selected(kind)
+                        LaunchedEffect(kind, selected) { if (selected.isNotEmpty()) choices.load(kind) }
+                        SummaryRow(kind.label, choices.summary(kind, selected))
+                    }
                 }
                 if (settings.slug.isNotBlank()) {
                     SummaryRow("Slug", settings.slug)
@@ -387,6 +424,12 @@ internal fun PrepublishingDialog(
             },
         )
     }
+}
+
+private fun PostSettingsDraft.selected(kind: PostChoiceKind): List<Long> = when (kind) {
+    PostChoiceKind.Categories -> categoryIds
+    PostChoiceKind.Tags -> tagIds
+    PostChoiceKind.Author -> listOfNotNull(authorId)
 }
 
 @Composable

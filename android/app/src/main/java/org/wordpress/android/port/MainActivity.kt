@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -60,6 +61,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -236,6 +241,18 @@ internal fun WordPressApp(
     val clockPreference = rememberClockPreference()
     var showNotifications by rememberSaveable { mutableStateOf(false) }
     var scheduledOnly by rememberSaveable(state.connectionId) { mutableStateOf(false) }
+    var showPublishedActions by rememberSaveable { mutableStateOf(false) }
+    val publishNotice = remember { SnackbarHostState() }
+    val publishedPost = state.publishedPost.takeIf { state.screen == Screen.Posts && !showNotifications }
+    LaunchedEffect(publishedPost, showPublishedActions) {
+        if (publishedPost != null && !showPublishedActions) {
+            val result = publishNotice.showSnackbar("Post published", actionLabel = "View", withDismissAction = true)
+            if (result == SnackbarResult.ActionPerformed) showPublishedActions = true
+            else posting.dismissPublishSuccess()
+        } else if (publishedPost == null) {
+            showPublishedActions = false
+        }
+    }
     val notificationDetail = rememberSaveable(
         notifications,
         saver = Saver(
@@ -409,6 +426,7 @@ internal fun WordPressApp(
                                     busy = state.busy,
                                     back = posting::back,
                                     save = posting::save,
+                                    organization = posting.postOrganization,
                                     customType = state.customPostType,
                                     mediaRepository = posting.currentMediaRepository(),
                                 )
@@ -416,10 +434,27 @@ internal fun WordPressApp(
                         }
                     }
                 }
+                SnackbarHost(publishNotice, Modifier.align(Alignment.BottomCenter).padding(16.dp)) { data ->
+                    Snackbar(
+                        action = { TextButton(onClick = data::performAction) { Text("View") } },
+                        dismissAction = { TextButton(onClick = data::dismiss) { Text("Dismiss") } },
+                    ) {
+                        Column {
+                            Text(data.visuals.message)
+                            publishedPost?.let { Text(it.titleForDisplay()) }
+                        }
+                    }
+                }
             }
         }
         state.conflict?.let {
             ResolvePostConflict(it, state.busy, state.error, posting::cancelConflict, posting::resolveConflict)
+        }
+        if (publishedPost != null && showPublishedActions) {
+            PublishedPostNotice(publishedPost, viewInApp = { posting.open(publishedPost.id) }) {
+                posting.dismissPublishSuccess()
+                showPublishedActions = false
+            }
         }
     }
 }
@@ -920,6 +955,39 @@ private fun PostSyncActions(post: Post, conflicted: Boolean, busy: Boolean, retr
             })
         }
     }
+}
+
+@Composable
+private fun PublishedPostNotice(post: Post, viewInApp: () -> Unit, dismiss: () -> Unit) {
+    val context = LocalContext.current
+    val link = post.link.toUri().takeIf { it.scheme in setOf("http", "https") && !it.host.isNullOrBlank() }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Post published!") },
+        text = {
+            Column {
+                Text(post.titleForDisplay())
+                TextButton(onClick = {
+                    dismiss()
+                    if (link == null) {
+                        viewInApp()
+                    } else {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, link))
+                        } catch (_: ActivityNotFoundException) {
+                            viewInApp()
+                        }
+                    }
+                }) { Text("View post") }
+                TextButton(onClick = {
+                    val share = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, link?.toString() ?: post.displayTitle.asText())
+                    context.startActivity(Intent.createChooser(share, null))
+                }) { Text("Share post") }
+            }
+        },
+        confirmButton = { TextButton(onClick = dismiss) { Text("Done") } },
+    )
 }
 
 @Composable

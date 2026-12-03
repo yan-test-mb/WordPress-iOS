@@ -714,6 +714,66 @@ class PostingUiTest {
     }
 
     @Test
+    fun postOrganizationAppearsInSettingsAndPublishSummaryThenShowsViewAndShare() {
+        openDemo()
+        click("New post")
+        field("Title").performTextReplacement("Organization example")
+        click("Publish…", scroll = true)
+        click("Edit post settings")
+        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog() and hasAnyDescendant(hasText("Post settings"))))
+            .performClick()
+        node("Draft · Public").assertIsDisplayed()
+
+        click("Draft · Public")
+        val settings = isDialog() and hasAnyDescendant(hasText("Post settings"))
+        val pickerDone = compose.onNode(hasText("Done") and hasAnyAncestor(isDialog() and hasAnyDescendant(hasText("Categories"))))
+        node("Categories: None").performScrollTo().performClick()
+        waitFor("News")
+        click("News")
+        pickerDone.performClick()
+        node("Tags: None").performScrollTo().performClick()
+        waitFor("Writing")
+        field("Search tags").performTextReplacement("Parity tag")
+        click("Add tag")
+        waitFor("Parity tag")
+        compose.onNode(hasText("Done") and hasAnyAncestor(isDialog() and hasAnyDescendant(hasText("Tags")))).performClick()
+        node("Author: Default").performScrollTo().performClick()
+        waitFor("Demo Editor")
+        click("Demo Editor")
+        node("Categories: News").performScrollTo().assertIsDisplayed()
+        node("Tags: Parity tag").performScrollTo().assertIsDisplayed()
+        node("Author: Demo Editor").performScrollTo().assertIsDisplayed()
+        capturePostOrganization("android-post-organization")
+        compose.onNode(hasText("Done") and hasAnyAncestor(settings)).performClick()
+
+        click("Publish…", scroll = true)
+        node("Categories").assertIsDisplayed()
+        node("News").assertIsDisplayed()
+        node("Tags").assertIsDisplayed()
+        node("Parity tag").assertIsDisplayed()
+        capturePostOrganization("android-publish-summary")
+        click("Publish")
+        waitFor("Post published")
+        capturePostOrganization("android-publish-notice")
+        click("View")
+        waitFor("Post published!")
+        node("Share post").assertIsDisplayed()
+        node("View post").assertIsDisplayed()
+        capturePostOrganization("android-post-published")
+        click("View post")
+        waitFor("Back to posts")
+        click("Edit post")
+        click("Published · Public")
+        node("Author: Demo Editor").performScrollTo().assertIsDisplayed()
+    }
+
+    private fun capturePostOrganization(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("capturePostOrganizationScreenshots") != "true") return
+        val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+        check(device.takeScreenshot(File(directory, "$name.png")))
+    }
+
+    @Test
     fun recreationKeepsPublishConfirmationAndNothingPublishesUntilConfirmed() {
         openDemo()
         click("New post")
@@ -731,6 +791,10 @@ class PostingUiTest {
         click("Publish…", scroll = true)
         waitFor("Publish this post?")
         click("Publish")
+        waitFor("Post published")
+        click("View")
+        waitFor("Post published!")
+        click("Done")
         waitFor("Published")
         node("Publish confirmation test").assertIsDisplayed()
     }
