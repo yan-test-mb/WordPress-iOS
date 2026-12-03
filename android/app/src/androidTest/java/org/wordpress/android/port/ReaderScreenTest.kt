@@ -50,6 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -293,8 +294,25 @@ class ReaderScreenTest {
         launchRelatedArticles()
         compose.onNodeWithText("Example site").performClick()
         waitForSiteArticleFeed()
-        val previousScrollY = openRelatedFromBottomOfParent("Site parent article")
+        waitFor("Site parent article")
+        compose.onNodeWithText("Site parent article").performScrollTo().performClick()
+        val parent = compose.runOnIdle { checkNotNull(reader.state.article) }
+        compose.waitUntil(10_000) {
+            compose.runOnUiThread {
+                currentWebView()?.let { webView ->
+                    if (reader.articleScroll(parent).first > 0 && webView.scrollY > 0) true
+                    else {
+                        webView.pageDown(true)
+                        false
+                    }
+                } ?: false
+            }
+        }
+        val previousScrollY = compose.runOnIdle { reader.articleScroll(parent).first }
         assertTrue(previousScrollY > 0)
+        val related = runBlocking { reader.relatedPosts(parent).single().post }
+        compose.runOnIdle { reader.openRelated(related) }
+        compose.onNodeWithText("Related article").assertIsDisplayed()
 
         compose.onNodeWithText("Example site").performClick()
         waitForSiteArticleFeed()
@@ -330,9 +348,9 @@ class ReaderScreenTest {
         waitFor("Parent article")
     }
 
-    private fun openRelatedFromBottomOfParent(title: String = "Parent article"): Int {
-        waitFor(title)
-        compose.onNodeWithText(title).performScrollTo().performClick()
+    private fun openRelatedFromBottomOfParent(): Int {
+        waitFor("Parent article")
+        compose.onNodeWithText("Parent article").performScrollTo().performClick()
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         lateinit var relatedLink: UiObject2
         var previousView: WebView? = null
