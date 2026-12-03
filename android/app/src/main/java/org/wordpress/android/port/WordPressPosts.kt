@@ -108,13 +108,19 @@ class WordPressPosts private constructor(
             require(username.isNotBlank() && ':' !in username) { "Enter a WordPress username without a colon." }
             val token = password.filterNot(Char::isWhitespace)
             require(token.isNotEmpty()) { "Enter a WordPress application password." }
-            val authorization = Credentials.basic(username.trim(), token, Charsets.UTF_8)
+            val login = username.trim()
+            val authorization = Credentials.basic(login, token, Charsets.UTF_8)
             val noRedirects = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
             val roots = candidateRoots(url)
             for ((index, root) in roots.withIndex()) {
                 val posts = WordPressPosts(siteAddress(url), root, authorization, noRedirects)
                 try {
-                    JSONObject(posts.request("users/me", "context" to "edit").body).getLong("id")
+                    val account = JSONObject(posts.request("users/me", "context" to "edit").body)
+                    account.getLong("id")
+                    val canonicalLogin = account.optString("username")
+                    if ('@' in login && canonicalLogin.isNotBlank() && ':' !in canonicalLogin && canonicalLogin != login) {
+                        return WordPressPosts(posts.site, root, Credentials.basic(canonicalLogin, token, Charsets.UTF_8), noRedirects)
+                    }
                     return posts
                 } catch (error: WordPressRequestException) {
                     if (error.status != 404 || index == roots.lastIndex) throw error

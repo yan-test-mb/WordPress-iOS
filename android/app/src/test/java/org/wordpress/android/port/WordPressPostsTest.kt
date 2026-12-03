@@ -286,6 +286,31 @@ class WordPressPostsTest {
         assertEquals("New Name", body.getString("name"))
     }
 
+    @Test
+    fun keepsEmailSignInAuthenticatedAfterChangingAccountEmail() {
+        val oldEmail = "writer@example.org"
+        val newEmail = "new@example.org"
+        var email = oldEmail
+        var signedIn = false
+        val transport = transport { request ->
+            val authorization = Credentials.basic(if (signedIn) "writer" else oldEmail, "token")
+            assertEquals(authorization, request.header("Authorization"))
+            signedIn = true
+            when (request.url.encodedPath) {
+                "/wp-json/wp/v2/users/me" -> {
+                    if (request.method == "POST") email = requestBody(request).getString("email")
+                    reply(request, 200, """{"id":1,"username":"writer","name":"Writer","email":"$email"}""")
+                }
+                "/wp-json/wp/v2/posts" -> reply(request, 200, "[]")
+                else -> error("Unexpected route: ${request.url}")
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", oldEmail, "token", transport)
+        val account = posts.account()
+        assertEquals(newEmail, posts.saveAccount(account, account.copy(email = newEmail)).email)
+        assertTrue(posts.list(1).posts.isEmpty())
+    }
+
     private fun requestBody(request: Request): JSONObject {
         val buffer = Buffer()
         checkNotNull(request.body).writeTo(buffer)
