@@ -2,7 +2,7 @@ package org.wordpress.android.port
 
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Rect
+import android.graphics.Point
 import android.os.Build
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -47,10 +47,13 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import java.io.IOException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
@@ -58,6 +61,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -356,35 +361,62 @@ class ReaderScreenTest {
         compose.onNodeWithText("Parent article").performScrollTo().performClick()
         val parent = compose.runOnIdle { checkNotNull(reader.state.article) }
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        lateinit var linkBounds: Rect
-        var previousLinkBounds: Rect? = null
+        lateinit var linkPoint: Point
         var parentScrollY = 0
         compose.waitUntil("related footer link is visible and the parent scroll position is saved", 10_000) {
-            val link = device.findObject(By.clickable(true).descContains("Related article"))
-                ?: device.findObject(By.clickable(true).text("Related article"))
-            val bounds = link?.visibleBounds?.takeUnless { it.isEmpty }
+            val view = compose.runOnUiThread { currentWebView() } ?: return@waitUntil false
+            val point = webTargetPoint(view, "footer a.reader-related") ?: return@waitUntil false
             val savedScrollY = compose.runOnUiThread {
-                val webView = currentWebView() ?: return@runOnUiThread 0
-                if (bounds == null) {
-                    webView.scrollBy(0, webView.height / 2)
-                    return@runOnUiThread 0
-                }
-                webView.scrollY.takeIf { it == reader.articleScroll(parent).first } ?: 0
+                view.scrollY.takeIf { currentWebView() === view && it == reader.articleScroll(parent).first } ?: 0
             }
-            val ready = bounds != null && bounds == previousLinkBounds && savedScrollY > 0
-            previousLinkBounds = bounds
-            if (ready) {
-                linkBounds = checkNotNull(bounds)
+            if (savedScrollY > 0) {
+                linkPoint = point
                 parentScrollY = savedScrollY
             }
-            ready
+            savedScrollY > 0
         }
-        assertTrue(device.click(linkBounds.centerX(), linkBounds.centerY()))
+        assertTrue(device.click(linkPoint.x, linkPoint.y))
         compose.waitUntil("footer tap opens the related article", 10_000) {
             compose.runOnIdle { reader.state.article?.id == 3L }
         }
         compose.onNodeWithText("Related article").assertIsDisplayed()
         return parentScrollY
+    }
+
+    private fun webTargetPoint(view: WebView, selector: String): Point? {
+        val result = CompletableFuture<String>()
+        val javascriptWasEnabled = compose.runOnUiThread {
+            view.settings.javaScriptEnabled.also {
+                view.settings.javaScriptEnabled = true
+                view.evaluateJavascript(
+                    """(() => {
+                        const target = document.querySelector(${JSONObject.quote(selector)});
+                        if (!target) return null;
+                        target.scrollIntoView({block: 'center'});
+                        const {left, top, width, height} = target.getBoundingClientRect();
+                        const x = left + width / 2, y = top + height / 2;
+                        return target.contains(document.elementFromPoint(x, y)) ? [x, y, innerWidth] : null;
+                    })()""",
+                ) { value -> result.complete(value) }
+            }
+        }
+        val coordinates = try {
+            result.get(1, TimeUnit.SECONDS)
+        } catch (_: TimeoutException) {
+            return null
+        } finally {
+            compose.runOnUiThread {
+                if (view.isAttachedToWindow) view.settings.javaScriptEnabled = javascriptWasEnabled
+            }
+        }
+        if (coordinates == "null") return null
+        val point = JSONArray(coordinates)
+        return compose.runOnUiThread {
+            if (currentWebView() !== view) return@runOnUiThread null
+            val origin = IntArray(2).also(view::getLocationOnScreen)
+            val scale = view.width / point.getDouble(2)
+            Point(origin[0] + (point.getDouble(0) * scale).roundToInt(), origin[1] + (point.getDouble(1) * scale).roundToInt())
+        }
     }
 
     private fun currentWebView(group: ViewGroup = compose.activity.window.decorView as ViewGroup): WebView? =
