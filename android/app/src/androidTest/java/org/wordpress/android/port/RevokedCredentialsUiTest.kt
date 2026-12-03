@@ -55,7 +55,8 @@ class RevokedCredentialsUiTest {
                 }
             }
         }
-        compose.setContent { WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class]) {} }
+        val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
+        compose.setContent { WordPressApp(ViewModelProvider(activity, factory)[PostingViewModel::class], notifications) {} }
 
         connect("oldpassword")
         waitFor("Cached post")
@@ -125,7 +126,8 @@ class RevokedCredentialsUiTest {
             }
             val posting = compose.runOnUiThread { ViewModelProvider(activity, factory)[PostingViewModel::class] }
             var authorization: HttpUrl? = null
-            compose.setContent { WordPressApp(posting) { authorization = posting.startWordPressCom() } }
+            val notifications = ViewModelProvider(activity)[NotificationsViewModel::class]
+            compose.setContent { WordPressApp(posting, notifications) { authorization = posting.startWordPressCom() } }
             fun finishSignIn() = compose.runOnIdle {
                 val state = checkNotNull(authorization?.queryParameter("state"))
                 authorization = null

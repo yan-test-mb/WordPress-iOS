@@ -118,7 +118,7 @@ class PostingViewModel internal constructor(
         onFailure = ::resetIfSignedOut,
     )
 
-    private fun readWordPressComToken(): String = session.readToken()
+    internal fun readWordPressComToken(): String = session.readToken()
         ?: throw WordPressComAuthException(401)
 
     private fun resetIfSignedOut() {
@@ -275,22 +275,28 @@ class PostingViewModel internal constructor(
     }
 
     fun save(title: String, body: String, publish: Boolean = false) {
-        val posts = repository ?: return
-        if (state.busy) return
         val previous = state.current
         if (previous == null && !state.canCreatePost) return
-        val creationToken = state.demoCreationToken
         val status = when {
             publish -> "publish"
             previous == null -> "draft"
             else -> null
         }
+        save(title, body, PostSaveOptions(status = status))
+    }
+
+    fun save(title: String, body: String, options: PostSaveOptions) {
+        val posts = repository ?: return
+        if (state.busy) return
+        val previous = state.current
+        if (previous == null && !state.canCreatePost) return
+        val creationToken = state.demoCreationToken
         work(
             load = {
                 if (creationToken == null) {
-                    posts.save(previous, title, body, status)
+                    posts.save(previous, title, body, options)
                 } else {
-                    demo.create(creationToken, title, body, checkNotNull(status))
+                    demo.create(creationToken, title, body, options)
                 }
             },
             update = { saved ->
