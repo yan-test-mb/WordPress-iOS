@@ -165,7 +165,9 @@ class WordPressNotificationsTest {
 
     @Test
     fun commentActionsUseTheNotificationCommentAndSiteIds() {
-        repeat(4) { respond("{}") }
+        repeat(2) { respond("{}") }
+        respond("""{"status":"approved"}""")
+        respond("""{"status":"pending"}""")
         respond("""{"ID":3}""")
         val comment = NotificationComment(181977606, 2, false, false, true)
         api.setLiked(comment, true)
@@ -181,6 +183,15 @@ class WordPressNotificationsTest {
         val reply = nextPost("$path/replies/new")
         assertEquals("Thanks!", reply.getString("content"))
         assertEquals("edit", reply.getString("context"))
+    }
+
+    @Test
+    fun approvalRequiresTheServerToAcknowledgeTheRequestedStatus() {
+        val comment = NotificationComment(181977606, 2, false, false, true)
+        respond("""{"status":"unapproved"}""")
+        assertThrows(IOException::class.java) { api.setApproved(comment, true) }
+        respond("{}")
+        assertThrows(IOException::class.java) { api.setApproved(comment, false) }
     }
 
     @Test
