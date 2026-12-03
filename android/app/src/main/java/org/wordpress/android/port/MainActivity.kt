@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -69,6 +71,7 @@ private const val DEMO_CREATION_TOKEN = "demoCreationToken"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
+    private val notifications by viewModels<NotificationsViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,7 +83,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         handleWordPressComCallback(intent)
-        setContent { WordPressApp(posting, ::openWordPressComSignIn) }
+        setContent { WordPressApp(posting, notifications, ::openWordPressComSignIn) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -124,8 +127,27 @@ private val WordPressColors = lightColorScheme(
 )
 
 @Composable
-private fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () -> Unit) {
+private fun WordPressApp(
+    posting: PostingViewModel,
+    notifications: NotificationsViewModel,
+    openWordPressComSignIn: () -> Unit,
+) {
     val state = posting.state
+    var showNotifications by rememberSaveable { mutableStateOf(false) }
+    val fromSites = state.screen == Screen.WordPressComSites
+    val inNotifications = showNotifications && (state.screen == Screen.Posts || fromSites)
+    val openNotifications = { showNotifications = true }
+    LaunchedEffect(inNotifications, state.isDemo, state.isWordPressCom) {
+        if (inNotifications) {
+            val accessToken = if (state.isWordPressCom) posting::readWordPressComToken else null
+            notifications.enter(state.isDemo, accessToken)
+        } else {
+            notifications.close()
+        }
+    }
+    fun backFromNotifications() {
+        if (notifications.state.selected != null) notifications.back() else showNotifications = false
+    }
     MaterialTheme(colorScheme = WordPressColors) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(
@@ -134,6 +156,14 @@ private fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () -
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
                     AppHeader(state)
+                    if (inNotifications) {
+                        NotificationsScreen(
+                            notifications,
+                            if (fromSites) R.string.notifications_back_sites else R.string.notifications_back_posts,
+                            ::backFromNotifications,
+                        )
+                        return@Column
+                    }
                     if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     state.error?.let {
                         Text(
@@ -148,8 +178,9 @@ private fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () -
                             state, posting.wordPressComConfigured, openWordPressComSignIn,
                             { posting.cancelWordPressCom() }, posting::connect, posting::openDemo,
                         )
-                        Screen.WordPressComSites -> WordPressComSitesScreen(state, posting)
-                        Screen.Posts -> PostsScreen(state, posting)
+                        Screen.WordPressComSites -> WordPressComSitesScreen(state, posting, openNotifications)
+                        Screen.Posts -> PostsScreen(state, posting, openNotifications)
+                        Screen.Stats -> StatsScreen(posting.statsSource, posting::back)
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                         Screen.Edit -> key(state.current?.id ?: state.demoCreationToken) {
                             EditScreen(state.current, state.busy, posting::back, posting::save)
@@ -159,8 +190,11 @@ private fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () -
             }
         }
     }
-    BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.busy && state.screen != Screen.Edit) {
-        posting.back()
+    BackHandler(
+        inNotifications || state.screen == Screen.Posts || state.screen == Screen.Preview ||
+            state.screen == Screen.Stats || state.busy && state.screen != Screen.Edit,
+    ) {
+        if (inNotifications) backFromNotifications() else posting.back()
     }
 }
 
@@ -254,7 +288,7 @@ private fun ConnectScreen(
 }
 
 @Composable
-private fun WordPressComSitesScreen(state: PostingState, posting: PostingViewModel) {
+internal fun WordPressComSitesScreen(state: PostingState, posting: PostingViewModel, openNotifications: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         item {
             Spacer(Modifier.height(24.dp))
@@ -262,6 +296,9 @@ private fun WordPressComSitesScreen(state: PostingState, posting: PostingViewMod
             Row {
                 TextButton(posting::refreshWordPressComSites, enabled = !state.busy) { Text("Refresh sites") }
                 TextButton(posting::disconnect, enabled = !state.busy) { Text("Sign out") }
+            }
+            TextButton(openNotifications, enabled = !state.busy) {
+                Text(stringResource(R.string.notifications_title))
             }
             if (!state.busy && state.error == null && state.wordPressComSites.isEmpty()) {
                 Text("No sites were found for this account.")
@@ -282,7 +319,7 @@ private fun WordPressComSitesScreen(state: PostingState, posting: PostingViewMod
 }
 
 @Composable
-private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
+private fun PostsScreen(state: PostingState, posting: PostingViewModel, openNotifications: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         item {
             Spacer(Modifier.height(24.dp))
@@ -293,6 +330,7 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
                 }
             }
             Row {
+                TextButton({ posting.openStats() }, enabled = !state.busy) { Text(stringResource(R.string.stats_title)) }
                 TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
                 if (state.isWordPressCom) {
                     TextButton(posting::leavePosts, enabled = !state.busy) { Text("Sites") }
@@ -304,6 +342,9 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
                         else -> "Disconnect"
                     })
                 }
+            }
+            TextButton(openNotifications, enabled = !state.busy) {
+                Text(stringResource(R.string.notifications_title))
             }
             if (state.posts.isEmpty()) {
                 Text("No posts yet. Create a post to get started.", Modifier.padding(vertical = 18.dp))
