@@ -68,6 +68,7 @@ class PostingViewModel internal constructor(
 
     private val demo = DemoPosts(application.getSharedPreferences("demo", 0))
     private val session = WordPressComSessionStore(application)
+    private val selfHostedSession = SelfHostedSessionStore(application)
     private var repository: Posts? = null
     private var searchJob: Job? = null
     private var selectedWordPressComSiteId: Long? = null
@@ -82,7 +83,9 @@ class PostingViewModel internal constructor(
         private set
 
     init {
-        if (wordPressComConfigured && session.hasToken()) {
+        if (selfHostedSession.hasCredentials()) {
+            restoreSelfHosted()
+        } else if (wordPressComConfigured && session.hasToken()) {
             state = PostingState(screen = Screen.WordPressComSites, isWordPressCom = true)
             refreshWordPressComSites()
         }
@@ -149,9 +152,28 @@ class PostingViewModel internal constructor(
     fun connect(site: String, username: String, password: String) = work(
         load = {
             val posts = connectToSite(site, username, password)
-            Triple(posts, posts.siteLabel, posts.list(1))
+            val firstPage = posts.list(1)
+            selfHostedSession.save(SelfHostedCredentials(posts.siteRoot, username, password))
+            posts to firstPage
         },
-        update = { (posts, label, firstPage) -> enter(posts, label, firstPage, false) },
+        update = { (posts, firstPage) -> enter(posts, posts.siteLabel, firstPage, demo = false) },
+    )
+
+    private fun restoreSelfHosted() = work(
+        reconnectOnRejection = true,
+        load = {
+            selfHostedSession.read()?.let { credentials ->
+                val posts = WordPressPosts.restore(credentials)
+                posts to runCatching { posts.list(1) }
+            }
+        },
+        update = { restored ->
+            if (restored != null) {
+                val (posts, firstPage) = restored
+                enter(posts, posts.siteLabel, firstPage.getOrDefault(PostPage(emptyList())), demo = false)
+                firstPage.getOrThrow()
+            }
+        },
     )
 
     fun openDemo() = work(
@@ -205,10 +227,10 @@ class PostingViewModel internal constructor(
 
     fun disconnect() {
         if (state.busy) return
-        if (state.isWordPressCom) {
-            work(load = session::clearToken, update = { leaveSession() })
-        } else {
-            leaveSession()
+        when {
+            state.isWordPressCom -> work(load = session::clearToken, update = { leaveSession() })
+            state.isDemo -> leaveSession()
+            else -> work(load = selfHostedSession::clear, update = { leaveSession() })
         }
     }
 
@@ -434,23 +456,27 @@ class PostingViewModel internal constructor(
     fun leavePosts() {
         if (state.busy) return
         searchJob?.cancel()
+        if (!state.isWordPressCom) {
+            disconnect()
+            return
+        }
         repository = null
         selectedWordPressComSiteId = null
-        state = if (state.isWordPressCom) PostingState(
+        state = PostingState(
             screen = Screen.WordPressComSites,
             isWordPressCom = true,
             wordPressComSites = state.wordPressComSites,
-        ) else PostingState()
+        )
     }
 
     private suspend fun showReconnect() {
-        if (state.isWordPressCom) {
-            try {
-                withContext(Dispatchers.IO) { session.clearToken() }
-            } catch (error: IOException) {
-                state = state.copy(error = error.message)
-                return
+        try {
+            withContext(Dispatchers.IO) {
+                if (state.isWordPressCom) session.clearToken() else selfHostedSession.clear()
             }
+        } catch (error: IOException) {
+            state = state.copy(error = error.message)
+            return
         }
         repository = null
         selectedWordPressComSiteId = null
