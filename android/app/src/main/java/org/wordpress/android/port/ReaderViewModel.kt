@@ -40,8 +40,12 @@ internal data class ReaderState(
     }
 }
 
-internal class ReaderViewModel(application: Application) : AndroidViewModel(application) {
-    private val api = ReaderApi()
+internal class ReaderViewModel(
+    application: Application,
+    private val api: ReaderApi,
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, ReaderApi())
+
     private val preferences = application.getSharedPreferences("reader_saved_posts", 0)
     private var saved = runCatching {
         JSONArray(preferences.getString("posts", "[]")).readerObjects().mapNotNull(ReaderPost::fromJson)
@@ -109,12 +113,16 @@ internal class ReaderViewModel(application: Application) : AndroidViewModel(appl
     fun open(post: ReaderPost) {
         articleJob?.cancel()
         val accessToken = token
-        state = state.copy(article = post, articleError = null, loadingArticle = false)
-        val needsArticle = (if (post.useExcerpt) post.excerptHtml else post.contentHtml).isBlank() ||
-            (state.feed == ReaderFeed.Saved && accessToken != null)
-        val needsKeys = accessToken != null && state.accountKeys == null
-        if (!needsArticle && !needsKeys) return
-        state = state.copy(loadingArticle = true)
+        val openingAccountSave = state.feed == ReaderFeed.Saved && accessToken != null
+        val needsArticle = openingAccountSave || (if (post.useExcerpt) post.excerptHtml else post.contentHtml).isBlank()
+        val needsKeys = accessToken != null && (openingAccountSave || state.accountKeys == null)
+        state = state.copy(
+            article = post,
+            articleError = null,
+            loadingArticle = needsArticle || needsKeys,
+            accountKeys = if (needsKeys) null else state.accountKeys,
+        )
+        if (!state.loadingArticle) return
         articleJob = viewModelScope.launch {
             try {
                 if (needsKeys) {
