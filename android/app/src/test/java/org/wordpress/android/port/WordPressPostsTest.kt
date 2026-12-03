@@ -311,6 +311,26 @@ class WordPressPostsTest {
         assertTrue(posts.list(1).posts.isEmpty())
     }
 
+    @Test
+    fun onlyDefinitiveSettingsDenialsHideSiteSettingsAndAccountRemainsAvailable() {
+        for ((status, canManage) in listOf(200 to true, 403 to false, 404 to false, 503 to true)) {
+            val transport = transport { request ->
+                when (request.url.encodedPath) {
+                    "/wp-json/wp/v2/users/me" ->
+                        reply(request, 200, """{"id":1,"username":"writer","name":"Writer","email":"writer@example.org"}""")
+                    "/wp-json/wp/v2/settings" -> {
+                        assertEquals("title", request.url.queryParameter("_fields"))
+                        reply(request, status, """{"title":"My site"}""")
+                    }
+                    else -> error("Unexpected route: ${request.url}")
+                }
+            }
+            val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+            assertEquals(canManage, posts.canManageSite())
+            assertEquals("writer", posts.account().username)
+        }
+    }
+
     private fun requestBody(request: Request): JSONObject {
         val buffer = Buffer()
         checkNotNull(request.body).writeTo(buffer)

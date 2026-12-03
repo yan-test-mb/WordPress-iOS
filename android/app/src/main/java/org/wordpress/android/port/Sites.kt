@@ -19,6 +19,7 @@ internal data class SiteSession(
     val summary: SiteSummary,
     val posts: Posts,
     val preferences: SitePreferences? = null,
+    val canManageSite: Boolean = false,
     val connectionId: String = UUID.randomUUID().toString(),
 )
 

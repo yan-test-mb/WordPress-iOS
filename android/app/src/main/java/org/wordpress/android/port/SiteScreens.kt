@@ -115,7 +115,7 @@ internal fun MeScreen(state: PostingState, posting: PostingViewModel) {
     SettingsPage("Me") {
         val site = state.site
         val account = state.account
-        if (state.canManageSite) {
+        if (state.hasAccountSettings) {
             Text(
                 account?.displayName?.takeIf(String::isNotBlank) ?: "Signed in to ${checkNotNull(site).label}",
                 style = MaterialTheme.typography.titleLarge,

@@ -23,6 +23,7 @@ data class PostingState(
     val site: SiteSummary? = null,
     val connectionId: String? = null,
     val canManageSite: Boolean = false,
+    val hasAccountSettings: Boolean = false,
     val siteSettings: SiteSettings? = null,
     val account: SiteAccount? = null,
     val posts: List<Post> = emptyList(),
@@ -50,7 +51,12 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     fun connect(site: String, username: String, password: String) = work(
         load = {
             val posts = WordPressPosts.connect(site, username, password)
-            SiteSession(SiteSummary(posts.siteAddress, posts.siteLabel, posts.siteAddress), posts, posts)
+            SiteSession(
+                SiteSummary(posts.siteAddress, posts.siteLabel, posts.siteAddress),
+                posts,
+                preferences = posts,
+                canManageSite = posts.canManageSite(),
+            )
         },
         update = ::addSite,
     )
@@ -70,7 +76,8 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
             sites = sessions.summaries,
             site = session?.summary,
             connectionId = session?.connectionId,
-            canManageSite = session?.preferences != null,
+            canManageSite = session?.canManageSite == true,
+            hasAccountSettings = session?.preferences != null,
         )
     }
 
@@ -98,7 +105,7 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun showSiteSettings() {
-        if (state.busy || activeSession?.preferences == null) return
+        if (state.busy || !state.canManageSite) return
         navigate(Screen.SiteSettings)
         loadSiteSettings()
     }

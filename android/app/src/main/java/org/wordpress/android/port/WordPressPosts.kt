@@ -23,6 +23,13 @@ class WordPressPosts private constructor(
     val siteLabel: String get() = site.host
     val siteAddress: String get() = site.toString()
 
+    fun canManageSite(): Boolean = try {
+        request("settings", "_fields" to "title")
+        true
+    } catch (error: IOException) {
+        error !is WordPressRequestException || error.status !in setOf(401, 403, 404)
+    }
+
     override fun settings(): SiteSettings = parseSettings(JSONObject(request("settings").body))
 
     override fun saveSettings(previous: SiteSettings, updated: SiteSettings): SiteSettings {
