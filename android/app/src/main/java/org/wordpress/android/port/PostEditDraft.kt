@@ -61,7 +61,7 @@ private fun restoreSettings(fields: List<Any>) = PostSettingsDraft(
     allowPings = fields.getOrNull(7) as? Boolean ?: true,
     passwordNeedsReentry = when (val passwordState = fields.getOrNull(8)) {
         is Boolean -> passwordState
-        is String -> passwordState.isNotBlank()
+        is String -> passwordState.isNotEmpty()
         else -> false
     },
     featuredMediaId = (fields.getOrNull(9) as? Number)?.toLong() ?: 0L,

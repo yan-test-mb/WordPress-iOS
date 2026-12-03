@@ -60,4 +60,21 @@ class PostEditDraftTest {
         assertNull(restored.withoutPassword().validate())
         assertEquals("Public", restored.withoutPassword().visibilityLabel())
     }
+
+    @Test
+    fun whitespaceOnlyPasswordStillRequiresReentryAfterRestore() {
+        val password = "   "
+        val post = Post(id = 7L, title = "Protected post", body = "", status = "publish", password = password)
+        val draft = PostEditDraft(post.title, post.body, settings = PostSettingsDraft.fromPost(post))
+        val saver = postEditDraftSaver(post.id)
+        val saved = checkNotNull(with(saver) { SaverScope { true }.save(draft) })
+        val restored = checkNotNull(saver.restore(saved)).settings
+
+        assertFalse((saved as List<*>).contains(password))
+        assertEquals("", restored.password)
+        assertEquals("Password protected", restored.visibilityLabel())
+        assertTrue(restored.isPasswordMissing)
+        assertEquals("Re-enter the post password or remove password protection.", restored.validate())
+        assertNull(restored.copy(password = password).validate())
+    }
 }

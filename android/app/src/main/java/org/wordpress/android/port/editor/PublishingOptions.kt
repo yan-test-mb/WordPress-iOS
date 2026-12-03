@@ -54,8 +54,8 @@ data class PostSettingsDraft(
     val featuredMediaId: Long = 0L,
     val passwordNeedsReentry: Boolean = false,
 ) {
-    internal val hasPasswordProtection: Boolean get() = passwordNeedsReentry || password.isNotBlank()
-    internal val isPasswordMissing: Boolean get() = passwordNeedsReentry && password.isBlank()
+    internal val hasPasswordProtection: Boolean get() = passwordNeedsReentry || password.isNotEmpty()
+    internal val isPasswordMissing: Boolean get() = passwordNeedsReentry && password.isEmpty()
 
     internal fun withoutPassword() = copy(password = "", passwordNeedsReentry = false)
 
@@ -89,7 +89,7 @@ data class PostSettingsDraft(
         } else if (status == "future") {
             return "Set a future publish date to schedule this post."
         }
-        if (status == "private" && password.isNotBlank()) {
+        if (status == "private" && password.isNotEmpty()) {
             return "Private posts cannot also have a password."
         }
         return null

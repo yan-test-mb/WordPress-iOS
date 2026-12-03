@@ -220,8 +220,8 @@ internal fun BlockEditorScreen(
             categoryIds = settings.categoryIds.takeUnless { it.toSet() == post?.categoryIds.orEmpty().toSet() },
             tagIds = settings.tagIds.takeUnless { it.toSet() == post?.tagIds.orEmpty().toSet() },
             authorId = settings.authorId.takeUnless { it == post?.authorId },
-            explicitlySticksWithPassword = settings.sticky && settings.password.isNotBlank() &&
-                initialSettings.sticky && initialSettings.password.isBlank() && effectiveStatus != "private",
+            explicitlySticksWithPassword = settings.sticky && settings.password.isNotEmpty() &&
+                initialSettings.sticky && initialSettings.password.isEmpty() && effectiveStatus != "private",
             featuredMediaId = settings.featuredMediaId,
         )
     }
