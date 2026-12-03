@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.text.format.DateUtils
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,11 +26,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -62,6 +67,7 @@ import java.io.IOException
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -119,7 +125,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                 }
             }
         }
-        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (state.busy && !state.refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
         val status = when {
             state.uploading -> stringResource(R.string.media_uploading)
             state.error != null -> state.error
@@ -174,7 +180,15 @@ private fun MediaStatus(status: String, isError: Boolean, modifier: Modifier = M
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, status: String?) {
+    var search by rememberSaveable { mutableStateOf(state.query) }
+    LaunchedEffect(search, state.busy) {
+        if (!state.busy && search.trim() != state.query) {
+            delay(300)
+            library.search(search)
+        }
+    }
     val filterScroll = rememberScrollState()
     val labels = MediaKind.entries.map { stringResource(it.labelRes()) }
     val labelStyle = MaterialTheme.typography.labelMedium
@@ -184,64 +198,102 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, 
             .coerceAtLeast(105.dp)
     }
     key(state.filter) {
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = minimumTileWidth),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        val grid = rememberLazyGridState()
+        LaunchedEffect(grid, state.nextOffset, state.busy, state.error) {
+            if (!state.busy && state.hasMore && state.error == null) {
+                snapshotFlow {
+                    val layout = grid.layoutInfo
+                    val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    lastVisible >= 0 && lastVisible >= layout.totalItemsCount - 3
+                }.collect { nearEnd -> if (nearEnd) library.loadMore() }
+            }
+        }
+        PullToRefreshBox(
+            isRefreshing = state.refreshing,
+            onRefresh = library::refresh,
+            modifier = Modifier.fillMaxSize(),
         ) {
-            if (status != null) {
-                item(span = { GridItemSpan(maxLineSpan) }) { MediaStatus(status, state.error != null) }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(R.string.media_library),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.headlineMedium,
-                    )
-                    TextButton(library::refresh, enabled = !state.busy) { Text(stringResource(R.string.media_refresh)) }
+            LazyVerticalGrid(
+                state = grid,
+                columns = GridCells.Adaptive(minSize = minimumTileWidth),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (status != null) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { MediaStatus(status, state.error != null) }
                 }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(filterScroll),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    (listOf(null) + MediaKind.entries).forEach { kind ->
-                        FilterChip(
-                            selected = state.filter == kind,
-                            onClick = { library.filter(kind) },
-                            label = { Text(stringResource(kind.labelRes())) },
-                            enabled = !state.busy,
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        label = { Text(stringResource(R.string.media_search_filename)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        trailingIcon = if (search.isNotEmpty()) {
+                            { TextButton(onClick = { search = "" }) { Text(stringResource(R.string.media_clear_search)) } }
+                        } else null,
+                    )
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.media_library),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.headlineMedium,
+                        )
+                        TextButton(library::refresh, enabled = !state.busy) { Text(stringResource(R.string.media_refresh)) }
+                    }
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(filterScroll),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        (listOf(null) + MediaKind.entries).forEach { kind ->
+                            FilterChip(
+                                selected = state.filter == kind,
+                                onClick = { library.filter(kind) },
+                                label = { Text(stringResource(kind.labelRes())) },
+                                enabled = !state.busy,
+                            )
+                        }
+                    }
+                }
+                if (state.items.isEmpty() && !state.busy && !state.hasMore && state.error == null) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            stringResource(if (state.filter == null && state.query.isEmpty()) R.string.media_empty else R.string.media_filter_empty),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-            }
-            if (state.items.isEmpty() && !state.busy && !state.hasMore && state.error == null) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        stringResource(if (state.filter == null) R.string.media_empty else R.string.media_filter_empty),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            items(state.items, key = MediaItem::id) { item ->
-                Card(onClick = { library.select(item) }, enabled = !state.busy) {
-                    MediaPreview(item, Modifier.fillMaxWidth().aspectRatio(1f), contentScale = ContentScale.Crop)
-                    Text(
-                        item.label.ifBlank { stringResource(R.string.media_untitled) },
-                        Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (state.hasMore) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    TextButton(library::loadMore, enabled = !state.busy) {
-                        Text(stringResource(R.string.media_load_more))
+                items(state.items, key = MediaItem::id) { item ->
+                    Card(onClick = { library.select(item) }, enabled = !state.busy) {
+                        Box {
+                            MediaPreview(item, Modifier.fillMaxWidth().aspectRatio(1f), contentScale = ContentScale.Crop)
+                            if (item.kind == MediaKind.Video && item.durationSeconds != null) {
+                                Surface(
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.inverseSurface,
+                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                                ) {
+                                    Text(
+                                        DateUtils.formatElapsedTime(item.durationSeconds.toLong()),
+                                        Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            item.label.ifBlank { stringResource(R.string.media_untitled) },
+                            Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }

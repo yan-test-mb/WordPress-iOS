@@ -14,10 +14,12 @@ import org.json.JSONException
 
 internal data class MediaLibraryState(
     val filter: MediaKind? = null,
+    val query: String = "",
     val items: List<MediaItem> = emptyList(),
     val selected: MediaItem? = null,
     val nextOffset: Int? = null,
     val busy: Boolean = false,
+    val refreshing: Boolean = false,
     val uploading: Boolean = false,
     val error: String? = null,
     val uploaded: String? = null,
@@ -36,7 +38,7 @@ internal class MediaLibraryViewModel(
     fun open(repository: MediaRepository) {
         this.repository = repository
         state = MediaLibraryState()
-        refresh()
+        load()
     }
 
     fun close() {
@@ -44,27 +46,39 @@ internal class MediaLibraryViewModel(
         state = MediaLibraryState()
     }
 
-    fun refresh() = load(state.filter)
+    fun refresh() = load(refreshing = true)
 
     fun filter(kind: MediaKind?) {
         if (state.busy || kind == state.filter) return
-        state = MediaLibraryState(filter = kind)
-        load(kind)
+        state = MediaLibraryState(filter = kind, query = state.query)
+        load()
+    }
+
+    fun search(query: String) {
+        val normalized = query.trim()
+        if (state.busy || normalized == state.query) return
+        state = MediaLibraryState(filter = state.filter, query = normalized)
+        load()
     }
 
     fun loadMore() {
-        state.nextOffset?.let { load(state.filter, it) }
+        state.nextOffset?.let { load(it) }
     }
 
-    private fun load(kind: MediaKind?, offset: Int? = null) = work(
-        action = { list(offset ?: 0, kind) },
-        onSuccess = { result ->
-            state = state.copy(
-                items = if (offset == null) result.items else (state.items + result.items).distinctBy(MediaItem::id),
-                nextOffset = result.nextOffset,
-            )
-        },
-    )
+    private fun load(offset: Int? = null, refreshing: Boolean = false) {
+        val kind = state.filter
+        val query = state.query
+        work(
+            refreshing = refreshing,
+            action = { if (query.isEmpty()) list(offset ?: 0, kind) else search(offset ?: 0, kind, query) },
+            onSuccess = { result ->
+                state = state.copy(
+                    items = if (offset == null) result.items else (state.items + result.items).distinctBy(MediaItem::id),
+                    nextOffset = result.nextOffset,
+                )
+            },
+        )
+    }
 
     fun select(item: MediaItem) {
         if (!state.busy) state = state.copy(selected = item, error = null, uploaded = null)
@@ -108,7 +122,8 @@ internal class MediaLibraryViewModel(
         uploading = true,
         action = { upload(file()) },
         onSuccess = { item ->
-            val visible = state.filter == null || state.filter == item.kind
+            val visible = (state.filter == null || state.filter == item.kind) &&
+                item.fileName.contains(state.query, ignoreCase = true)
             val queryKind = state.filter.queryKind()
             state = state.copy(
                 items = if (visible) (listOf(item) + state.items).distinctBy(MediaItem::id) else state.items,
@@ -120,12 +135,13 @@ internal class MediaLibraryViewModel(
 
     private fun <T> work(
         uploading: Boolean = false,
+        refreshing: Boolean = false,
         action: MediaRepository.() -> T,
         onSuccess: (T) -> Unit,
     ) {
         val active = repository ?: return
         if (state.busy) return
-        state = state.copy(busy = true, uploading = uploading, error = null, uploaded = null)
+        state = state.copy(busy = true, uploading = uploading, refreshing = refreshing, error = null, uploaded = null)
         scope.launch {
             try {
                 onSuccess(withContext(io) { active.action() })
@@ -145,7 +161,7 @@ internal class MediaLibraryViewModel(
                     else -> "Something went wrong. Try again."
                 })
             } finally {
-                state = state.copy(busy = false, uploading = false)
+                state = state.copy(busy = false, uploading = false, refreshing = false)
             }
         }
     }

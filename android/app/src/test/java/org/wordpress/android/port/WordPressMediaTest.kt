@@ -51,11 +51,28 @@ class WordPressMediaTest {
             {"id":8,"mime_type":"application/pdf","source_url":"https://example.org/guide.pdf"},
             {"id":9,"mime_type":"text/plain","source_url":"https://example.org/readme.txt"}
         ]""").addHeader("X-WP-Total", "4"))
+        site.enqueue(ok("[$image]").addHeader("X-WP-Total", "4"))
 
         val page = media.list(0, MediaKind.Document)
         assertEquals(listOf("guide.pdf", "readme.txt"), page.items.map(MediaItem::fileName))
-        assertEquals(3, page.nextOffset)
+        assertNull(page.nextOffset)
         assertNull(site.takeRequest().requestUrl?.queryParameter("media_type"))
+        assertEquals("3", site.takeRequest().requestUrl?.queryParameter("offset"))
+    }
+
+    @Test
+    fun searchesFilenamesAcrossPagesWithoutMatchingTitlesAndReadsVideoDuration() = withSite { site, media ->
+        site.enqueue(ok("[$image]").addHeader("X-WP-Total", "2"))
+        site.enqueue(ok("""[{"id":8,"mime_type":"video/mp4","media_details":{"file":"2026/WP-Clip.mp4","length":8}}]""")
+            .addHeader("X-WP-Total", "2"))
+
+        val page = media.search(0, null, "wp-clip")
+
+        assertEquals(listOf("WP-Clip.mp4"), page.items.map(MediaItem::fileName))
+        assertEquals(8, page.items.single().durationSeconds)
+        assertNull(page.nextOffset)
+        assertEquals("0", site.takeRequest().requestUrl?.queryParameter("offset"))
+        assertEquals("1", site.takeRequest().requestUrl?.queryParameter("offset"))
     }
 
     @Test

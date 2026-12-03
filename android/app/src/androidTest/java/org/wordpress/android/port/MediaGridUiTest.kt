@@ -1,0 +1,50 @@
+package org.wordpress.android.port
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.lifecycle.lifecycleScope
+import org.junit.Rule
+import org.junit.Test
+
+class MediaGridUiTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun scrollingAndPullingLoadMediaAndSearchUsesFilenames() {
+        val media = DemoMedia()
+        repeat(57) { media.upload(image("sample-$it.jpg")) }
+        val library = MediaLibraryViewModel(compose.activity.lifecycleScope)
+        compose.runOnUiThread { library.open(media) }
+        compose.setContent { MediaLibraryScreen(library) {} }
+
+        compose.waitUntil(5_000) { library.state.items.size == 30 && !library.state.busy }
+        val grid = compose.onNode(hasScrollToIndexAction())
+        grid.performScrollToIndex(32)
+        compose.waitUntil(5_000) { library.state.items.size >= 60 && !library.state.busy }
+        compose.onNodeWithText("Load more media").assertDoesNotExist()
+
+        grid.performScrollToIndex(0)
+        compose.runOnIdle { media.upload(image("new-refresh.jpg")) }
+        compose.onNodeWithText("new-refresh").assertDoesNotExist()
+        grid.performTouchInput { swipeDown(startY = height / 5f, endY = height * 0.9f) }
+        compose.waitUntil(5_000) { library.state.items.firstOrNull()?.fileName == "new-refresh.jpg" && !library.state.busy }
+        compose.onNodeWithText("new-refresh").assertIsDisplayed()
+
+        compose.onNode(hasSetTextAction() and hasText("Search by filename")).performTextReplacement("welcome.mp4")
+        compose.waitUntil(5_000) { library.state.items.singleOrNull()?.fileName == "welcome.mp4" && !library.state.busy }
+        compose.onNodeWithText("Welcome video").assertIsDisplayed()
+        compose.onNodeWithText("00:08").assertIsDisplayed()
+        compose.onNodeWithText("new-refresh").assertDoesNotExist()
+    }
+
+    private fun image(name: String) = MediaUpload(name, "image/jpeg", { byteArrayOf(1).inputStream() })
+}
