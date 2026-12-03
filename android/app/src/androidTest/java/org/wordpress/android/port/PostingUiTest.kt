@@ -126,16 +126,16 @@ class PostingUiTest {
     @Test
     fun openingTagsClearsTheLikedGateAndClosingTagsSelectsDiscover() {
         click("Reader")
-        click("Liked", scroll = true)
+        node("Liked").performScrollTo().assertIsDisplayed().performClick()
         val signIn = "Sign in to WordPress.com to use this feature."
         node(signIn).assertIsDisplayed()
 
-        click("Tags", scroll = true)
+        node("Tags").performScrollTo().assertIsDisplayed().performClick()
         node("Tags").assertIsSelected()
         node(signIn).assertDoesNotExist()
         node("Enter a tag to browse articles.").assertIsDisplayed()
 
-        click("Tags", scroll = true)
+        node("Tags").performScrollTo().assertIsDisplayed().performClick()
         node("Discover").assertIsSelected()
         node("Enter a tag to browse articles.").assertDoesNotExist()
     }
@@ -1050,7 +1050,7 @@ class PostingUiTest {
     }
 
     private fun openDemo() {
-        click("Try demo", scroll = true)
+        node("Try demo").performScrollTo().assertIsDisplayed().performClick()
         waitFor("My Site")
         click("Posts")
         waitFor("Posts")
@@ -1123,8 +1123,12 @@ class PostingUiTest {
 
     private fun click(text: String, scroll: Boolean = false) {
         val target = node(text)
-        if (scroll) target.performScrollTo().assertIsDisplayed()
-        target.performClick()
+        if (scroll) {
+            hideKeyboard()
+            target.performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        } else {
+            target.performClick()
+        }
     }
 
     private fun waitFor(text: String) {
