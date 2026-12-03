@@ -178,15 +178,28 @@ private fun AppHeader(state: PostingState) {
         ) {
             Text("W", color = Color.White, fontFamily = FontFamily.Serif, style = MaterialTheme.typography.titleLarge)
         }
-        Column(Modifier.weight(1f)) {
-            Text("WordPress", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            if (state.siteLabel.isNotEmpty()) {
-                Text(state.siteLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        FlowRow(
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text(
+                    "WordPress",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (state.siteLabel.isNotEmpty()) {
+                    Text(state.siteLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-        }
-        if (state.isDemo) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-                Text("Demo", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
+            if (state.isDemo) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                    Text("Demo", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }

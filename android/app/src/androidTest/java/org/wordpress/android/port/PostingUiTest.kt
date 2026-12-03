@@ -33,6 +33,7 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -133,6 +134,45 @@ class PostingUiTest {
 
     @Test
     fun postPreviewActionsStayReadableAtLargeFontOnANarrowScreen() {
+        withNarrowLargeFontDisplay {
+            openDemo()
+            node("Your first draft").performScrollTo().performTouchInput { click() }
+            waitFor("Edit post")
+
+            assertSingleLine("Back to posts")
+            assertSingleLine("Edit post")
+            node("Edit post").performTouchInput { click() }
+            node("Title").assertExists()
+        }
+    }
+
+    @Test
+    fun headerKeepsWordPressOnOneLineAtLargeFontOnANarrowScreen() {
+        withNarrowLargeFontDisplay {
+            node("Connect your site").assertIsDisplayed()
+            assertSingleLine("WordPress")
+            openDemo()
+            assertSingleLine("WordPress")
+            node("Your first draft").performScrollTo().performTouchInput { click() }
+            waitFor("Edit post")
+            assertSingleLine("WordPress")
+            node("Edit post").performTouchInput { click() }
+            node("Title").assertExists()
+            assertSingleLine("WordPress")
+        }
+    }
+
+    private fun assertSingleLine(label: String) {
+        val action = compose.onNodeWithText(label, useUnmergedTree = true)
+        val layout = mutableListOf<TextLayoutResult>()
+        action.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(layout)
+        }
+        assertEquals(label, 1, layout.single().lineCount)
+        assertFalse(label, layout.single().isLineEllipsized(0))
+    }
+
+    private fun withNarrowLargeFontDisplay(test: () -> Unit) {
         val previousSize = device.executeShellCommand("wm size").lineSequence()
             .firstOrNull { it.startsWith("Override size: ") }
             ?.substringAfter(": ") ?: "reset"
@@ -144,20 +184,7 @@ class PostingUiTest {
                 val config = compose.activity.resources.configuration
                 config.screenWidthDp <= 320 && config.fontScale == 2f
             }
-            openDemo()
-            node("Your first draft").performScrollTo().performTouchInput { click() }
-            waitFor("Edit post")
-
-            for (label in listOf("Back to posts", "Edit post")) {
-                val action = compose.onNodeWithText(label, useUnmergedTree = true)
-                val layout = mutableListOf<TextLayoutResult>()
-                action.assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
-                    it(layout)
-                }
-                assertEquals(label, 1, layout.single().lineCount)
-            }
-            node("Edit post").performTouchInput { click() }
-            node("Title").assertExists()
+            test()
         } finally {
             device.executeShellCommand("wm size $previousSize")
             if (previousFontScale == "null") {
