@@ -259,8 +259,8 @@ private fun AppHeader(state: PostingState, onReader: (() -> Unit)?) {
                     Text("Demo", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
                 }
             }
+            if (onReader != null) TextButton(onReader) { Text("Reader") }
         }
-        if (onReader != null) TextButton(onReader) { Text("Reader") }
     }
     HorizontalDivider()
 }
