@@ -69,6 +69,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Typography
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -104,6 +105,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -268,6 +270,26 @@ private val WordPressDarkColors = darkColorScheme(
     onPrimary = Color(0xFF123355),
 )
 
+private val WordPressTypography = Typography().run {
+    copy(
+        displayLarge = displayLarge.copy(textDirection = TextDirection.Content),
+        displayMedium = displayMedium.copy(textDirection = TextDirection.Content),
+        displaySmall = displaySmall.copy(textDirection = TextDirection.Content),
+        headlineLarge = headlineLarge.copy(textDirection = TextDirection.Content),
+        headlineMedium = headlineMedium.copy(textDirection = TextDirection.Content),
+        headlineSmall = headlineSmall.copy(textDirection = TextDirection.Content),
+        titleLarge = titleLarge.copy(textDirection = TextDirection.Content),
+        titleMedium = titleMedium.copy(textDirection = TextDirection.Content),
+        titleSmall = titleSmall.copy(textDirection = TextDirection.Content),
+        bodyLarge = bodyLarge.copy(textDirection = TextDirection.Content),
+        bodyMedium = bodyMedium.copy(textDirection = TextDirection.Content),
+        bodySmall = bodySmall.copy(textDirection = TextDirection.Content),
+        labelLarge = labelLarge.copy(textDirection = TextDirection.Content),
+        labelMedium = labelMedium.copy(textDirection = TextDirection.Content),
+        labelSmall = labelSmall.copy(textDirection = TextDirection.Content),
+    )
+}
+
 @Composable
 internal fun WordPressApp(
     posting: PostingViewModel,
@@ -350,7 +372,7 @@ internal fun WordPressApp(
     BackHandler(!showReader && (handlesBack || inNotifications)) {
         if (inNotifications) backFromNotifications() else posting.back()
     }
-    MaterialTheme(colorScheme = if (dark) WordPressDarkColors else WordPressColors) {
+    MaterialTheme(colorScheme = if (dark) WordPressDarkColors else WordPressColors, typography = WordPressTypography) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(
                 modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),

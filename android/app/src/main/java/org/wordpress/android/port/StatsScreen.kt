@@ -1,5 +1,6 @@
 package org.wordpress.android.port
 
+import android.text.BidiFormatter
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -418,10 +419,14 @@ private fun <T> statsResult(onCredentialsRejected: () -> Unit, vararg keys: Any,
 }
 
 @Composable
-private fun dateRangeLabel(range: StatsRange): String =
-    if (range.start == range.end) formatDate(range.start) else stringResource(
-        R.string.stats_chart_range, formatDate(range.start), formatDate(range.end),
+private fun dateRangeLabel(range: StatsRange): String {
+    val start = formatDate(range.start)
+    if (range.start == range.end) return start
+    val english = BidiFormatter.getInstance(Locale.ENGLISH)
+    return stringResource(
+        R.string.stats_chart_range, english.unicodeWrap(start), english.unicodeWrap(formatDate(range.end)),
     )
+}
 
 private fun formatDate(date: LocalDate): String = date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
 
