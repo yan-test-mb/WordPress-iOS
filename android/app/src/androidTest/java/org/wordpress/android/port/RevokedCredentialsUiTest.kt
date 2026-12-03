@@ -179,6 +179,7 @@ class RevokedCredentialsUiTest {
         compose.onNodeWithText("Edit site address").performScrollTo().performClick()
         compose.onNodeWithText(unreachable).assertDoesNotExist()
         field("Site address").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Clear site address").performScrollTo().assertIsDisplayed().performClick()
     }
 
     @Test
