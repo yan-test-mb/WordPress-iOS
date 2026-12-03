@@ -68,6 +68,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -95,9 +96,13 @@ import org.wordpress.android.port.editor.BlockEditorScreen
 private const val DEMO_SCREEN = "demoScreen"
 private const val DEMO_POST_ID = "demoPostId"
 private const val DEMO_CREATION_TOKEN = "demoCreationToken"
+private const val SITE_SETTINGS_ID = "siteSettingsId"
+private const val SITE_SETTINGS_TITLE = "siteSettingsTitle"
+private const val SITE_SETTINGS_TAGLINE = "siteSettingsTagline"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
+    private val reader by viewModels<ReaderViewModel>()
     private val notifications by viewModels<NotificationsViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -110,17 +115,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         handleWordPressComCallback(intent)
-        posting.restoreSavedConnections()
+        val settingsSite = savedInstanceState?.getString(SITE_SETTINGS_ID)
+        val settingsDraft = SiteSettingsDraft(
+            title = savedInstanceState?.getString(SITE_SETTINGS_TITLE),
+            tagline = savedInstanceState?.getString(SITE_SETTINGS_TAGLINE),
+        )
+        posting.restoreSavedConnections(settingsSite, settingsDraft)
         setContent {
-            val screen = posting.state.screen
-            SideEffect {
-                val orientation = if (screen == Screen.Connect && resources.configuration.smallestScreenWidthDp < 600) {
-                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                }
-                if (requestedOrientation != orientation) requestedOrientation = orientation
-            }
             val dark = when (posting.appearance) {
                 AppAppearance.System -> isSystemInDarkTheme()
                 AppAppearance.Light -> false
@@ -132,8 +133,17 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            WordPressApp(posting, notifications, dark, ::openWordPressComSignIn)
+            WordPressApp(posting, reader, notifications, dark, ::updateOrientation, ::openWordPressComSignIn)
         }
+    }
+
+    private fun updateOrientation(connectVisible: Boolean) {
+        val orientation = if (connectVisible && resources.configuration.smallestScreenWidthDp < 600) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        if (requestedOrientation != orientation) requestedOrientation = orientation
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -162,6 +172,11 @@ class MainActivity : ComponentActivity() {
             state.current?.let { outState.putLong(DEMO_POST_ID, it.id) }
             state.demoCreationToken?.let { outState.putString(DEMO_CREATION_TOKEN, it) }
         }
+        if (state.screen == Screen.SiteSettings) {
+            outState.putString(SITE_SETTINGS_ID, state.site?.id)
+            outState.putString(SITE_SETTINGS_TITLE, state.siteSettingsDraft.title)
+            outState.putString(SITE_SETTINGS_TAGLINE, state.siteSettingsDraft.tagline)
+        }
     }
 }
 
@@ -184,11 +199,18 @@ private val WordPressDarkColors = darkColorScheme(
 @Composable
 internal fun WordPressApp(
     posting: PostingViewModel,
+    reader: ReaderViewModel,
     notifications: NotificationsViewModel,
     dark: Boolean = false,
+    onConnectVisibilityChanged: (Boolean) -> Unit = {},
     openWordPressComSignIn: () -> Unit,
 ) {
     val state = posting.state
+    var showReader by rememberSaveable { mutableStateOf(false) }
+    SideEffect { onConnectVisibilityChanged(state.screen == Screen.Connect && !showReader) }
+    val connectionForm = if (state.screen == Screen.Connect) {
+        key(state.connectionId) { rememberSaveable(saver = connectionFormSaver) { ConnectionForm() } }
+    } else null
     val clockPreference = rememberClockPreference()
     var showNotifications by rememberSaveable { mutableStateOf(false) }
     val fromSites = state.screen == Screen.Sites
@@ -196,6 +218,9 @@ internal fun WordPressApp(
     val demoNotifications = !fromSites && state.isDemo
     val wordPressComNotifications = state.signedInToWordPressCom && (fromSites || state.site?.wordpressComId != null)
     val openNotifications = { showNotifications = true }
+    LaunchedEffect(state.signedInToWordPressCom) {
+        if (!state.signedInToWordPressCom && reader.state.signedIn) reader.start(null)
+    }
     LaunchedEffect(inNotifications, demoNotifications, wordPressComNotifications) {
         if (inNotifications) {
             val accessToken = if (wordPressComNotifications) posting::readWordPressComToken else null
@@ -217,7 +242,7 @@ internal fun WordPressApp(
         else -> true
     }
     val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-    BackHandler(handlesBack || inNotifications) {
+    BackHandler(!showReader && (handlesBack || inNotifications)) {
         if (inNotifications) backFromNotifications() else posting.back()
     }
     MaterialTheme(colorScheme = if (dark) WordPressDarkColors else WordPressColors) {
@@ -227,7 +252,19 @@ internal fun WordPressApp(
                 contentAlignment = Alignment.TopCenter,
             ) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
-                    AppHeader(state, posting, inNotifications) { dispatcher?.onBackPressed() }
+                    if (showReader) {
+                        ReaderScreen(
+                            reader,
+                            close = { showReader = false },
+                            accessToken = if (state.signedInToWordPressCom) posting::readWordPressComToken else null,
+                        )
+                        return@Column
+                    }
+                    val canOpenReader = !inNotifications && !state.busy &&
+                        !state.waitingForWordPressCom && (state.screen == Screen.Connect || state.screen == Screen.Posts || fromSites)
+                    AppHeader(state, posting, inNotifications, onReader = if (canOpenReader) ({ showReader = true }) else null) {
+                        dispatcher?.onBackPressed()
+                    }
                     if (inNotifications) {
                         NotificationsScreen(
                             notifications,
@@ -248,7 +285,7 @@ internal fun WordPressApp(
                     key(state.connectionId) {
                         when (state.screen) {
                             Screen.Connect -> ConnectScreen(
-                                state, posting.wordPressComConfigured, openWordPressComSignIn,
+                                checkNotNull(connectionForm), state, posting.wordPressComConfigured, openWordPressComSignIn,
                                 { posting.cancelWordPressCom() }, posting::connect, posting::clearConnectError, posting::openDemo,
                             )
                             Screen.Sites -> SitesScreen(state, posting, openNotifications)
@@ -280,7 +317,13 @@ internal fun WordPressApp(
 }
 
 @Composable
-private fun AppHeader(state: PostingState, posting: PostingViewModel, inNotifications: Boolean, onBack: () -> Unit) {
+private fun AppHeader(
+    state: PostingState,
+    posting: PostingViewModel,
+    inNotifications: Boolean,
+    onReader: (() -> Unit)?,
+    onBack: () -> Unit,
+) {
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -315,6 +358,7 @@ private fun AppHeader(state: PostingState, posting: PostingViewModel, inNotifica
                 Text("Demo", Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
             }
         }
+        if (onReader != null) TextButton(onReader) { Text("Reader") }
         if (inNotifications) {
             TextButton(onBack) { Text("Back") }
         } else when (state.screen) {
@@ -345,8 +389,27 @@ private fun AppHeader(state: PostingState, posting: PostingViewModel, inNotifica
     HorizontalDivider()
 }
 
+private class ConnectionForm(
+    site: String = "",
+    username: String = "",
+    step: SelfHostedSignInStep = SelfHostedSignInStep.Prologue,
+    addressError: String? = null,
+) {
+    var site by mutableStateOf(site)
+    var username by mutableStateOf(username)
+    var step by mutableStateOf(step)
+    var addressError by mutableStateOf(addressError)
+    var password by mutableStateOf("")
+}
+
+private val connectionFormSaver = listSaver<ConnectionForm, Any?>(
+    save = { listOf(it.site, it.username, it.step.name, it.addressError) },
+    restore = { ConnectionForm(it[0] as String, it[1] as String, SelfHostedSignInStep.valueOf(it[2] as String), it[3] as String?) },
+)
+
 @Composable
 private fun ConnectScreen(
+    form: ConnectionForm,
     state: PostingState,
     wordPressComConfigured: Boolean,
     openWordPressCom: () -> Unit,
@@ -356,68 +419,157 @@ private fun ConnectScreen(
     openDemo: () -> Unit,
 ) {
     val busy = state.busy || state.waitingForWordPressCom
-    var site by rememberSaveable { mutableStateOf("") }
+    var step by form::step
+    var site by form::site
+    var addressError by form::addressError
+    var username by form::username
+    var password by form::password
     val updateSite = { value: String ->
+        if (site != value) username = ""
         site = value
+        addressError = null
         clearError()
     }
-    var username by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text(if (state.sites.isEmpty()) "Connect your site" else "Add a site", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        if (state.waitingForWordPressCom) {
-            Text("Finish signing in in your browser, then return to the app.")
-            TextButton(cancelWordPressCom) { Text("Cancel sign-in") }
-        } else if (!state.signedInToWordPressCom) {
-            FilledTonalButton(openWordPressCom, Modifier.fillMaxWidth(), enabled = wordPressComConfigured && !busy) {
-                Text("Sign in to WordPress.com")
+    val goBack = {
+        clearError()
+        password = ""
+        step = when (step) {
+            SelfHostedSignInStep.Credentials -> SelfHostedSignInStep.Address
+            else -> {
+                updateSite("")
+                username = ""
+                SelfHostedSignInStep.Prologue
             }
-            if (!wordPressComConfigured) Text("WordPress.com sign-in isn't configured in this build.")
-            HorizontalDivider()
-        }
-        Text("Connect a self-hosted WordPress site that uses HTTPS.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedTextField(
-            site, updateSite, Modifier.fillMaxWidth(),
-            label = { Text("Site address") },
-            placeholder = { Text("https://example.com") },
-            trailingIcon = if (site.isNotEmpty()) {
-                {
-                    IconButton(onClick = { updateSite("") }, enabled = !busy) {
-                        Icon(painterResource(R.drawable.ic_clear), stringResource(R.string.clear_site_address))
-                    }
-                }
-            } else null,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            singleLine = true,
-            enabled = !busy,
-        )
-        OutlinedTextField(
-            username, { username = it }, Modifier.fillMaxWidth(), label = { Text("Username") },
-            singleLine = true, enabled = !busy,
-        )
-        OutlinedTextField(
-            password, { password = it }, Modifier.fillMaxWidth(),
-            label = { Text("Application password") },
-            supportingText = { Text("Create one in your WordPress dashboard under Users → Profile.") },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            singleLine = true,
-            enabled = !busy,
-        )
-        Button(
-            onClick = { connect(site, username, password) },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !busy && site.isNotBlank() && username.isNotBlank() && password.isNotBlank(),
-        ) { Text("Connect") }
-        if (state.sites.none { it.address == null }) {
-            HorizontalDivider(Modifier.padding(vertical = 5.dp))
-            FilledTonalButton(openDemo, Modifier.fillMaxWidth(), enabled = !busy) { Text("Try demo") }
-            Text("No account needed. Demo posts are stored on this device.", style = MaterialTheme.typography.bodySmall)
         }
     }
+    BackHandler(step != SelfHostedSignInStep.Prologue && !busy, onBack = goBack)
+    Column(
+        Modifier.fillMaxSize().verticalScroll(key(step) { rememberScrollState() }).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        when (step) {
+            SelfHostedSignInStep.Prologue -> SignInPrologue(
+                state, wordPressComConfigured, openWordPressCom, cancelWordPressCom, openDemo,
+                openSiteAddress = {
+                    clearError()
+                    step = SelfHostedSignInStep.Address
+                },
+            )
+            SelfHostedSignInStep.Address -> SiteAddressStep(
+                site, addressError, updateSite, goBack,
+                onContinue = {
+                    try {
+                        WordPressPosts.requireSiteUrl(site)
+                        step = SelfHostedSignInStep.Credentials
+                    } catch (error: IllegalArgumentException) {
+                        addressError = error.message
+                    }
+                },
+            )
+            SelfHostedSignInStep.Credentials -> SiteCredentialsStep(
+                site, username, password, busy, { username = it }, { password = it }, goBack,
+                connect = { connect(site, username, password) },
+            )
+        }
+    }
+}
+
+private enum class SelfHostedSignInStep { Prologue, Address, Credentials }
+
+@Composable
+private fun SignInPrologue(
+    state: PostingState,
+    wordPressComConfigured: Boolean,
+    signIn: () -> Unit,
+    cancelSignIn: () -> Unit,
+    openDemo: () -> Unit,
+    openSiteAddress: () -> Unit,
+) {
+    val busy = state.busy || state.waitingForWordPressCom
+    Text(if (state.sites.isEmpty()) "Connect your site" else "Add a site", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    if (state.waitingForWordPressCom) {
+        Text("Finish signing in in your browser, then return to the app.")
+        TextButton(cancelSignIn) { Text("Cancel sign-in") }
+    } else if (!state.signedInToWordPressCom) {
+        FilledTonalButton(signIn, Modifier.fillMaxWidth(), enabled = wordPressComConfigured && !busy) {
+            Text("Sign in to WordPress.com")
+        }
+        if (!wordPressComConfigured) Text("WordPress.com sign-in isn't configured in this build.")
+        HorizontalDivider()
+    }
+    FilledTonalButton(openSiteAddress, Modifier.fillMaxWidth(), enabled = !busy) {
+        Text(stringResource(R.string.sign_in_enter_existing_site))
+    }
+    if (state.sites.none { it.address == null }) {
+        HorizontalDivider(Modifier.padding(vertical = 5.dp))
+        FilledTonalButton(openDemo, Modifier.fillMaxWidth(), enabled = !busy) { Text("Try demo") }
+        Text("No account needed. Demo posts are stored on this device.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun SiteAddressStep(
+    site: String,
+    error: String?,
+    updateSite: (String) -> Unit,
+    cancel: () -> Unit,
+    onContinue: () -> Unit,
+) {
+    Text(stringResource(R.string.sign_in_add_self_hosted_site), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    Text(stringResource(R.string.sign_in_enter_wordpress_address))
+    OutlinedTextField(
+        site, updateSite, Modifier.fillMaxWidth(),
+        label = { Text("Site address") },
+        placeholder = { Text("example.com") },
+        trailingIcon = if (site.isNotEmpty()) {
+            {
+                IconButton(onClick = { updateSite("") }) {
+                    Icon(painterResource(R.drawable.ic_clear), stringResource(R.string.clear_site_address))
+                }
+            }
+        } else null,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        singleLine = true,
+    )
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    Button(onContinue, Modifier.fillMaxWidth(), enabled = site.isNotBlank()) {
+        Text(stringResource(R.string.sign_in_continue))
+    }
+    TextButton(cancel) { Text(stringResource(R.string.sign_in_cancel)) }
+}
+
+@Composable
+private fun SiteCredentialsStep(
+    site: String,
+    username: String,
+    password: String,
+    busy: Boolean,
+    updateUsername: (String) -> Unit,
+    updatePassword: (String) -> Unit,
+    back: () -> Unit,
+    connect: () -> Unit,
+) {
+    Text(stringResource(R.string.sign_in_add_self_hosted_site), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    Text(site)
+    OutlinedTextField(
+        username, updateUsername, Modifier.fillMaxWidth(), label = { Text("Username") },
+        singleLine = true, enabled = !busy,
+    )
+    OutlinedTextField(
+        password, updatePassword, Modifier.fillMaxWidth(),
+        label = { Text("Application password") },
+        supportingText = { Text("Create one in your WordPress dashboard under Users → Profile.") },
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        singleLine = true,
+        enabled = !busy,
+    )
+    Button(
+        onClick = connect,
+        modifier = Modifier.fillMaxWidth(),
+        enabled = !busy && username.isNotBlank() && password.isNotBlank(),
+    ) { Text("Connect") }
+    TextButton(back, enabled = !busy) { Text(stringResource(R.string.sign_in_edit_address)) }
 }
 
 @Composable
