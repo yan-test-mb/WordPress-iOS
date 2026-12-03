@@ -3,6 +3,8 @@ package org.wordpress.android.port
 import java.io.InputStream
 import java.time.LocalDateTime
 import java.time.format.DateTimeParseException
+import kotlinx.coroutines.CancellationException
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -54,6 +56,23 @@ internal data class MediaItem(
 
 internal data class MediaPage(val items: List<MediaItem>, val nextOffset: Int? = null)
 
+internal class MediaRead {
+    private var cancelled = false
+    private var call: Call? = null
+
+    @Synchronized
+    fun attach(call: Call) {
+        if (cancelled) throw CancellationException()
+        this.call = call
+    }
+
+    @Synchronized
+    fun cancel() {
+        cancelled = true
+        call?.cancel()
+    }
+}
+
 private const val MEDIA_PAGE_SIZE = 30
 
 internal fun MediaKind?.queryKind(): MediaKind? = takeUnless { it == MediaKind.Document }
@@ -77,7 +96,7 @@ private fun matchingMediaPage(
                 matches.add(item)
             }
         }
-        cursor = batch.nextOffset ?: return MediaPage(matches)
+        cursor = batch.nextOffset?.takeIf { it > cursor } ?: return MediaPage(matches)
     }
 }
 
@@ -103,16 +122,23 @@ internal class WordPressMedia(
     private val wordpressCom: Boolean,
     private val endpoint: (String) -> HttpUrl,
 ) : MediaRepository {
-    override fun list(offset: Int, kind: MediaKind?): MediaPage {
-        if (kind == MediaKind.Document) return search(offset, kind, "")
-        val batch = fetch(offset, kind.queryKind())
+    override fun list(offset: Int, kind: MediaKind?): MediaPage = load(offset, kind, "", null)
+
+    override fun search(offset: Int, kind: MediaKind?, query: String): MediaPage = load(offset, kind, query, null)
+
+    fun read(offset: Int, kind: MediaKind?, query: String, read: MediaRead): MediaPage =
+        load(offset, kind, query, read)
+
+    private fun load(offset: Int, kind: MediaKind?, query: String, read: MediaRead?): MediaPage {
+        val queryKind = kind.queryKind()
+        if (kind == MediaKind.Document || query.isNotEmpty()) {
+            return matchingMediaPage(offset, kind, query) { fetch(it, queryKind, read) }
+        }
+        val batch = fetch(offset, queryKind, read)
         return batch.copy(items = batch.items.filter { it.matches(kind, "") })
     }
 
-    override fun search(offset: Int, kind: MediaKind?, query: String): MediaPage =
-        matchingMediaPage(offset, kind, query) { fetch(it, kind.queryKind()) }
-
-    private fun fetch(offset: Int, queryKind: MediaKind?): MediaPage {
+    private fun fetch(offset: Int, queryKind: MediaKind?, read: MediaRead?): MediaPage {
         val url = endpoint("media").newBuilder()
             .addQueryParameter("context", "edit")
             .addQueryParameter("per_page", MEDIA_PAGE_SIZE.toString())
@@ -121,7 +147,7 @@ internal class WordPressMedia(
                 queryKind?.let { addQueryParameter("media_type", it.name.lowercase()) }
             }
             .build()
-        val response = request(Request.Builder().url(url))
+        val response = request(Request.Builder().url(url), read)
         val items = JSONArray(response.body)
         val decoded = List(items.length()) { parseItem(items.getJSONObject(it)) }
         val end = offset + decoded.size
@@ -164,9 +190,11 @@ internal class WordPressMedia(
     private fun editRequest(route: String): Request.Builder =
         Request.Builder().url(endpoint(route).newBuilder().addQueryParameter("context", "edit").build())
 
-    private fun request(builder: Request.Builder): Reply {
+    private fun request(builder: Request.Builder, read: MediaRead? = null): Reply {
         val request = builder.header("Accept", "application/json").header("Authorization", authorization).build()
-        return client.newCall(request).execute().use { response ->
+        val call = client.newCall(request)
+        read?.attach(call)
+        return call.execute().use { response ->
             if (!response.isSuccessful) throw WordPressRequestException(response.code, wordpressCom)
             Reply(response.body?.string().orEmpty(), response.header("X-WP-Total")?.toIntOrNull())
         }

@@ -13,6 +13,9 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.lifecycle.lifecycleScope
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 
@@ -57,4 +60,34 @@ class MediaGridUiTest {
     }
 
     private fun image(name: String) = MediaUpload(name, "image/jpeg", { byteArrayOf(1).inputStream() })
+
+    @Test
+    fun backLeavesTheGridDuringASlowSearch() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val media = object : MediaRepository by DemoMedia() {
+            override fun search(offset: Int, kind: MediaKind?, query: String): MediaPage {
+                started.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                return MediaPage(emptyList())
+            }
+        }
+        val library = MediaLibraryViewModel(compose.activity.lifecycleScope)
+        compose.runOnUiThread { library.open(media) }
+        compose.setContent {
+            MediaLibraryScreen(library) {
+                assertFalse(library.back())
+                library.close()
+            }
+        }
+        try {
+            compose.waitUntil(5_000) { !library.state.busy }
+            compose.onNode(hasSetTextAction() and hasText("Search media")).performTextReplacement("slow.jpg")
+            compose.waitUntil(5_000) { started.count == 0L && library.state.busy }
+            compose.onNodeWithText("Back to posts").performClick()
+            compose.waitUntil(5_000) { !library.state.busy && library.state.query.isEmpty() }
+        } finally {
+            release.countDown()
+        }
+    }
 }

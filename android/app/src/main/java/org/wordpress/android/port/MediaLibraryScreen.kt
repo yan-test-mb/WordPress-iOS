@@ -81,7 +81,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     var confirmDiscard by rememberSaveable(selected?.id) { mutableStateOf(false) }
     val draft = MediaMetadata(title, caption, altText)
     val back = {
-        if (!state.busy) {
+        if (selected == null || !state.busy) {
             if (saved != null && draft != saved) confirmDiscard = true else onBack()
         }
     }
@@ -108,7 +108,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
             horizontalArrangement = Arrangement.SpaceBetween,
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(back, enabled = !state.busy) {
+            TextButton(back, enabled = selected == null || !state.busy) {
                 Text(stringResource(if (selected == null) R.string.media_back_posts else R.string.media_back_library))
             }
             if (selected == null) {

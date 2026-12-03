@@ -32,16 +32,19 @@ internal class MediaLibraryViewModel(
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private var repository: MediaRepository? = null
+    private var read: MediaRead? = null
     var state by mutableStateOf(MediaLibraryState())
         private set
 
     fun open(repository: MediaRepository) {
+        close()
         this.repository = repository
-        state = MediaLibraryState()
         load()
     }
 
     fun close() {
+        read?.cancel()
+        read = null
         repository = null
         state = MediaLibraryState()
     }
@@ -66,11 +69,22 @@ internal class MediaLibraryViewModel(
     }
 
     private fun load(offset: Int? = null, refreshing: Boolean = false) {
+        if (state.busy || repository == null) return
         val query = state.query
         val kind = state.filter.takeIf { query.isEmpty() }
+        val pendingRead = MediaRead()
+        read = pendingRead
         work(
+            pendingRead = pendingRead,
             refreshing = refreshing,
-            action = { if (query.isEmpty()) list(offset ?: 0, kind) else search(offset ?: 0, kind, query) },
+            action = {
+                val start = offset ?: 0
+                when {
+                    this is WordPressMedia -> read(start, kind, query, pendingRead)
+                    query.isEmpty() -> list(start, kind)
+                    else -> search(start, kind, query)
+                }
+            },
             onSuccess = { result ->
                 state = state.copy(
                     items = if (offset == null) result.items else (state.items + result.items).distinctBy(MediaItem::id),
@@ -85,7 +99,7 @@ internal class MediaLibraryViewModel(
     }
 
     fun back(): Boolean {
-        if (state.busy) return true
+        if (state.busy && read == null) return true
         if (state.selected == null) return false
         state = state.copy(selected = null, error = null)
         return true
@@ -137,19 +151,22 @@ internal class MediaLibraryViewModel(
     private fun <T> work(
         uploading: Boolean = false,
         refreshing: Boolean = false,
+        pendingRead: MediaRead? = null,
         action: MediaRepository.() -> T,
         onSuccess: (T) -> Unit,
     ) {
         val active = repository ?: return
+        fun isCurrent() = repository === active && read === pendingRead
         if (state.busy) return
         state = state.copy(busy = true, uploading = uploading, refreshing = refreshing, error = null, uploaded = null)
         scope.launch {
             try {
-                onSuccess(withContext(io) { active.action() })
+                val result = withContext(io) { active.action() }
+                if (isCurrent()) onSuccess(result)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                state = state.copy(error = when (error) {
+                if (isCurrent()) state = state.copy(error = when (error) {
                     is WordPressRequestException -> when (error.status) {
                         404 -> "WordPress couldn't find the media item or endpoint."
                         413 -> "The file is bigger than this site allows."
@@ -162,7 +179,10 @@ internal class MediaLibraryViewModel(
                     else -> "Something went wrong. Try again."
                 })
             } finally {
-                state = state.copy(busy = false, uploading = false, refreshing = false)
+                if (isCurrent()) {
+                    read = null
+                    state = state.copy(busy = false, uploading = false, refreshing = false)
+                }
             }
         }
     }
