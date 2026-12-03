@@ -115,6 +115,44 @@ class PostPreviewUiTest {
     }
 
     @Test
+    fun desktopPreviewKeepsBodyTextReadableAtMaximumFontSize() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val previousFontScale = device.executeShellCommand("settings get system font_scale").trim()
+        try {
+            device.executeShellCommand("settings put system font_scale 2.0")
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.fontScale == 2f }
+            compose.onNodeWithText("Try demo").performScrollTo().performClick()
+            compose.onNodeWithText("Posts").performScrollTo().performClick()
+            waitFor("New post")
+            compose.onNodeWithText("New post").performClick()
+            field("Title").performTextReplacement("Post preview")
+            field("Content").performTextReplacement("<p>Readable preview text.</p>")
+            openPreview()
+            waitForDescription("Mobile preview")
+
+            val paragraph = compose.onNodeWithText("Readable preview text.")
+            fun displayedLineHeight(): Float {
+                paragraph.assertIsDisplayed()
+                val layouts = mutableListOf<TextLayoutResult>()
+                paragraph.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                return paragraph.fetchSemanticsNode().boundsInRoot.height / layouts.single().lineCount
+            }
+
+            val mobileLineHeight = displayedLineHeight()
+            compose.onNodeWithText("Desktop").performClick()
+            waitForDescription("Desktop preview")
+            capturePostRegressionScreenshot("desktop-preview-large-text")
+            val desktopLineHeight = displayedLineHeight()
+            assertTrue("Desktop line height $desktopLineHeight vs mobile $mobileLineHeight", desktopLineHeight >= mobileLineHeight * .85f)
+        } finally {
+            device.executeShellCommand(
+                if (previousFontScale == "null") "settings delete system font_scale"
+                else "settings put system font_scale $previousFontScale",
+            )
+        }
+    }
+
+    @Test
     fun deviceLabelsStayOnOneLineOnANarrowScreenWithLargeText() {
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         val previousConfig = Configuration(compose.activity.resources.configuration)
