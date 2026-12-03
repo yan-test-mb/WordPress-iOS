@@ -226,5 +226,7 @@ internal class ReaderViewModel(application: Application) : AndroidViewModel(appl
     }
 }
 
-private fun Exception.readerMessage(fallback: String): String =
-    if (this is ReaderSignInRequired) message ?: fallback else fallback
+private fun Exception.readerMessage(fallback: String): String = when (this) {
+    is ReaderSignInRequired, is ReaderTagNotFound -> message ?: fallback
+    else -> fallback
+}

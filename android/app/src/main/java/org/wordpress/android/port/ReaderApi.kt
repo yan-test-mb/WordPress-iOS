@@ -253,9 +253,13 @@ internal class ReaderApi(
         }.build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                if (response.code == 401 || response.code == 403 &&
-                    response.peekBody(2048).string().contains("authorization_required")
-                ) throw ReaderSignInRequired()
+                val error = if (response.code == 403 || response.code == 404) {
+                    runCatching { JSONObject(response.peekBody(2048).string()).string("error") }.getOrNull()
+                } else null
+                if (response.code == 401 || response.code == 403 && error == "authorization_required") {
+                    throw ReaderSignInRequired()
+                }
+                if (response.code == 404 && error == "invalid_tag") throw ReaderTagNotFound()
                 throw IOException("Reader request failed (${response.code})")
             }
             return JSONObject(response.body?.string().orEmpty())
@@ -269,6 +273,7 @@ internal class ReaderApi(
 }
 
 internal class ReaderSignInRequired : IOException("Sign in to WordPress.com to use this feature.")
+internal class ReaderTagNotFound : IOException("Tag not found. Try a different tag.")
 
 internal fun JSONObject.string(key: String): String = if (isNull(key)) "" else optString(key)
 

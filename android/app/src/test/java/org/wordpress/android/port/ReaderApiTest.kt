@@ -1,5 +1,6 @@
 package org.wordpress.android.port
 
+import java.io.IOException
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
@@ -62,6 +63,17 @@ class ReaderApiTest {
         assertEquals("/rest/v1.2/read/tags/caf%C3%A9-au-lait/posts", server.takeRequest().requestUrl!!.encodedPath)
         assertEquals(page.next, server.takeRequest().requestUrl!!.queryParameter("before"))
         assertNull(next.next)
+    }
+
+    @Test
+    fun missingTagIsDistinguishedFromOtherNotFoundResponses() {
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"invalid_tag"}"""))
+        server.enqueue(MockResponse().setResponseCode(404))
+
+        val feed = ReaderFeed.Tag("no-such-tag")
+        assertThrows(ReaderTagNotFound::class.java) { api.page(feed, null) }
+        val unrelated = assertThrows(IOException::class.java) { api.page(feed, null) }
+        assertFalse(unrelated is ReaderTagNotFound)
     }
 
     @Test
