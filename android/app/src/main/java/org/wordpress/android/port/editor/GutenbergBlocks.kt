@@ -298,10 +298,11 @@ object GutenbergCodec {
         return blocks
     }
 
-    fun serialize(blocks: List<EditorBlock>): String {
+    fun serialize(blocks: List<EditorBlock>, onBlockStart: (EditorBlock, Int) -> Unit = { _, _ -> }): String {
         if (blocks.isEmpty()) return ""
         return buildString {
             blocks.forEachIndexed { index, block ->
+                onBlockStart(block, length)
                 append(serializeBlock(block))
                 if (index < blocks.lastIndex) {
                     append(block.trailingSeparator ?: "\n\n")

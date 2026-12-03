@@ -926,6 +926,29 @@ class PostingUiTest {
     }
 
     @Test
+    fun siteMediaPickerKeepsTheImageTargetAfterClassicParagraphsMerge() {
+        openDemo()
+        click("New post")
+        enterCodeEditor()
+        field("Content").performScrollTo().performTextReplacement("<p>Classic paragraph</p>")
+        click("More", scroll = true)
+        click("Visual Editor")
+        click("Copy", scroll = true)
+        click("+ Add block", scroll = true)
+        compose.onNode(hasText("Image") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        waitFor("Site Media")
+        click("Site Media", scroll = true)
+        waitFor("Site photos")
+
+        compose.activityRule.scenario.recreate()
+
+        waitFor("Choose image from Site Media")
+        waitFor("Site photos")
+        compose.onNode(hasText("Site photos") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        field("Image URL").assertTextContains("https://demo.wordpress.org/wp-content/uploads/site-photos.jpg")
+    }
+
+    @Test
     fun featuredImagePickerStaysOpenInPostSettingsAfterRecreation() {
         openDemo()
         click("New post")
