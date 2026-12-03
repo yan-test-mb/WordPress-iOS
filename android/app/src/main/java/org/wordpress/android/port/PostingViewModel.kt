@@ -342,12 +342,8 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     listOf(saved) + state.posts
                 }
-                val search = state.search?.let { search ->
-                    search.copy(results = search.results.map { if (it.id == saved.id) saved else it })
-                }
-                state = state.copy(
-                    screen = Screen.Preview, current = saved, posts = updated, search = search, demoCreationToken = null,
-                )
+                state = state.copy(screen = Screen.Preview, current = saved, posts = updated, demoCreationToken = null)
+                state.search?.takeIf(PostSearch::active)?.let { runSearch(it.term, page = 1, delayMs = 0) }
             },
         )
     }

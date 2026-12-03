@@ -32,7 +32,7 @@ internal fun EditorPreview(title: String, body: String, close: () -> Unit) {
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Preview", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            TextButton(close) { Text("Done") }
+            TextButton(close) { Text("Dismiss") }
         }
         Text(
             title.trim().ifEmpty { "(Untitled)" },

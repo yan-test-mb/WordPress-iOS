@@ -312,6 +312,26 @@ class PostingUiTest {
     }
 
     @Test
+    fun savingASearchResultThatNoLongerMatchesRemovesItFromTheResults() {
+        openDemo()
+        click("Search")
+        compose.onNode(hasSetTextAction()).performTextReplacement("  hELLo  ")
+        waitFor("Hello, WordPress!")
+        click("Hello, WordPress!")
+        waitFor("Edit post")
+        click("Edit post")
+        field("Title").performTextReplacement("Orbit Preview")
+        field("Content").performTextReplacement("<p>Nothing to see</p>")
+        click("Update published post", scroll = true)
+        waitFor("Back to posts")
+        click("Back to posts")
+        waitFor("No posts match “hELLo”.")
+        node("Orbit Preview").assertDoesNotExist()
+        click("Cancel")
+        node("Orbit Preview").assertIsDisplayed()
+    }
+
+    @Test
     fun editorPreviewShowsUnsavedEditsAndClosingReturnsToTheEditor() {
         openDemo()
         click("Your first draft")
@@ -320,19 +340,19 @@ class PostingUiTest {
         field("Title").performTextReplacement("Previewed title")
         field("Content").performTextReplacement("<p>Previewed <b>body</b></p>")
         click("Preview")
-        waitFor("Done")
+        waitFor("Dismiss")
         node("Previewed title").assertIsDisplayed()
         node("Previewed body").assertIsDisplayed()
         field("Title").assertDoesNotExist()
 
         compose.activityRule.scenario.recreate()
-        waitFor("Done")
+        waitFor("Dismiss")
         node("Previewed title").assertIsDisplayed()
-        click("Done")
+        click("Dismiss")
         compose.onNode(hasSetTextAction() and hasText("Previewed title")).assertExists()
 
         click("Preview")
-        waitFor("Done")
+        waitFor("Dismiss")
         hideKeyboard()
         device.pressBack()
         compose.onNode(hasSetTextAction() and hasText("Previewed title")).assertExists()
@@ -343,7 +363,7 @@ class PostingUiTest {
         click("Preview")
         waitFor("(Untitled)")
         node("This post has no content.").assertIsDisplayed()
-        click("Done")
+        click("Dismiss")
         click("Cancel")
         waitFor("Discard unsaved changes?")
         click("Discard")

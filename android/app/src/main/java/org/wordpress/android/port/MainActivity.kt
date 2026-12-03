@@ -362,7 +362,7 @@ private fun PostSearchField(search: PostSearch, update: (String) -> Unit, cancel
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             search.query, update, Modifier.weight(1f).focusRequester(focus),
-            placeholder = { Text("Search posts") },
+            placeholder = { Text("Search") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
