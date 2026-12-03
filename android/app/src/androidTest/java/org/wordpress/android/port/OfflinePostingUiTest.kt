@@ -63,7 +63,12 @@ class OfflinePostingUiTest {
     }
 
     @Test
-    fun returningConnectivityUploadsPendingChangesWithoutRefresh() {
+    fun returningConnectivityUploadsPendingChangesWithoutRefresh() = verifyReturningConnectivity(fromDashboard = false)
+
+    @Test
+    fun returningConnectivityUploadsPendingChangesFromMySite() = verifyReturningConnectivity(fromDashboard = true)
+
+    private fun verifyReturningConnectivity(fromDashboard: Boolean) {
         val device = UiDevice.getInstance(instrumentation)
         val connectivity = checkNotNull(instrumentation.targetContext.getSystemService(ConnectivityManager::class.java))
         try {
@@ -73,9 +78,14 @@ class OfflinePostingUiTest {
             saveOffline()
             click("Back to posts")
             node("Offline changes").assertIsDisplayed()
+            if (fromDashboard) {
+                click("My Site")
+                node("Posts").assertIsDisplayed()
+            }
             posts.offline = false
             device.executeShellCommand("svc wifi enable")
             compose.waitUntil(25_000) { posts.server.body == localBody }
+            if (fromDashboard) node("Posts").assertIsDisplayed()
             node("Offline changes").assertDoesNotExist()
         } finally {
             device.executeShellCommand("svc wifi enable")

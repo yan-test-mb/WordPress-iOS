@@ -155,6 +155,12 @@ class PostingViewModel internal constructor(
         when (state.screen) {
             Screen.Posts -> if (state.posts.any(Post::hasOfflineChanges)) loadPosts()
             Screen.Preview -> state.current?.takeIf(Post::hasOfflineChanges)?.let { open(it.id) }
+            Screen.Dashboard -> {
+                val posts = activeSession?.posts ?: return
+                if (posts.offlineEditsKey != null) work(load = {
+                    if (offline.hasPending(posts)) offline.list(posts, 1)
+                }) {}
+            }
             else -> Unit
         }
     }
