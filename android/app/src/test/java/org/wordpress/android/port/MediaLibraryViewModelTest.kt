@@ -58,6 +58,44 @@ class MediaLibraryViewModelTest {
     }
 
     @Test
+    fun retriesOrRemovesOnlyTheFailedUploadsFromABatch() {
+        val demo = DemoMedia()
+        val completed = mutableListOf<String>()
+        var offline = true
+        val media = object : MediaRepository by demo {
+            override fun upload(file: MediaUpload): MediaItem {
+                if (offline && file.fileName != "first.jpg") throw IOException("offline")
+                return demo.upload(file).also { completed.add(it.fileName) }
+            }
+        }
+        val library = viewModel()
+        library.open(media)
+        val released = mutableListOf<String>()
+        fun input(name: String) = MediaUploadInput(name, release = { released.add(name) }) {
+            MediaUpload(name, "image/jpeg", { byteArrayOf(1).inputStream() }, size = 1)
+        }
+
+        library.enqueueUploads(listOf(input("first.jpg"), input("retry.jpg"), input("remove.jpg")))
+        assertEquals(listOf("first.jpg"), completed)
+        assertEquals(listOf("first.jpg"), released)
+        val (retry, remove) = library.state.uploads
+        assertEquals(listOf(MediaUploadStatus.Failed, MediaUploadStatus.Failed), library.state.uploads.map { it.status })
+
+        library.filter(MediaKind.Document)
+        library.search("retry.jpg")
+        assertEquals(listOf(retry, remove), library.state.uploads)
+        assertTrue(library.state.items.isEmpty())
+
+        offline = false
+        library.retryUpload(retry.id)
+        library.removeUpload(remove.id)
+        assertEquals(listOf("first.jpg", "retry.jpg"), completed)
+        assertEquals(listOf("first.jpg", "retry.jpg", "remove.jpg"), released)
+        assertEquals(listOf("retry.jpg"), library.state.items.map(MediaItem::fileName))
+        assertTrue(library.state.uploads.isEmpty())
+    }
+
+    @Test
     fun loadsLaterPagesWhenTheFirstPageContainsNoMatchingDocuments() {
         val document = MediaItem(9, MediaMetadata("Guide"), "guide.txt", "text/plain")
         val repository = object : MediaRepository by DemoMedia() {
@@ -104,6 +142,39 @@ class MediaLibraryViewModelTest {
         assertEquals("Site guide", guide.label)
         assertEquals(loaded.dropLast(1) + guide, library.state.items)
         assertFalse(library.state.hasMore)
+    }
+
+    @Test
+    fun bulkDeletionKeepsFailedItemsSelectedAndAdjustsOffsetForSuccessesOnly() {
+        val demo = DemoMedia()
+        repeat(57) { demo.upload(MediaUpload("item-$it.jpg", "image/jpeg", { byteArrayOf(1).inputStream() })) }
+        val added = mutableListOf<Long>()
+        val media = object : MediaRepository by demo {
+            override fun delete(id: Long) {
+                if (added.isNotEmpty()) throw IOException("offline")
+                demo.delete(id)
+                added.add(id)
+            }
+        }
+        val library = viewModel()
+        library.open(media)
+        library.loadMore()
+        val (first, second) = library.state.items
+        library.startSelection()
+        library.toggleSelection(first)
+        library.toggleSelection(second)
+
+        library.deleteSelection()
+
+        assertEquals(listOf(first.id), added)
+        assertEquals(setOf(second.id), library.state.selection)
+        assertTrue(library.state.selecting)
+        assertEquals(59, library.state.nextOffset)
+        library.loadMore()
+        assertEquals("Site guide", library.state.items.last().label)
+        assertEquals(60, library.state.items.map(MediaItem::id).distinct().size)
+        assertTrue(library.back())
+        assertFalse(library.state.selecting)
     }
 
     private fun viewModel() = MediaLibraryViewModel(CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)

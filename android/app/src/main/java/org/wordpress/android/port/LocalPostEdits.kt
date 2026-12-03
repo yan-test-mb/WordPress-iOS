@@ -37,6 +37,7 @@ internal data class LocalPostEdit(
     val baseBody: String?,
     val baseModifiedGmt: Instant?,
     val modifiedGmt: Instant,
+    val validationError: String? = null,
 ) {
     fun asPost() = Post(
         id, title, body, status,
@@ -87,6 +88,7 @@ internal data class LocalPostEdit(
         .put("baseBody", baseBody)
         .put("baseModifiedGmt", baseModifiedGmt?.toString())
         .put("modifiedGmt", modifiedGmt.toString())
+        .put("validationError", validationError)
 
     companion object {
         private fun competingChange(base: String?, local: String, remote: String): Boolean =
@@ -105,13 +107,14 @@ internal data class LocalPostEdit(
             data.optionalString("baseBody"),
             data.optionalString("baseModifiedGmt")?.let(Instant::parse),
             Instant.parse(data.getString("modifiedGmt")),
+            data.optionalString("validationError"),
         )
     }
 }
 
 data class PostConflict(val local: Post, val remote: Post)
 
-internal data class PostSyncResult(val post: Post, val conflict: PostConflict? = null)
+internal data class PostSyncResult(val post: Post, val conflict: PostConflict? = null, val validationError: String? = null)
 
 internal data class OfflinePostPage(
     val page: PostPage,
@@ -151,6 +154,16 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
             refreshed.copy(posts = merge(refreshed.posts, remaining)),
             conflicts,
         )
+    }
+
+    fun search(posts: Posts, page: Int, term: String): PostPage {
+        val listed = posts.list(page, term)
+        val pending = posts.offlineEditsKey?.let(edits::list).orEmpty().map(LocalPostEdit::asPost)
+        if (pending.isEmpty()) return listed
+        val local = pending.associateBy(Post::id)
+        val found = listed.posts.map { local[it.id] ?: it }.filter { it.id !in local || it.matchesSearch(term) }
+        val added = if (page == 1) pending.filter { post -> post.matchesSearch(term) && found.none { it.id == post.id } } else emptyList()
+        return listed.copy(posts = added + found)
     }
 
     fun open(posts: Posts, id: Long): PostSyncResult {
@@ -212,6 +225,7 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
     }
 
     private fun sync(posts: Posts, edit: LocalPostEdit): PostSyncResult {
+        edit.validationError?.let { return PostSyncResult(edit.asPost(), validationError = it) }
         return try {
             val remote = try {
                 if (edit.id < 0) null else posts.open(edit.id)
@@ -224,7 +238,13 @@ internal class OfflinePostSync(private val edits: LocalPostEdits) {
                 val local = edit.asPost()
                 return PostSyncResult(local, PostConflict(local, remote))
             }
-            val saved = edit.upload(posts, remote)
+            val saved = try {
+                edit.upload(posts, remote)
+            } catch (error: WordPressRequestException) {
+                val message = error.validationMessage?.takeIf { it.isNotBlank() } ?: throw error
+                edits.put(checkNotNull(posts.offlineEditsKey), edit.copy(validationError = message))
+                return PostSyncResult(edit.asPost(), validationError = message)
+            }
             edits.remove(checkNotNull(posts.offlineEditsKey), edit.id)
             PostSyncResult(saved)
         } catch (error: IOException) {

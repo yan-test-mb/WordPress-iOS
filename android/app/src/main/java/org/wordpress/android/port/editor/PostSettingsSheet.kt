@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -27,26 +28,45 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import java.util.Locale
+import org.wordpress.android.port.CustomPostType
 import org.wordpress.android.port.MediaRepository
+import org.wordpress.android.port.R
 import org.wordpress.android.port.postSettingsDraftSaver
+import org.wordpress.android.port.supports
 
 @Composable
 internal fun PostSettingsDialog(
     initial: PostSettingsDraft,
+    savedSettings: PostSettingsDraft,
+    customType: CustomPostType?,
     mediaRepository: MediaRepository? = null,
     onApply: (PostSettingsDraft) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var draft by rememberSaveable(initial, stateSaver = postSettingsDraftSaver) { mutableStateOf(initial) }
+    var confirmDiscard by rememberSaveable(initial) { mutableStateOf(false) }
+    var stickyOverride by rememberSaveable(initial) { mutableStateOf<Boolean?>(null) }
+    val unpinForNewPassword = savedSettings.sticky && savedSettings.password.isBlank() &&
+        initial.password.isBlank() && draft.password.isNotBlank()
+    val sticky = stickyOverride ?: (draft.sticky && !unpinForNewPassword)
     val validationError = draft.validate()
+    val hasChanges = draft.copy(sticky = sticky) != initial
+    val requestDismiss = {
+        if (hasChanges) confirmDiscard = true else onDismiss()
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
+        properties = DialogProperties(dismissOnClickOutside = !hasChanges),
         title = { Text("Post settings", fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -83,13 +103,14 @@ internal fun PostSettingsDialog(
 
                 HorizontalDivider()
 
-                FeaturedImageSection(
-                    featuredMediaId = draft.featuredMediaId,
-                    mediaRepository = mediaRepository,
-                    onFeaturedMediaChange = { draft = draft.copy(featuredMediaId = it) },
-                )
-
-                HorizontalDivider()
+                if (customType.supports("thumbnail")) {
+                    FeaturedImageSection(
+                        featuredMediaId = draft.featuredMediaId,
+                        mediaRepository = mediaRepository,
+                        onFeaturedMediaChange = { draft = draft.copy(featuredMediaId = it) },
+                    )
+                    HorizontalDivider()
+                }
 
                 Text("Publish date (UTC)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(
@@ -139,13 +160,15 @@ internal fun PostSettingsDialog(
 
                 HorizontalDivider()
 
-                OutlinedTextField(
-                    value = draft.excerpt,
-                    onValueChange = { draft = draft.copy(excerpt = it) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Excerpt") },
-                    minLines = 2,
-                )
+                if (customType.supports("excerpt")) {
+                    OutlinedTextField(
+                        value = draft.excerpt,
+                        onValueChange = { draft = draft.copy(excerpt = it) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Excerpt") },
+                        minLines = 2,
+                    )
+                }
 
                 OutlinedTextField(
                     value = draft.slug,
@@ -166,37 +189,42 @@ internal fun PostSettingsDialog(
                     )
                 }
 
-                Text("Post format", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PostFormatOption.entries.forEach { option ->
-                        FilterChip(
-                            selected = draft.format == option.apiValue,
-                            onClick = { draft = draft.copy(format = option.apiValue) },
-                            label = { Text(option.label) },
-                        )
+                if (customType.supports("post-formats")) {
+                    Text("Post format", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PostFormatOption.entries.forEach { option ->
+                            FilterChip(
+                                selected = draft.format == option.apiValue,
+                                onClick = { draft = draft.copy(format = option.apiValue) },
+                                label = { Text(option.label) },
+                            )
+                        }
                     }
                 }
 
-                HorizontalDivider()
-
-                SettingToggleRow(
-                    title = "Stick to the top of the blog",
-                    checked = draft.sticky,
-                    onCheckedChange = { draft = draft.copy(sticky = it) },
-                )
-                SettingToggleRow(
-                    title = "Allow comments",
-                    checked = draft.allowComments,
-                    onCheckedChange = { draft = draft.copy(allowComments = it) },
-                )
-                SettingToggleRow(
-                    title = "Allow pingbacks & trackbacks",
-                    checked = draft.allowPings,
-                    onCheckedChange = { draft = draft.copy(allowPings = it) },
-                )
+                if (customType.supports("comments")) {
+                    HorizontalDivider()
+                    if (customType == null) {
+                        SettingToggleRow(
+                            title = "Stick to the top of the blog",
+                            checked = sticky,
+                            onCheckedChange = { stickyOverride = it },
+                        )
+                    }
+                    SettingToggleRow(
+                        title = "Allow comments",
+                        checked = draft.allowComments,
+                        onCheckedChange = { draft = draft.copy(allowComments = it) },
+                    )
+                    SettingToggleRow(
+                        title = "Allow pingbacks & trackbacks",
+                        checked = draft.allowPings,
+                        onCheckedChange = { draft = draft.copy(allowPings = it) },
+                    )
+                }
 
                 if (validationError != null) {
                     Text(
@@ -209,23 +237,36 @@ internal fun PostSettingsDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onApply(draft) },
+                onClick = {
+                    onApply(draft.copy(sticky = sticky))
+                },
                 enabled = validationError == null,
             ) {
                 Text("Done")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = requestDismiss) {
                 Text("Cancel")
             }
         },
     )
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            text = { Text("You have unsaved changes. Are you sure you want to discard them?") },
+            confirmButton = {
+                TextButton(onClick = onDismiss) { Text("Discard Changes", color = MaterialTheme.colorScheme.error) }
+            },
+        )
+    }
 }
 
 @Composable
 internal fun PrepublishingDialog(
     settings: PostSettingsDraft,
+    customType: CustomPostType?,
     mediaRepository: MediaRepository? = null,
     onFeaturedMediaChange: (Long) -> Unit = {},
     onEditSettings: () -> Unit,
@@ -237,7 +278,13 @@ internal fun PrepublishingDialog(
         "future" -> "Schedule this post?"
         "pending" -> "Submit for review?"
         "private" -> "Publish privately?"
-        else -> "Publish this post?"
+        else -> if (customType == null) {
+            "Publish this post?"
+        } else {
+            val name = customType.singularName?.replaceFirstChar { it.lowercase(Locale.getDefault()) }
+                ?: stringResource(R.string.custom_posts_item)
+            stringResource(R.string.custom_posts_publish_confirmation, name)
+        }
     }
     val confirmText = when (settings.status) {
         "future" -> "Schedule"
@@ -266,12 +313,14 @@ internal fun PrepublishingDialog(
                 if (settings.sticky) {
                     SummaryRow("Sticky", "Pinned to top")
                 }
-                HorizontalDivider()
-                FeaturedImageSection(
-                    featuredMediaId = settings.featuredMediaId,
-                    mediaRepository = mediaRepository,
-                    onFeaturedMediaChange = onFeaturedMediaChange,
-                )
+                if (customType.supports("thumbnail")) {
+                    HorizontalDivider()
+                    FeaturedImageSection(
+                        featuredMediaId = settings.featuredMediaId,
+                        mediaRepository = mediaRepository,
+                        onFeaturedMediaChange = onFeaturedMediaChange,
+                    )
+                }
                 if (validationError != null) {
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -314,12 +363,12 @@ private fun SettingToggleRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onCheckedChange),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(title, modifier = Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

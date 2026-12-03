@@ -13,6 +13,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.Jsoup
 
 internal sealed interface ReaderFeed {
     data object Discover : ReaderFeed
@@ -91,6 +92,7 @@ internal data class ReaderPost(
     val commentsOpen: Boolean,
     val siteIcon: String,
     val authorAvatar: String,
+    val tags: List<ReaderTag> = emptyList(),
 ) {
     val key: String get() = when (val save = saveKey) {
         is ReaderSaveKey.Site -> "site:${save.siteId}:${save.postId}"
@@ -119,6 +121,7 @@ internal data class ReaderPost(
         publishedAt = detail.publishedAt ?: publishedAt,
         siteIcon = detail.siteIcon.ifBlank { siteIcon },
         authorAvatar = detail.authorAvatar.ifBlank { authorAvatar },
+        tags = detail.tags.ifEmpty { tags },
         useExcerpt = useExcerpt || detail.useExcerpt,
     )
 
@@ -144,6 +147,9 @@ internal data class ReaderPost(
         .put("i_like", liked)
         .put("like_count", likeCount)
         .put("is_following", following)
+        .put("tags", JSONObject().apply {
+            tags.forEach { put(it.title, JSONObject().put("slug", it.slug)) }
+        })
         .put("discussion", JSONObject().put("comment_count", commentCount).put("comments_open", commentsOpen))
 
     companion object {
@@ -186,6 +192,11 @@ internal data class ReaderPost(
                         ?.optJSONObject("icon")?.string("img").orEmpty()
                 },
                 authorAvatar = post.optJSONObject("author")?.string("avatar_URL").orEmpty(),
+                tags = post.optJSONObject("tags")?.let { tags ->
+                    tags.keys().asSequence().mapNotNull { name ->
+                        tags.optJSONObject(name)?.string("slug")?.takeIf(String::isNotBlank)?.let { ReaderTag(it, name) }
+                    }.distinctBy(ReaderTag::slug).toList()
+                }.orEmpty(),
             )
         }
     }
@@ -223,8 +234,25 @@ internal data class ReaderPage(
 )
 
 internal data class ReaderTag(val slug: String, val title: String)
-internal data class ReaderComment(val author: String, val html: String)
-internal data class ReaderComments(val items: List<ReaderComment>, val found: Int)
+internal data class ReaderComment(val author: String, val html: String, val id: Long = 0, val parentId: Long = 0)
+internal data class ReaderComments(val items: List<ReaderComment>, val found: Int, val hasMore: Boolean = false)
+
+internal fun List<ReaderComment>.threadDepths(): List<Int> {
+    val parents = filter { it.id > 0 }.associate { it.id to it.parentId }
+    return map { comment ->
+        val seen = mutableSetOf(comment.id)
+        var parent = comment.parentId
+        var depth = 0
+        while (parent > 0 && seen.add(parent)) {
+            depth++
+            parent = parents[parent] ?: break
+        }
+        depth
+    }
+}
+internal data class ReaderRelatedPost(val post: ReaderPost, val kind: Kind) {
+    enum class Kind { Local, Global, Unknown }
+}
 
 internal class ReaderApi(
     client: OkHttpClient = OkHttpClient(),
@@ -356,20 +384,48 @@ internal class ReaderApi(
     fun comments(post: ReaderPost, token: String?, page: Int): ReaderComments {
         require(post.canReadComments)
         val url = commentUrl(post).addQueryParameter("order", "ASC").addQueryParameter("force", "wpcom")
+            .addQueryParameter("hierarchical", "1")
             .addQueryParameter("page", page.toString()).addQueryParameter("number", PAGE_SIZE.toString()).build()
         val response = call(url, token)
-        return ReaderComments(response.getJSONArray("comments").readerObjects().map {
-            ReaderComment(it.optJSONObject("author")?.string("name").orEmpty(), it.string("content"))
-        }, response.optInt("found"))
+        val comments = response.getJSONArray("comments").readerObjects().map {
+            ReaderComment(it.optJSONObject("author")?.string("name").orEmpty(), it.string("content"),
+                it.optLong("ID"), it.optJSONObject("parent")?.optLong("ID") ?: it.optLong("parent"))
+        }
+        return ReaderComments(comments, response.optInt("found"), hasMore = comments.count { it.parentId == 0L } >= PAGE_SIZE)
     }
 
-    fun addComment(post: ReaderPost, token: String, content: String) {
+    fun addComment(post: ReaderPost, token: String, content: String, parentId: Long? = null) {
         require(post.canReadComments && post.commentsOpen && content.isNotBlank())
-        call(commentUrl(post).addPathSegment("new").build(), token, FormBody.Builder().add("content", content).build())
+        require(parentId == null || parentId > 0)
+        val target = if (parentId == null) commentUrl(post) else root.newBuilder()
+            .addPathSegments("rest/v1.1/sites/${post.siteId}/comments/$parentId/replies")
+        val form = FormBody.Builder().add("content", content)
+        if (parentId != null) form.add("context", "edit")
+        call(target.addPathSegment("new").build(), token, form.build())
     }
 
     private fun commentUrl(post: ReaderPost) =
         root.newBuilder().addPathSegments("rest/v1.1/sites/${post.siteId}/posts/${post.id}/replies")
+
+    fun relatedPosts(post: ReaderPost, token: String?): List<ReaderRelatedPost> {
+        if (post.isExternal || post.siteId <= 0) return emptyList()
+        val url = root.newBuilder().addPathSegments("rest/v1.2/read/site/${post.siteId}/post/${post.id}/related")
+            .addQueryParameter("size_local", "2").addQueryParameter("size_global", "2").build()
+        return call(url, token).getJSONArray("posts").readerObjects().mapNotNull { json ->
+            val related = ReaderPost.fromJson(json) ?: return@mapNotNull null
+            val media = json.optJSONObject("featured_media")
+            val image = related.image.ifBlank { media?.takeIf { it.string("type") == "image" }?.string("uri").orEmpty() }
+                .takeIf { it.toHttpUrlOrNull()?.isHttps == true }.orEmpty()
+            if (related.key == post.key || image.isBlank() && Jsoup.parse(related.excerptHtml).text().isBlank()) return@mapNotNull null
+            val algorithm = json.optJSONObject("railcar")?.string("fetch_algo").orEmpty()
+            val kind = when {
+                "local" in algorithm -> ReaderRelatedPost.Kind.Local
+                "global" in algorithm -> ReaderRelatedPost.Kind.Global
+                else -> ReaderRelatedPost.Kind.Unknown
+            }
+            ReaderRelatedPost(related.copy(image = image), kind)
+        }.distinctBy { it.post.key }.sortedBy { it.kind }
+    }
 
     fun setFollowing(post: ReaderPost, following: Boolean, token: String) {
         require(post.canFollow)

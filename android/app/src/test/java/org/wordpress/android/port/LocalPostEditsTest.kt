@@ -12,6 +12,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,6 +68,24 @@ class LocalPostEditsTest {
         assertFalse(verified.needsSelfHostedUserId)
         online = false
         assertEquals(listOf(pending), OfflinePostSync(LocalPostEdits(storage)).list(verified, 1).page.posts)
+    }
+
+    @Test
+    fun searchShowsPendingLocalEditsInsteadOfTheServerCopy() {
+        val original = posts.server.getValue(7)
+        posts.failure = IOException()
+        val edited = sync.save(posts, original, "Renamed locally", "Edited body", draft).post
+        val created = sync.save(posts, null, "Offline renamed note", "Body", draft).post
+        posts.failure = null
+
+        assertEquals(listOf(created, edited), sync.search(posts, 1, "renamed").posts)
+        assertTrue(sync.search(posts, 1, "Original").posts.isEmpty())
+        posts.server[9] = Post(9, "Excerpt only", "Body", excerpt = "Summary keyword", modifiedGmt = Instant.EPOCH)
+        posts.failure = IOException()
+        val excerpted = sync.save(posts, posts.server.getValue(9), "Excerpt only edited", "Body", PostSaveOptions(status = "draft", excerpt = "Summary keyword")).post
+        posts.failure = null
+        assertEquals(listOf(excerpted), sync.search(posts, 1, "keyword").posts.filter { it.id == 9L })
+        assertEquals(0, posts.uploads)
     }
 
     @Test
@@ -192,6 +211,32 @@ class LocalPostEditsTest {
             sync.save(posts, null, "Denied", "Denied content", draft)
         }
         assertTrue(edits.list(posts.offlineEditsKey).isEmpty())
+    }
+
+    @Test
+    fun rejectedOfflinePostReopensWithoutRetryUntilTheEditIsSavedAgain() {
+        val original = posts.open(7).copy(password = "protected")
+        posts.server[7] = original
+        posts.failure = IOException()
+        sync.save(posts, original, "Local title", "Local body", PostSaveOptions(sticky = true))
+        posts.failure = null
+        val message = "Sorry, you cannot stick a private post."
+        posts.saveFailure = WordPressRequestException(400, validationMessage = message)
+
+        sync.list(posts, 1)
+        assertEquals(true, posts.uploadedOptions?.sticky)
+        posts.uploadedOptions = null
+        val reopened = OfflinePostSync(LocalPostEdits(storage)).open(posts, 7)
+        assertEquals(message, reopened.validationError)
+        assertEquals("Local body", reopened.post.body)
+        assertTrue(reopened.post.hasOfflineChanges)
+        assertNull(posts.uploadedOptions)
+
+        posts.saveFailure = null
+        val corrected = sync.save(posts, reopened.post, reopened.post.title, reopened.post.body, PostSaveOptions(sticky = false))
+        assertNull(corrected.validationError)
+        assertFalse(corrected.post.hasOfflineChanges)
+        assertEquals(1, posts.uploads)
     }
 
     @Test
@@ -376,7 +421,7 @@ class LocalPostEditsTest {
         var uploads = 0
         var uploadedOptions: PostSaveOptions? = null
 
-        override fun list(page: Int) = online {
+        override fun list(page: Int, search: String) = online {
             listCalls++
             if (failListAfterUpload && uploads > 0) throw IOException("Offline")
             PostPage(server.values.toList(), hasMore = failListAfterUpload)
