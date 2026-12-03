@@ -136,7 +136,11 @@ class OfflinePostingUiTest {
         node("The content was modified on another device").assertIsDisplayed()
         screenshot("08-conflict-retry-menu")
         val latestBody = "Latest server edit"
-        posts.server = posts.server.copy(body = latestBody, modifiedGmt = posts.server.modifiedGmt?.plusSeconds(1))
+        posts.server = posts.server.copy(
+            body = latestBody,
+            preview = latestBody,
+            modifiedGmt = posts.server.modifiedGmt?.plusSeconds(1),
+        )
         click("Retry")
         waitFor("Resolve Conflict")
         click("Another device")
