@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">WordPress</string>
+    <string name="clear_site_address">Clear site address</string>
     <string name="notifications_title">Notifications</string>
     <string name="notifications_back_posts">Back to posts</string>
     <string name="notifications_back_sites">Back to sites</string>

@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import android.app.Activity
 import android.app.Application
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.SystemClock
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
@@ -41,6 +44,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -75,6 +79,32 @@ class PostingUiTest {
         click("Exit demo")
         compose.onNode(hasText("Exit demo") and hasAnyAncestor(isDialog())).performClick()
         node("Connect your site").assertIsDisplayed()
+    }
+
+    @Test
+    fun phoneSignInStaysPortraitWhenDeviceRotationChanges() {
+        assumeTrue(compose.activity.resources.configuration.smallestScreenWidthDp < 600)
+        try {
+            device.setOrientationLeft()
+            compose.activityRule.scenario.onActivity { activity ->
+                assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, activity.requestedOrientation)
+                assertEquals(Configuration.ORIENTATION_PORTRAIT, activity.resources.configuration.orientation)
+            }
+            node("Connect your site").assertIsDisplayed()
+            captureSignInScreenshot("A12-portrait-with-landscape-rotation")
+
+            openDemo()
+            compose.waitUntil(5_000) {
+                compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            }
+            node("Posts").assertIsDisplayed()
+            compose.activityRule.scenario.onActivity { activity ->
+                assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, activity.requestedOrientation)
+            }
+        } finally {
+            device.setOrientationNatural()
+            device.unfreezeRotation()
+        }
     }
 
     @Test
@@ -208,6 +238,7 @@ class PostingUiTest {
     fun postPreviewActionsStayReadableAtLargeFontOnANarrowScreen() {
         withNarrowLargeFontDisplay {
             openDemo()
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Your first draft"))
             node("Your first draft").performScrollTo().performTouchInput { click() }
             waitFor("Edit post")
 
@@ -225,6 +256,7 @@ class PostingUiTest {
             assertSingleLine("WordPress")
             openDemo()
             assertSingleLine("WordPress")
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Your first draft"))
             node("Your first draft").performScrollTo().performTouchInput { click() }
             waitFor("Edit post")
             assertSingleLine("WordPress")
@@ -475,4 +507,11 @@ class PostingUiTest {
             throw AssertionError("Timed out waiting for \"$text\".\n${compose.onRoot().printToString(maxDepth = 4)}", failure)
         }
     }
+}
+
+internal fun captureSignInScreenshot(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("captureSignInScreenshots") != "true") return
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val directory = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+    check(UiDevice.getInstance(instrumentation).takeScreenshot(File(directory, "$name.png")))
 }

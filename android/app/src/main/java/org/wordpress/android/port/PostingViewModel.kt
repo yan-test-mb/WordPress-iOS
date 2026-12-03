@@ -226,6 +226,12 @@ class PostingViewModel internal constructor(
         },
     )
 
+    fun clearConnectError() {
+        if (state.screen == Screen.Connect && !state.busy && state.error != null) {
+            state = state.copy(error = null)
+        }
+    }
+
     fun openDemo() {
         if (!state.busy) addSite(SiteSession(DemoSite, demo, connectionId = DemoSite.id))
     }
@@ -605,7 +611,8 @@ class PostingViewModel internal constructor(
                 } else {
                     onFailure()
                     state = state.copy(error = when (error) {
-                        is IllegalArgumentException, is WordPressRequestException, is WordPressComAuthException -> error.message
+                        is IllegalArgumentException, is WordPressRequestException,
+                        is WordPressComAuthException, is SiteSignInException -> error.message
                         is JSONException -> "The site returned an unexpected WordPress response."
                         is IOException -> "Couldn't connect to the site. Check the address and connection."
                         else -> "Something went wrong. Try again."
