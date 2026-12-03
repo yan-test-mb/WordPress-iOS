@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 
-enum class Screen { Connect, Posts, Preview, Edit }
+enum class Screen { Connect, Posts, Preview, Edit, Stats }
 
 data class PostingState(
     val screen: Screen = Screen.Connect,
@@ -30,6 +30,8 @@ data class PostingState(
 class PostingViewModel(application: Application) : AndroidViewModel(application) {
     private val demo = DemoPosts(application.getSharedPreferences("demo", 0))
     private var repository: Posts? = null
+    internal var statsSource: StatsSource? = null
+        private set
 
     var state by mutableStateOf(PostingState())
         private set
@@ -61,7 +63,14 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
     fun disconnect() {
         if (state.busy) return
         repository = null
+        statsSource = null
         state = PostingState()
+    }
+
+    internal fun openStats(source: StatsSource? = if (state.isDemo) DemoStats else null) {
+        if (state.busy || state.screen != Screen.Posts) return
+        statsSource = source
+        state = state.copy(screen = Screen.Stats, error = null)
     }
 
     fun loadPosts(more: Boolean = false) {
@@ -123,6 +132,10 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
         state = when (state.screen) {
             Screen.Edit -> state.copy(screen = if (state.current == null) Screen.Posts else Screen.Preview, error = null)
             Screen.Preview -> state.copy(screen = Screen.Posts, current = null, error = null)
+            Screen.Stats -> {
+                statsSource = null
+                state.copy(screen = Screen.Posts)
+            }
             Screen.Posts -> {
                 disconnect()
                 state

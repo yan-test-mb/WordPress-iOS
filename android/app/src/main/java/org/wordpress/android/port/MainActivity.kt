@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -102,6 +103,7 @@ private fun WordPressApp(posting: PostingViewModel) {
                     when (state.screen) {
                         Screen.Connect -> ConnectScreen(state.busy, posting::connect, posting::openDemo)
                         Screen.Posts -> PostsScreen(state, posting)
+                        Screen.Stats -> StatsScreen(posting.statsSource, posting::back)
                         Screen.Preview -> PostPreview(checkNotNull(state.current), posting::back, posting::edit)
                         Screen.Edit -> key(state.current?.id) {
                             EditScreen(state.current, state.busy, posting::back, posting::save)
@@ -111,7 +113,7 @@ private fun WordPressApp(posting: PostingViewModel) {
             }
         }
     }
-    BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.busy && state.screen != Screen.Edit) {
+    BackHandler(state.screen == Screen.Posts || state.screen == Screen.Preview || state.screen == Screen.Stats || state.busy && state.screen != Screen.Edit) {
         posting.back()
     }
 }
@@ -197,6 +199,7 @@ private fun PostsScreen(state: PostingState, posting: PostingViewModel) {
                 Button(posting::create, enabled = !state.busy) { Text("New post") }
             }
             Row {
+                TextButton({ posting.openStats() }, enabled = !state.busy) { Text(stringResource(R.string.stats_title)) }
                 TextButton({ posting.loadPosts() }, enabled = !state.busy) { Text("Refresh") }
                 TextButton(posting::disconnect, enabled = !state.busy) {
                     Text(if (state.isDemo) "Exit demo" else "Disconnect")
