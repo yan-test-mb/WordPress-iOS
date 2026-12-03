@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
 import org.json.JSONException
 
 enum class Screen { Connect, WordPressComSites, Posts, Preview, Edit }
@@ -34,7 +35,12 @@ data class PostingState(
     val error: String? = null,
 )
 
-class PostingViewModel(application: Application) : AndroidViewModel(application) {
+class PostingViewModel internal constructor(
+    application: Application,
+    private val siteClient: OkHttpClient,
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, OkHttpClient())
+
     private val demo = DemoPosts(application.getSharedPreferences("demo", 0))
     private val wordPressCom = WordPressComOAuth(
         BuildConfig.WPCOM_CLIENT_ID, BuildConfig.WPCOM_CLIENT_SECRET, BuildConfig.WPCOM_REDIRECT_URI,
@@ -121,11 +127,17 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
 
     fun connect(site: String, username: String, password: String) = work(
         load = {
-            val posts = WordPressPosts.connect(site, username, password)
+            val posts = WordPressPosts.connect(site, username, password, siteClient)
             Triple(posts, posts.siteLabel, posts.list(1))
         },
         update = { (posts, label, firstPage) -> enter(posts, label, firstPage, false) },
     )
+
+    fun clearConnectError() {
+        if (state.screen == Screen.Connect && !state.busy && state.error != null) {
+            state = state.copy(error = null)
+        }
+    }
 
     fun openDemo() = work(
         load = { demo.list(1) },
@@ -293,7 +305,8 @@ class PostingViewModel(application: Application) : AndroidViewModel(application)
             } catch (error: Exception) {
                 onFailure()
                 state = state.copy(error = when (error) {
-                    is IllegalArgumentException, is WordPressRequestException, is WordPressComAuthException -> error.message
+                    is IllegalArgumentException, is WordPressRequestException,
+                    is WordPressComAuthException, is SiteSignInException -> error.message
                     is JSONException -> "The site returned an unexpected WordPress response."
                     is IOException -> "Couldn't connect to the site. Check the address and connection."
                     else -> "Something went wrong. Try again."

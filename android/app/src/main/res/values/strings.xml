@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">WordPress</string>
+    <string name="clear_site_address">Clear site address</string>
 </resources>

@@ -1,8 +1,13 @@
 package org.wordpress.android.port
 
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.Instant
 import java.time.format.DateTimeParseException
+import javax.net.ssl.SSLException
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -59,7 +64,12 @@ class WordPressPosts private constructor(
         ).body))
     }
 
-    private fun request(route: String, vararg query: Pair<String, String>, body: JSONObject? = null): Reply {
+    private fun request(
+        route: String,
+        vararg query: Pair<String, String>,
+        body: JSONObject? = null,
+        signingIn: Boolean = false,
+    ): Reply {
         val url = (wordpressComId?.let { root.resolve("wp/v2/sites/$it/$route")!! }
             ?: endpoint(root, route)).newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
@@ -71,7 +81,18 @@ class WordPressPosts private constructor(
             .apply { body?.let { post(it.toString().toRequestBody(JSON)) } }
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw WordPressRequestException(response.code, wordpressComId != null)
+            if (!response.isSuccessful) {
+                val restCode = if (signingIn && response.code in 400..499) {
+                    try {
+                        JSONObject(response.peekBody(16_384).string()).optString("code")
+                    } catch (_: JSONException) {
+                        ""
+                    }
+                } else {
+                    ""
+                }
+                throw WordPressRequestException(response.code, wordpressComId != null, restCode)
+            }
             return Reply(response.body?.string().orEmpty(), response.header("X-WP-TotalPages")?.toIntOrNull() ?: 1)
         }
     }
@@ -95,18 +116,40 @@ class WordPressPosts private constructor(
             val authorization = Credentials.basic(username.trim(), token, Charsets.UTF_8)
             val noRedirects = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
             val roots = candidateRoots(url)
-            for ((index, root) in roots.withIndex()) {
+            var foundRestApi = false
+            for (root in roots) {
                 val posts = WordPressPosts(root, authorization, noRedirects)
                 try {
-                    JSONObject(posts.request("users/me", "context" to "edit").body).getLong("id")
+                    JSONObject(posts.request("users/me", "context" to "edit", signingIn = true).body).getLong("id")
                     return posts
                 } catch (error: WordPressRequestException) {
-                    if (error.status != 404 || index == roots.lastIndex) throw error
+                    when {
+                        error.restCode == "rest_disabled" -> throw SiteSignInException(
+                            "This site's WordPress REST API is disabled. Enable it to connect; XML-RPC-only sites aren't supported.",
+                        )
+                        error.restCode.isEmpty() && (error.status == 401 || error.status == 403) -> throw SiteSignInException(
+                            "The site blocked access to the WordPress REST API (HTTP ${error.status}).",
+                        )
+                        error.status != 404 -> throw error
+                        error.restCode == "rest_no_route" -> foundRestApi = true
+                    }
                 } catch (_: JSONException) {
-                    if (index == roots.lastIndex) throw IOException("The address did not return a WordPress REST response.")
+                } catch (error: IOException) {
+                    throw SiteSignInException(when (error) {
+                        is UnknownHostException -> "The site's hostname could not be found. Check the site address."
+                        is SocketTimeoutException -> "The connection to the site timed out. Try again."
+                        is ConnectException, is NoRouteToHostException ->
+                            "Couldn't reach the site. Check the address and your connection."
+                        is SSLException -> "Couldn't establish a secure connection to the site. Check its HTTPS certificate."
+                        else -> "Couldn't connect to the site. Check the address and connection."
+                    }, error)
                 }
             }
-            error("No WordPress REST root available.")
+            throw SiteSignInException(if (foundRestApi) {
+                "The site's WordPress REST API does not provide the sign-in endpoint."
+            } else {
+                "This address didn't return a WordPress REST API. Check that it points to a WordPress site with REST enabled."
+            })
         }
 
         private fun requireSiteUrl(site: String): HttpUrl {
@@ -162,7 +205,13 @@ class WordPressPosts private constructor(
     }
 }
 
-class WordPressRequestException(val status: Int, wordpressCom: Boolean = false) : IOException(
+internal class SiteSignInException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+class WordPressRequestException(
+    val status: Int,
+    wordpressCom: Boolean = false,
+    internal val restCode: String = "",
+) : IOException(
     when (status) {
         in 300..399 -> if (wordpressCom) "WordPress.com unexpectedly redirected the request."
             else "The site redirected the request. Enter its final HTTPS address."

@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
@@ -38,6 +39,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -46,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +59,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -80,7 +86,18 @@ class MainActivity : ComponentActivity() {
             }
         }
         handleWordPressComCallback(intent)
-        setContent { WordPressApp(posting, ::openWordPressComSignIn) }
+        setContent {
+            val screen = posting.state.screen
+            SideEffect {
+                val orientation = if (screen == Screen.Connect && resources.configuration.smallestScreenWidthDp < 600) {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+                if (requestedOrientation != orientation) requestedOrientation = orientation
+            }
+            WordPressApp(posting, ::openWordPressComSignIn)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -124,7 +141,7 @@ private val WordPressColors = lightColorScheme(
 )
 
 @Composable
-private fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () -> Unit) {
+internal fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () -> Unit) {
     val state = posting.state
     MaterialTheme(colorScheme = WordPressColors) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -146,7 +163,7 @@ private fun WordPressApp(posting: PostingViewModel, openWordPressComSignIn: () -
                     when (state.screen) {
                         Screen.Connect -> ConnectScreen(
                             state, posting.wordPressComConfigured, openWordPressComSignIn,
-                            { posting.cancelWordPressCom() }, posting::connect, posting::openDemo,
+                            { posting.cancelWordPressCom() }, posting::connect, posting::clearConnectError, posting::openDemo,
                         )
                         Screen.WordPressComSites -> WordPressComSitesScreen(state, posting)
                         Screen.Posts -> PostsScreen(state, posting)
@@ -199,10 +216,15 @@ private fun ConnectScreen(
     signIn: () -> Unit,
     cancelSignIn: () -> Unit,
     connect: (String, String, String) -> Unit,
+    clearError: () -> Unit,
     openDemo: () -> Unit,
 ) {
     val busy = state.busy || state.waitingForWordPressCom
     var site by rememberSaveable { mutableStateOf("") }
+    val updateSite = { value: String ->
+        site = value
+        clearError()
+    }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     Column(
@@ -222,9 +244,16 @@ private fun ConnectScreen(
         HorizontalDivider(Modifier.padding(vertical = 5.dp))
         Text("Manage posts on a self-hosted WordPress site that uses HTTPS.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(
-            site, { site = it }, Modifier.fillMaxWidth(),
+            site, updateSite, Modifier.fillMaxWidth(),
             label = { Text("Site address") },
             placeholder = { Text("https://example.com") },
+            trailingIcon = if (site.isNotEmpty()) {
+                {
+                    IconButton(onClick = { updateSite("") }, enabled = !busy) {
+                        Icon(painterResource(R.drawable.ic_clear), stringResource(R.string.clear_site_address))
+                    }
+                }
+            } else null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             singleLine = true,
             enabled = !busy,
