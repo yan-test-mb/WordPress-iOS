@@ -1,6 +1,7 @@
 package org.wordpress.android.port
 
 import android.content.ContentResolver
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -9,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +46,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,17 +56,21 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.IOException
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -73,15 +82,20 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     var caption by rememberSaveable(selected?.id, saved?.caption) { mutableStateOf(saved?.caption.orEmpty()) }
     var altText by rememberSaveable(selected?.id, saved?.altText) { mutableStateOf(saved?.altText.orEmpty()) }
     var confirmDiscard by rememberSaveable(selected?.id) { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
+    var shareFailed by rememberSaveable { mutableStateOf(false) }
+    var confirmBulkDelete by rememberSaveable { mutableStateOf(false) }
     val draft = MediaMetadata(title, caption, altText)
     val back = {
-        if (!state.busy) {
+        if (!state.busy && !sharing) {
             if (saved != null && draft != saved) confirmDiscard = true else onBack()
         }
     }
     BackHandler(onBack = back)
 
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
+    val resolver = context.contentResolver
+    val scope = rememberCoroutineScope()
     var picking by rememberSaveable { mutableStateOf(false) }
     var pendingUpload by rememberSaveable { mutableStateOf<Uri?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -102,10 +116,42 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
             horizontalArrangement = Arrangement.SpaceBetween,
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(back, enabled = !state.busy) {
-                Text(stringResource(if (selected == null) R.string.media_back_posts else R.string.media_back_library))
+            if (state.selecting) {
+                val count = state.selection.size
+                TextButton(onClick = {
+                    shareFailed = false
+                    library.cancelSelection()
+                }, enabled = !state.busy && !sharing) { Text(stringResource(R.string.media_cancel)) }
+                Text(pluralStringResource(R.plurals.media_selected_count, count, count))
+                TextButton(onClick = {
+                    sharing = true
+                    shareFailed = false
+                    val items = state.items.filter { it.id in state.selection }
+                    scope.launch {
+                        try {
+                            context.startActivity(Intent.createChooser(MediaShare.prepare(context, items), null))
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            shareFailed = true
+                        } finally {
+                            sharing = false
+                        }
+                    }
+                }, enabled = count > 0 && !state.busy && !sharing) { Text(stringResource(R.string.media_share)) }
+                TextButton(onClick = { confirmBulkDelete = true }, enabled = count > 0 && !state.busy && !sharing) {
+                    Text(stringResource(R.string.media_delete), color = MaterialTheme.colorScheme.error)
+                }
+            } else {
+                TextButton(back, enabled = !state.busy) {
+                    Text(stringResource(if (selected == null) R.string.media_back_posts else R.string.media_back_library))
+                }
             }
-            if (selected == null) {
+            if (selected == null && !state.selecting) {
+                TextButton(onClick = {
+                    shareFailed = false
+                    library.startSelection()
+                }, enabled = !state.busy && state.items.isNotEmpty()) { Text(stringResource(R.string.media_select)) }
                 Button(
                     onClick = {
                         if (!picking) {
@@ -119,15 +165,17 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                 }
             }
         }
-        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (state.busy || sharing) LinearProgressIndicator(Modifier.fillMaxWidth())
         val status = when {
+            sharing -> stringResource(R.string.media_sharing)
+            shareFailed && state.selecting -> stringResource(R.string.media_share_failed)
             state.uploading -> stringResource(R.string.media_uploading)
             state.error != null -> state.error
             state.uploaded != null -> stringResource(R.string.media_uploaded_status, state.uploaded)
             else -> null
         }
         if (selected == null) {
-            MediaGrid(state, library, status)
+            MediaGrid(state, library, status, sharing)
         } else {
             if (status != null) {
                 MediaStatus(status, state.error != null, Modifier.padding(horizontal = 20.dp))
@@ -143,6 +191,24 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                 )
             }
         }
+    }
+    if (confirmBulkDelete) {
+        val count = state.selection.size
+        AlertDialog(
+            onDismissRequest = { confirmBulkDelete = false },
+            title = { Text(stringResource(R.string.media_delete_title)) },
+            text = { Text(pluralStringResource(R.plurals.media_bulk_delete_confirmation, count, count)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmBulkDelete = false
+                    shareFailed = false
+                    library.deleteSelection()
+                }) { Text(stringResource(R.string.media_delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBulkDelete = false }) { Text(stringResource(R.string.media_cancel)) }
+            },
+        )
     }
     if (confirmDiscard) {
         AlertDialog(
@@ -174,7 +240,7 @@ private fun MediaStatus(status: String, isError: Boolean, modifier: Modifier = M
 }
 
 @Composable
-private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, status: String?) {
+private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, status: String?, sharing: Boolean) {
     val filterScroll = rememberScrollState()
     val labels = MediaKind.entries.map { stringResource(it.labelRes()) }
     val labelStyle = MaterialTheme.typography.labelMedium
@@ -200,7 +266,9 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, 
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.headlineMedium,
                     )
-                    TextButton(library::refresh, enabled = !state.busy) { Text(stringResource(R.string.media_refresh)) }
+                    TextButton(library::refresh, enabled = !state.busy && !state.selecting) {
+                        Text(stringResource(R.string.media_refresh))
+                    }
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -213,7 +281,7 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, 
                             selected = state.filter == kind,
                             onClick = { library.filter(kind) },
                             label = { Text(stringResource(kind.labelRes())) },
-                            enabled = !state.busy,
+                            enabled = !state.busy && !state.selecting,
                         )
                     }
                 }
@@ -227,7 +295,23 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, 
                 }
             }
             items(state.items, key = MediaItem::id) { item ->
-                Card(onClick = { library.select(item) }, enabled = !state.busy) {
+                val isSelected = item.id in state.selection
+                val selectLabel = stringResource(R.string.media_select)
+                Card(
+                    modifier = Modifier.combinedClickable(
+                        enabled = !state.busy && !sharing,
+                        onClick = { if (state.selecting) library.toggleSelection(item) else library.select(item) },
+                        onLongClickLabel = selectLabel,
+                        onLongClick = {
+                            if (!state.selecting) library.startSelection()
+                            library.toggleSelection(item)
+                        },
+                    ).semantics { if (state.selecting) selected = isSelected },
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceVariant,
+                    ),
+                ) {
                     MediaPreview(item, Modifier.fillMaxWidth().aspectRatio(1f), contentScale = ContentScale.Crop)
                     Text(
                         item.label.ifBlank { stringResource(R.string.media_untitled) },
@@ -240,7 +324,7 @@ private fun MediaGrid(state: MediaLibraryState, library: MediaLibraryViewModel, 
             }
             if (state.hasMore) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    TextButton(library::loadMore, enabled = !state.busy) {
+                    TextButton(library::loadMore, enabled = !state.busy && !sharing) {
                         Text(stringResource(R.string.media_load_more))
                     }
                 }

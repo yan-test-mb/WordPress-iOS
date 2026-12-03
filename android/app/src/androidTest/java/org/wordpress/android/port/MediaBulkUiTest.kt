@@ -1,0 +1,72 @@
+package org.wordpress.android.port
+
+import android.content.Intent
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.core.content.FileProvider
+import androidx.lifecycle.lifecycleScope
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class MediaBulkUiTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun longPressAndToolbarEnterSelectionAndDeletionRemovesBothItems() {
+        val library = MediaLibraryViewModel(compose.activity.lifecycleScope)
+        compose.runOnUiThread { library.open(DemoMedia()) }
+        compose.setContent { MediaLibraryScreen(library) {} }
+        compose.waitUntil(5_000) { library.state.items.size == 4 && !library.state.busy }
+
+        compose.onNodeWithText("Site photos").performTouchInput { longClick() }
+        compose.onNodeWithText("1 item selected").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Select").performClick()
+        compose.onNodeWithText("Site photos").performClick()
+        compose.onNodeWithText("Welcome video").performClick()
+        compose.onNodeWithText("2 items selected").assertIsDisplayed()
+        compose.onNodeWithText("Share").assertIsEnabled()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Permanently delete 2 selected items?").assertIsDisplayed()
+        compose.onAllNodesWithText("Delete").filterToOne(hasAnyAncestor(isDialog())).performClick()
+        compose.waitUntil(5_000) { !library.state.busy && library.state.items.size == 2 }
+        compose.onNodeWithText("Site photos").assertDoesNotExist()
+        compose.onNodeWithText("Welcome video").assertDoesNotExist()
+        compose.onNodeWithText("Select").assertIsDisplayed()
+    }
+
+    @Test
+    fun shareIntentGrantsReadAccessToBothSelectedFiles() = runBlocking {
+        val context = compose.activity
+        val directory = File(context.cacheDir, "media-share").apply { mkdirs() }
+        val files = (1L..2L).map { index ->
+            val file = File.createTempFile("original-", ".txt", directory).apply { writeText("file ${index}") }
+            val source = FileProvider.getUriForFile(context, "${context.packageName}.media-share", file)
+            MediaItem(index, MediaMetadata(file.name), file.name, "text/plain", thumbnail = source.toString())
+        }
+        val intent = MediaShare.prepare(context, files)
+        assertEquals(Intent.ACTION_SEND_MULTIPLE, intent.action)
+        assertEquals("text/plain", intent.type)
+        assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        val clip = checkNotNull(intent.clipData)
+        assertEquals(2, clip.itemCount)
+        for (index in 0 until clip.itemCount) {
+            val text = context.contentResolver.openInputStream(clip.getItemAt(index).uri)?.bufferedReader()?.use { it.readText() }
+            assertEquals("file ${index + 1}", text)
+        }
+    }
+}

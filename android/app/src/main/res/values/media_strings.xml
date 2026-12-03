@@ -20,6 +20,18 @@
     <string name="media_caption">Caption</string>
     <string name="media_alt_text">Alt text</string>
     <string name="media_delete">Delete</string>
+    <string name="media_select">Select</string>
+    <string name="media_share">Share</string>
+    <string name="media_sharing">Preparing media to share…</string>
+    <string name="media_share_failed">Couldn’t share the selected items.</string>
+    <plurals name="media_selected_count">
+        <item quantity="one">%d item selected</item>
+        <item quantity="other">%d items selected</item>
+    </plurals>
+    <plurals name="media_bulk_delete_confirmation">
+        <item quantity="one">Permanently delete %d selected item?</item>
+        <item quantity="other">Permanently delete %d selected items?</item>
+    </plurals>
     <string name="media_delete_title">Delete media?</string>
     <string name="media_delete_confirmation">Are you sure you want to permanently delete this item?</string>
     <string name="media_cancel">Cancel</string>

@@ -21,6 +21,8 @@ internal data class MediaLibraryState(
     val uploading: Boolean = false,
     val error: String? = null,
     val uploaded: String? = null,
+    val selecting: Boolean = false,
+    val selection: Set<Long> = emptySet(),
 ) {
     val hasMore: Boolean get() = nextOffset != null
 }
@@ -70,8 +72,27 @@ internal class MediaLibraryViewModel(
         if (!state.busy) state = state.copy(selected = item, error = null, uploaded = null)
     }
 
+    fun startSelection() {
+        if (!state.busy) state = state.copy(selecting = true, error = null, uploaded = null)
+    }
+
+    fun toggleSelection(item: MediaItem) {
+        if (!state.busy && state.selecting) {
+            val ids = state.selection
+            state = state.copy(selection = if (item.id in ids) ids - item.id else ids + item.id, error = null)
+        }
+    }
+
+    fun cancelSelection() {
+        if (!state.busy) state = state.copy(selecting = false, selection = emptySet(), error = null)
+    }
+
     fun back(): Boolean {
         if (state.busy) return true
+        if (state.selecting) {
+            cancelSelection()
+            return true
+        }
         if (state.selected == null) return false
         state = state.copy(selected = null, error = null)
         return true
@@ -99,6 +120,35 @@ internal class MediaLibraryViewModel(
                     selected = null,
                     items = state.items.filterNot { it.id == item.id },
                     nextOffset = state.nextOffset?.let { (it - 1).coerceAtLeast(0) },
+                )
+            },
+        )
+    }
+
+    fun deleteSelection() {
+        val selectedIds = state.selection
+        if (selectedIds.isEmpty()) return
+        work(
+            action = {
+                selectedIds.filter { id ->
+                    try {
+                        delete(id)
+                        true
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        false
+                    }
+                }.toSet()
+            },
+            onSuccess = { deleted ->
+                val remaining = selectedIds - deleted
+                state = state.copy(
+                    selecting = remaining.isNotEmpty(),
+                    selection = remaining,
+                    items = state.items.filterNot { it.id in deleted },
+                    nextOffset = state.nextOffset?.let { (it - deleted.size).coerceAtLeast(0) },
+                    error = if (remaining.isNotEmpty()) "Some media could not be deleted. Try again." else null,
                 )
             },
         )
