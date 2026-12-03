@@ -674,6 +674,10 @@ private fun ReaderArticleBody(
                         img, video { max-width: 100%; height: auto; } figure { margin: 16px 0; }
                         pre, table { max-width: 100%; overflow: auto; } a { color: $link; }
                         .reader-tag { border: 1px solid; border-radius: 1em; display: inline-block; margin: .2em; padding: .2em .6em; }
+                        .reader-tag-overflow { display: inline; }
+                        .reader-tag-overflow summary { cursor: pointer; }
+                        .reader-tag-hide, .reader-tag-overflow[open] .reader-tag-show { display: none; }
+                        .reader-tag-overflow[open] .reader-tag-hide { display: inline; }
                         .reader-related { display: block; margin: 1em 0; } .reader-related img { max-height: 9em; display: block; }
                         .reader-related p { margin: .25em 0; }</style>
                         </head><body>${articleMarkupWithMediaLinks(content.ifBlank { "<p>No article content is available.</p>" }, post.url)}

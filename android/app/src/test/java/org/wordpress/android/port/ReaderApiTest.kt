@@ -389,6 +389,19 @@ class ReaderApiTest {
         assertEquals(post, ReaderPost.fromJson(post.toJson()))
     }
 
+    @Test
+    fun articleTagsCollapseAfterThreeAndKeepLinksForHiddenTags() {
+        val tags = (1..5).map { ReaderTag("tag-$it", "Tag $it") }
+        val post = checkNotNull(ReaderPost.fromJson(JSONObject(article))).copy(tags = tags)
+        val extras = ReaderArticleExtras(post, emptyList())
+        val footer = org.jsoup.Jsoup.parseBodyFragment(extras.html)
+        assertEquals(listOf("Tag 1", "Tag 2", "Tag 3"), footer.select("section > a").eachText())
+        assertEquals(listOf("Tag 4", "Tag 5"), footer.select("details:not([open]) > a").eachText())
+        assertEquals("+2", footer.select("summary .reader-tag-show").text())
+        assertEquals("Hide", footer.select("summary .reader-tag-hide").text())
+        assertEquals(tags.map(ReaderTag::slug), footer.select("a").map { extras.tags[it.attr("href")] })
+    }
+
     private fun respond(body: String) = server.enqueue(MockResponse().setBody(body))
 
     private val article = """{"ID":125073,"site_ID":70135762,"site_name":"Longreads",

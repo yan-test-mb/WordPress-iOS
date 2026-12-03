@@ -12,9 +12,19 @@ internal class ReaderArticleExtras(post: ReaderPost, related: List<ReaderRelated
     val html = Element("footer").apply {
         if (post.tags.isNotEmpty()) {
             val tagSection = appendElement("section").attr("aria-label", "Article tags")
+            val visibleCount = 3
+            val overflow = if (post.tags.size > visibleCount) {
+                Element("details").addClass("reader-tag-overflow").also {
+                    val summary = it.appendElement("summary").addClass("reader-tag")
+                    summary.appendElement("span").addClass("reader-tag-show").text("+${post.tags.size - visibleCount}")
+                    summary.appendElement("span").addClass("reader-tag-hide").text("Hide")
+                }
+            } else null
             post.tags.forEachIndexed { index, tag ->
-                tagSection.appendElement("a").addClass("reader-tag").attr("href", "${linkRoot}tags/$index").text(tag.title)
+                val container = if (index >= visibleCount) checkNotNull(overflow) else tagSection
+                container.appendElement("a").addClass("reader-tag").attr("href", "${linkRoot}tags/$index").text(tag.title)
             }
+            overflow?.let(tagSection::appendChild)
         }
         val links = related.mapIndexed { index, item -> index to item }
         for ((kind, items) in links.groupBy { it.second.kind }) {
