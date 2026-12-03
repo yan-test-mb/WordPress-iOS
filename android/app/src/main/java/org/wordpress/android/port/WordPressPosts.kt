@@ -26,6 +26,7 @@ class WordPressPosts private constructor(
     private val listStatus: String = "any",
 ) : Posts {
     val siteLabel: String get() = root.host
+    internal val siteRoot: String get() = root.toString()
     private var scheduledCursor: ScheduledCursor? = null
 
     override fun list(page: Int): PostPage {
@@ -202,11 +203,8 @@ class WordPressPosts private constructor(
 
         fun connect(site: String, username: String, password: String, client: OkHttpClient = OkHttpClient()): WordPressPosts {
             val url = requireSiteUrl(site)
-            require(username.isNotBlank() && ':' !in username) { "Enter a WordPress username without a colon." }
-            val token = password.filterNot(Char::isWhitespace)
-            require(token.isNotEmpty()) { "Enter a WordPress application password." }
-            val authorization = Credentials.basic(username.trim(), token, Charsets.UTF_8)
-            val noRedirects = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+            val authorization = authorization(username, password)
+            val noRedirects = noRedirects(client)
             val roots = candidateRoots(url)
             for ((index, root) in roots.withIndex()) {
                 val posts = WordPressPosts(root, authorization, noRedirects)
@@ -221,6 +219,23 @@ class WordPressPosts private constructor(
             }
             error("No WordPress REST root available.")
         }
+
+        internal fun restore(credentials: SelfHostedCredentials, client: OkHttpClient = OkHttpClient()): WordPressPosts =
+            WordPressPosts(
+                requireSiteUrl(credentials.siteRoot),
+                authorization(credentials.username, credentials.password),
+                noRedirects(client),
+            )
+
+        private fun authorization(username: String, password: String): String {
+            require(username.isNotBlank() && ':' !in username) { "Enter a WordPress username without a colon." }
+            val token = password.filterNot(Char::isWhitespace)
+            require(token.isNotEmpty()) { "Enter a WordPress application password." }
+            return Credentials.basic(username.trim(), token, Charsets.UTF_8)
+        }
+
+        private fun noRedirects(client: OkHttpClient): OkHttpClient =
+            client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
         private fun requireSiteUrl(site: String): HttpUrl {
             val input = site.trim()
