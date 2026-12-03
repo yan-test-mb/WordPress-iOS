@@ -1,5 +1,6 @@
 <resources>
     <string name="media_library">Media library</string>
+    <string name="media_restore_search">Restoring media library…</string>
     <string name="media_back_posts">Back to posts</string>
     <string name="media_back_library">Back to library</string>
     <string name="media_add">Add media</string>

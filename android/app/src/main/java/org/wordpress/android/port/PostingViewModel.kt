@@ -163,6 +163,8 @@ class PostingViewModel internal constructor(
     private var retryWhenIdle = false
     private var savedSelfHostedId: String? = null
     private var restoredConnections = false
+    internal var restoringMediaSearch by mutableStateOf(false)
+        private set
     private var activeWork: Job? = null
     private var customTypeDiscovery: Job? = null
     private var pendingSelfHostedPostDraft: SelfHostedPostDraftLocation? = null
@@ -238,14 +240,19 @@ class PostingViewModel internal constructor(
         restoredConnections = true
         val startupWork = activeWork
         val selectSelfHosted = startupWork == null && !state.isDemo
+        restoringMediaSearch = selectSelfHosted && mediaSearch != null && selfHostedSession.hasCredentials()
         pendingSelfHostedPostDraft = selfHostedPostDraft.takeIf { selectSelfHosted }
         pendingMediaDetail = mediaDetail
         viewModelScope.launch {
-            startupWork?.join()
-            if (selfHostedSession.hasCredentials()) {
-                restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft, mediaSearch, gateSite, statsGate)
-                activeWork?.join()
-                if (state.screen == Screen.SiteSettings) loadSiteSettings()
+            try {
+                startupWork?.join()
+                if (selfHostedSession.hasCredentials()) {
+                    restoreSelfHosted(selectSelfHosted, settingsSite, settingsDraft, mediaSearch, gateSite, statsGate)
+                    activeWork?.join()
+                    if (state.screen == Screen.SiteSettings) loadSiteSettings()
+                }
+            } finally {
+                restoringMediaSearch = false
             }
             restoreWordPressCom()
         }
