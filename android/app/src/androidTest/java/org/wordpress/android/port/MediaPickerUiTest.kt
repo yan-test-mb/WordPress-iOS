@@ -25,6 +25,11 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -106,6 +111,45 @@ class MediaPickerUiTest {
             file.delete()
             second.delete()
         }
+    }
+
+    @Test
+    fun cancellingAnActiveUploadAbortsItsCallAndContinuesTheQueue() {
+        val started = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val expectFirst = AtomicBoolean(true)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = if (request.method == "GET") "[]" else {
+                if (expectFirst.getAndSet(false)) {
+                    started.countDown()
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                    while (!chain.call().isCanceled() && System.nanoTime() < deadline) Thread.sleep(10)
+                    if (chain.call().isCanceled()) cancelled.countDown()
+                    throw IOException("Upload stopped")
+                }
+                """{"id":2,"title":{"raw":"Second upload"},"mime_type":"image/jpeg","media_details":{"file":"second.jpg"}}"""
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        val media = WordPressMedia(client, "test", false) { "https://example.com/$it".toHttpUrl() }
+        val library = MediaLibraryViewModel(compose.activity.lifecycleScope)
+        compose.runOnUiThread { library.open(media) }
+        compose.setContent { MediaLibraryScreen(library) {} }
+        compose.waitUntil(5_000) { !library.state.busy }
+        val uploads = listOf("first.jpg", "second.jpg").map { name ->
+            MediaUploadInput(name) { MediaUpload(name, "image/jpeg", { byteArrayOf(1).inputStream() }, size = 1) }
+        }
+        compose.runOnIdle { library.enqueueUploads(uploads) }
+        compose.waitUntil(5_000) { started.count == 0L }
+        compose.onNodeWithText("Uploading 2 items").performClick()
+        compose.onNodeWithText("Uploading media…").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitUntil(5_000) { cancelled.count == 0L && !library.state.busy }
+        compose.onNodeWithText("first.jpg").assertDoesNotExist()
+        compose.onNodeWithText("All uploaded").assertIsDisplayed()
+        assertEquals(listOf("second.jpg"), library.state.items.map { it.fileName })
     }
 
     @Test

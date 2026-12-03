@@ -54,7 +54,9 @@ internal class MediaLibraryViewModel(
     private var repository: MediaRepository? = null
     private var nextUploadId = 0L
     private val uploadInputs = mutableMapOf<Long, MediaUploadInput>()
-    private var read: MediaRead? = null
+    private var read: MediaRequest? = null
+    private var activeUpload: ActiveUpload? = null
+    private data class ActiveUpload(val id: Long, val input: MediaUploadInput, val request: MediaRequest = MediaRequest())
     var state by mutableStateOf(MediaLibraryState())
         private set
 
@@ -70,6 +72,11 @@ internal class MediaLibraryViewModel(
         read?.cancel()
         read = null
         repository = null
+        activeUpload?.let {
+            it.request.cancel()
+            uploadInputs.remove(it.id)
+        }
+        activeUpload = null
         uploadInputs.values.forEach { it.release?.invoke() }
         uploadInputs.clear()
         state = MediaLibraryState()
@@ -102,7 +109,7 @@ internal class MediaLibraryViewModel(
         if (state.busy || repository == null) return
         val query = state.query
         val kind = state.filter.takeIf { query.isEmpty() }
-        val pendingRead = MediaRead()
+        val pendingRead = MediaRequest()
         read = pendingRead
         work(
             pendingRead = pendingRead,
@@ -239,6 +246,13 @@ internal class MediaLibraryViewModel(
         state = state.copy(uploads = state.uploads.filterNot { it.id == id }, error = null)
     }
 
+    fun cancelUpload(id: Long) {
+        val upload = activeUpload?.takeIf { it.id == id } ?: return
+        upload.request.cancel()
+        uploadInputs.remove(id)
+        state = state.copy(uploads = state.uploads.filterNot { it.id == id })
+    }
+
     private fun updateUpload(id: Long, update: (MediaUploadRow) -> MediaUploadRow) {
         state = state.copy(uploads = state.uploads.map { if (it.id == id) update(it) else it })
     }
@@ -247,14 +261,17 @@ internal class MediaLibraryViewModel(
         if (state.busy) return
         val row = state.uploads.firstOrNull { it.status == MediaUploadStatus.Queued } ?: return
         val input = uploadInputs[row.id] ?: return
+        val pendingUpload = ActiveUpload(row.id, input)
+        activeUpload = pendingUpload
         updateUpload(row.id) { it.copy(status = MediaUploadStatus.Uploading) }
         work(
-            uploading = true,
+            pendingUpload = pendingUpload,
             action = {
+                pendingUpload.request.ensureActive()
                 val file = input.load()
                 scope.launch { updateUpload(row.id) { it.copy(name = file.fileName) } }
                 var lastPercent = -1
-                upload(file.copy(onProgress = { bytes ->
+                upload(file.copy(request = pendingUpload.request, onProgress = { bytes ->
                     if (file.size > 0) {
                         val percent = (100 * bytes.toDouble() / file.size).toInt().coerceIn(0, 100)
                         if (percent != lastPercent) {
@@ -288,21 +305,22 @@ internal class MediaLibraryViewModel(
     }
 
     private fun <T> work(
-        uploading: Boolean = false,
         refreshing: Boolean = false,
-        pendingRead: MediaRead? = null,
+        pendingRead: MediaRequest? = null,
+        pendingUpload: ActiveUpload? = null,
         action: MediaRepository.() -> T,
         onSuccess: (T) -> Unit,
         onFailure: ((String) -> Unit)? = null,
     ) {
         val active = repository ?: return
-        fun isCurrent() = repository === active && read === pendingRead
+        fun isCurrent() = repository === active && read === pendingRead && activeUpload === pendingUpload
+        val uploading = pendingUpload != null
         if (state.busy) return
         state = state.copy(busy = true, uploading = uploading, refreshing = refreshing, error = null, uploaded = null)
         scope.launch {
             try {
                 val result = withContext(io) { active.action() }
-                if (isCurrent()) onSuccess(result)
+                if (isCurrent() && pendingUpload?.request?.cancelled != true) onSuccess(result)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -318,13 +336,15 @@ internal class MediaLibraryViewModel(
                     is SecurityException -> "Couldn't read the selected file."
                     else -> "Something went wrong. Try again."
                 }
-                if (isCurrent()) {
+                if (isCurrent() && pendingUpload?.request?.cancelled != true) {
                     state = state.copy(error = message)
                     onFailure?.invoke(message)
                 }
             } finally {
+                if (pendingUpload?.request?.cancelled == true) pendingUpload.input.release?.invoke()
                 if (isCurrent()) {
                     read = null
+                    activeUpload = null
                     state = state.copy(busy = false, uploading = false, refreshing = false)
                     startNextUpload()
                 }

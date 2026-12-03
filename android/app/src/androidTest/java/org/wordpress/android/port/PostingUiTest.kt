@@ -357,6 +357,7 @@ class PostingUiTest {
         click("Media library")
         waitFor("Site photos")
         click("Site photos")
+        click("Details")
         val title = field("Title")
         val caption = field("Caption")
         val alt = field("Alt text")
@@ -393,6 +394,7 @@ class PostingUiTest {
         click("Back to library")
         waitFor("Media library")
         click("Site image")
+        click("Details")
         title.assertTextContains("Site image")
         caption.assertTextContains("Site media notes")
         alt.assertTextContains("Site logo")
@@ -403,6 +405,7 @@ class PostingUiTest {
         click("Discard")
         waitFor("Media library")
         click("Site image")
+        click("Details")
         caption.assertTextContains("Site media notes")
         node("Save").assertIsNotEnabled()
     }
@@ -495,6 +498,7 @@ class PostingUiTest {
             waitFor("Uploaded $title")
             compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(title))
             node(title).assertIsDisplayed().performClick()
+            click("Details")
             node("Back to library").assertIsDisplayed()
         }
     }

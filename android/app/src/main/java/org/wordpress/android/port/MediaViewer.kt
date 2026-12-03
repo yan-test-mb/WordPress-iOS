@@ -45,6 +45,7 @@ internal fun MediaViewer(
     selected: MediaItem,
     authorization: (HttpUrl) -> String?,
     onClose: () -> Unit,
+    onDetails: ((MediaItem) -> Unit)? = null,
 ) {
     val pages = items.filter { it.kind == MediaKind.Image || it.kind == MediaKind.Video }.ifEmpty { listOf(selected) }
     val pager = rememberPagerState(initialPage = pages.indexOfFirst { it.id == selected.id }.coerceAtLeast(0)) { pages.size }
@@ -57,6 +58,11 @@ internal fun MediaViewer(
             ) {
                 TextButton(onClick = onClose) { Text(stringResource(R.string.media_viewer_close)) }
                 Text(stringResource(R.string.media_viewer_position, pager.currentPage + 1, pages.size))
+                if (onDetails != null) {
+                    TextButton(onClick = { onDetails(pages[pager.currentPage]) }) {
+                        Text(stringResource(R.string.media_viewer_details))
+                    }
+                }
             }
             Text(pages[pager.currentPage].label, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
             HorizontalPager(state = pager, key = { pages[it].id }, modifier = Modifier.fillMaxSize()) { index ->

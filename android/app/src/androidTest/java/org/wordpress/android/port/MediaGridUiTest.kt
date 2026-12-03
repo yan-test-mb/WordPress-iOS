@@ -1,21 +1,30 @@
 package org.wordpress.android.port
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -60,6 +69,93 @@ class MediaGridUiTest {
     }
 
     private fun image(name: String) = MediaUpload(name, "image/jpeg", { byteArrayOf(1).inputStream() })
+
+    @Test
+    fun videoWithoutPosterUsesAnActualFrame() {
+        withFixture("media-frame.mp4", write = { file ->
+            InstrumentationRegistry.getInstrumentation().context.assets.open("media-frame.mp4").use { input ->
+                file.outputStream().use { input.copyTo(it) }
+            }
+        }) { uri ->
+            val video = MediaItem(1, MediaMetadata("Seed video"), "seed.mp4", "video/mp4", sourceUrl = uri, thumbnail = uri)
+            showFixture { listOf(video) }
+            compose.onNodeWithText("Seed video").assertIsDisplayed()
+            waitForPreview("Videos")
+        }
+    }
+
+    @Test
+    fun originalImageKeepsRenderingWhenALaterFilterReturnsAnInvalidThumbnail() {
+        withImage { uri ->
+            val photo = MediaItem(1, MediaMetadata("Seed image"), "seed.jpg", "image/jpeg", sourceUrl = uri, thumbnail = uri)
+            showFixture { kind ->
+                when (kind) {
+                    MediaKind.Video -> emptyList()
+                    MediaKind.Image -> listOf(photo.copy(thumbnail = "${uri}-missing"))
+                    else -> listOf(photo)
+                }
+            }
+            waitForPreview("Images")
+            compose.onNodeWithText("Filter: All").performClick()
+            compose.onNodeWithText("Videos").performClick()
+            compose.onNodeWithText("No media matches this filter.").assertIsDisplayed()
+            compose.onNodeWithText("Filter: Videos").performClick()
+            compose.onNodeWithText("Images").performClick()
+            compose.onNodeWithText("Seed image").assertIsDisplayed()
+            waitForPreview("Images")
+        }
+    }
+
+    @Test
+    fun originalAspectToggleResizesLandscapeTilesAndCanRestoreSquares() {
+        withImage { uri ->
+            val photo = MediaItem(
+                1, MediaMetadata("Seed image"), "seed.jpg", "image/jpeg",
+                sourceUrl = uri, thumbnail = uri, width = 160, height = 80,
+            )
+            showFixture { listOf(photo) }
+            val tile = compose.onNodeWithText("Seed image")
+            fun tileHeight() = tile.getUnclippedBoundsInRoot().run { bottom - top }
+            val squareHeight = tileHeight()
+            compose.onNodeWithText("Original aspect").performClick()
+            assertTrue(tileHeight() < squareHeight)
+            compose.onNodeWithText("Square grid").performClick()
+            assertEquals(squareHeight, tileHeight())
+        }
+    }
+
+    private fun showFixture(items: (MediaKind?) -> List<MediaItem>) {
+        val media = object : MediaRepository by DemoMedia() {
+            override fun list(offset: Int, kind: MediaKind?) = MediaPage(items(kind))
+        }
+        val library = MediaLibraryViewModel(compose.activity.lifecycleScope)
+        compose.runOnUiThread { library.open(media) }
+        compose.setContent { MediaLibraryScreen(library) {} }
+        compose.waitUntil(5_000) { !library.state.busy && library.state.items.isNotEmpty() }
+    }
+
+    private fun waitForPreview(placeholder: String) {
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(placeholder).fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun withImage(test: (String) -> Unit) = withFixture("image.jpg", write = { file ->
+        val bitmap = Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.RED)
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+    }, test = test)
+
+    private fun withFixture(name: String, write: (File) -> Unit, test: (String) -> Unit) {
+        val activity = compose.activity
+        val directory = File(activity.cacheDir, "media-capture").apply { mkdirs() }
+        val file = File.createTempFile("fixture-", "-$name", directory)
+        try {
+            write(file)
+            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.media-capture", file)
+            test(uri.toString())
+        } finally {
+            file.delete()
+        }
+    }
 
     @Test
     fun backLeavesTheGridDuringASlowSearch() {

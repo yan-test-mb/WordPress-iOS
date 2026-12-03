@@ -346,9 +346,9 @@ internal fun EditorImagePreview(
 
 @Composable
 private fun MediaItemThumbnail(item: MediaItem, modifier: Modifier = Modifier) {
-    val resolver = LocalContext.current.contentResolver
-    val bitmap by produceState<Bitmap?>(null, item.id, item.thumbnail) {
-        value = withContext(Dispatchers.IO) { MediaThumbnails.load(resolver, item) }
+    val context = LocalContext.current
+    val bitmap by produceState<Bitmap?>(null, item.id, item.thumbnail, item.sourceUrl) {
+        value = withContext(Dispatchers.IO) { MediaThumbnails.load(context, item, fullSize = false) }
     }
     Surface(
         modifier = modifier,
