@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -77,6 +78,23 @@ class PostingUiTest {
 
         compose.activityRule.scenario.recreate()
         node("Connect").assertIsNotEnabled()
+    }
+
+    @Test
+    fun openingTagsClearsTheLikedGateAndClosingTagsSelectsDiscover() {
+        click("Reader")
+        click("Liked")
+        val signIn = "Sign in to WordPress.com to use this feature."
+        node(signIn).assertIsDisplayed()
+
+        click("Tags")
+        node("Tags").assertIsSelected()
+        node(signIn).assertDoesNotExist()
+        node("Enter a tag to browse articles.").assertIsDisplayed()
+
+        click("Tags")
+        node("Discover").assertIsSelected()
+        node("Enter a tag to browse articles.").assertDoesNotExist()
     }
 
     @Test

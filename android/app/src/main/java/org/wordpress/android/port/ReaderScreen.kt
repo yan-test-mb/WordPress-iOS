@@ -77,7 +77,9 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
-            if (state.article == null && (state.feed != ReaderFeed.Saved || state.signedIn)) {
+            if (state.article == null && state.feed != ReaderFeed.TagPicker &&
+                (state.feed != ReaderFeed.Saved || state.signedIn)
+            ) {
                 TextButton({ reader.load() }, enabled = !state.loading) { Text("Refresh") }
             }
         }
@@ -99,6 +101,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
                                     else "No saved articles. Save an article to read it on this device."
                                 ReaderFeed.Liked -> "You haven’t liked any articles yet."
                                 ReaderFeed.Following -> "No articles from followed sites yet."
+                                ReaderFeed.TagPicker -> "Enter a tag to browse articles."
                                 else -> "No articles found."
                             },
                             Modifier.padding(16.dp),
@@ -122,7 +125,7 @@ internal fun ReaderScreen(reader: ReaderViewModel, close: () -> Unit, accessToke
 
 @Composable
 private fun ReaderFeedPicker(feed: ReaderFeed, select: (ReaderFeed) -> Unit) {
-    var showTags by rememberSaveable { mutableStateOf(feed is ReaderFeed.Tag) }
+    val showTags = feed == ReaderFeed.TagPicker || feed is ReaderFeed.Tag
     var tag by rememberSaveable { mutableStateOf((feed as? ReaderFeed.Tag)?.slug.orEmpty()) }
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
@@ -132,9 +135,9 @@ private fun ReaderFeedPicker(feed: ReaderFeed, select: (ReaderFeed) -> Unit) {
             "Discover" to ReaderFeed.Discover, "Following" to ReaderFeed.Following,
             "Liked" to ReaderFeed.Liked, "Saved" to ReaderFeed.Saved,
         )) {
-            FilterChip(!showTags && feed == stream, { showTags = false; select(stream) }, { Text(label) })
+            FilterChip(feed == stream, { select(stream) }, { Text(label) })
         }
-        FilterChip(showTags, { showTags = !showTags }, { Text("Tags") })
+        FilterChip(showTags, { select(if (showTags) ReaderFeed.Discover else ReaderFeed.TagPicker) }, { Text("Tags") })
     }
     if (showTags) {
         Row(

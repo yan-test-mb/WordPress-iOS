@@ -67,7 +67,10 @@ internal class ReaderViewModel(application: Application) : AndroidViewModel(appl
 
     fun select(feed: ReaderFeed) {
         articleJob?.cancel()
-        state = state.copy(feed = feed, posts = emptyList(), next = null, article = null, loadingArticle = false)
+        state = state.copy(
+            feed = feed, posts = emptyList(), next = null, article = null,
+            error = null, articleError = null, loadingArticle = false,
+        )
         load()
     }
 
@@ -75,6 +78,10 @@ internal class ReaderViewModel(application: Application) : AndroidViewModel(appl
         if (more && (state.next == null || state.loading)) return
         feedJob?.cancel()
         val feed = state.feed
+        if (feed == ReaderFeed.TagPicker) {
+            state = state.copy(loading = false)
+            return
+        }
         if (feed == ReaderFeed.Saved && token == null) {
             state = state.copy(posts = saved, next = null, loading = false, error = null)
             return

@@ -18,6 +18,7 @@ internal sealed interface ReaderFeed {
     data object Following : ReaderFeed
     data object Liked : ReaderFeed
     data object Saved : ReaderFeed
+    data object TagPicker : ReaderFeed
     data class Tag(val slug: String) : ReaderFeed
 
     val requiresAccount: Boolean get() = this == Following || this == Liked || this == Saved
@@ -162,6 +163,7 @@ internal class ReaderApi(
             ReaderFeed.Liked -> "rest/v1.2/read/liked" to null
             is ReaderFeed.Tag -> "rest/v1.2/read/tags" to feed.slug
             ReaderFeed.Saved -> "rest/v1.2/read/saved" to null
+            ReaderFeed.TagPicker -> error("No tag selected.")
         }
         val url = root.newBuilder().addPathSegments(path).apply {
             if (tag != null) addPathSegment(tag).addPathSegment("posts")
