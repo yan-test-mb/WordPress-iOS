@@ -21,16 +21,7 @@ internal fun postEditDraftSaver(postId: Long?) = listSaver<PostEditDraft, Any>(
             it.confirmDiscard,
             it.confirmPublish,
             it.codeMode,
-            it.settings.status,
-            it.settings.scheduledDateGmt,
-            it.settings.excerpt,
-            it.settings.slug,
-            it.settings.sticky,
-            it.settings.format,
-            it.settings.allowComments,
-            it.settings.allowPings,
-            it.settings.password,
-        )
+        ) + it.settings.savedFields()
     },
     restore = {
         if (it[0] == postId?.toString().orEmpty()) {
@@ -40,20 +31,30 @@ internal fun postEditDraftSaver(postId: Long?) = listSaver<PostEditDraft, Any>(
                 confirmDiscard = it[3] as Boolean,
                 confirmPublish = it[4] as Boolean,
                 codeMode = it.getOrNull(5) as? Boolean ?: false,
-                settings = PostSettingsDraft(
-                    status = it.getOrNull(6) as? String ?: "draft",
-                    scheduledDateGmt = it.getOrNull(7) as? String ?: "",
-                    excerpt = it.getOrNull(8) as? String ?: "",
-                    slug = it.getOrNull(9) as? String ?: "",
-                    sticky = it.getOrNull(10) as? Boolean ?: false,
-                    format = it.getOrNull(11) as? String ?: "standard",
-                    allowComments = it.getOrNull(12) as? Boolean ?: true,
-                    allowPings = it.getOrNull(13) as? Boolean ?: true,
-                    password = it.getOrNull(14) as? String ?: "",
-                ),
+                settings = restoreSettings(it.drop(6)),
             )
         } else {
             null
         }
     },
+)
+
+internal val postSettingsDraftSaver = listSaver<PostSettingsDraft, Any>(
+    save = { it.savedFields() },
+    restore = ::restoreSettings,
+)
+
+private fun PostSettingsDraft.savedFields(): List<Any> =
+    listOf(status, scheduledDateGmt, excerpt, slug, sticky, format, allowComments, allowPings, password)
+
+private fun restoreSettings(fields: List<Any>) = PostSettingsDraft(
+    status = fields.getOrNull(0) as? String ?: "draft",
+    scheduledDateGmt = fields.getOrNull(1) as? String ?: "",
+    excerpt = fields.getOrNull(2) as? String ?: "",
+    slug = fields.getOrNull(3) as? String ?: "",
+    sticky = fields.getOrNull(4) as? Boolean ?: false,
+    format = fields.getOrNull(5) as? String ?: "standard",
+    allowComments = fields.getOrNull(6) as? Boolean ?: true,
+    allowPings = fields.getOrNull(7) as? Boolean ?: true,
+    password = fields.getOrNull(8) as? String ?: "",
 )

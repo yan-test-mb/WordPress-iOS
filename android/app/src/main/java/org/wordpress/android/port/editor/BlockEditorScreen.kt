@@ -79,7 +79,7 @@ internal fun BlockEditorScreen(
 
     var showMoreMenu by remember { mutableStateOf(false) }
     var showInserter by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
+    var showSettings by rememberSaveable(post?.id) { mutableStateOf(false) }
     var showPreview by remember { mutableStateOf(false) }
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }

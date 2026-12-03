@@ -23,7 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import org.wordpress.android.port.postSettingsDraftSaver
 
 @Composable
 internal fun PostSettingsDialog(
@@ -39,7 +40,7 @@ internal fun PostSettingsDialog(
     onApply: (PostSettingsDraft) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var draft by remember(initial) { mutableStateOf(initial) }
+    var draft by rememberSaveable(initial, stateSaver = postSettingsDraftSaver) { mutableStateOf(initial) }
     val validationError = draft.validate()
 
     AlertDialog(
