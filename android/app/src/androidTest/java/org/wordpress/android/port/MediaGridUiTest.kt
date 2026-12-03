@@ -2,7 +2,13 @@ package org.wordpress.android.port
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
+import android.os.FileObserver
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -13,11 +19,15 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -86,6 +96,33 @@ class MediaGridUiTest {
     private fun image(name: String) = MediaUpload(name, "image/jpeg", { byteArrayOf(1).inputStream() })
 
     @Test
+    fun searchDoesNotOverlapAddMediaWhenScrollingAtLargeText() {
+        val library = MediaLibraryViewModel(compose.activity.lifecycleScope)
+        val media = DemoMedia().apply { repeat(12) { upload(image("photo-$it.jpg")) } }
+        compose.runOnUiThread { library.open(media) }
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f),
+                LocalLayoutDirection provides LayoutDirection.Rtl,
+            ) {
+                MediaLibraryScreen(library) {}
+            }
+        }
+        compose.waitUntil(5_000) { !library.state.busy && library.state.items.isNotEmpty() }
+        val search = compose.onNode(hasSetTextAction() and hasText("Search media"))
+        val addMedia = compose.onNodeWithText("Add media")
+        val grid = compose.onNode(hasScrollToIndexAction())
+        val searchBounds = search.getUnclippedBoundsInRoot()
+        grid.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 35f) }
+        compose.waitForIdle()
+
+        capturePostRegressionScreenshot("round4-layout")
+        search.assertIsDisplayed()
+        assertEquals(searchBounds, search.getUnclippedBoundsInRoot())
+        assertTrue(searchBounds.top >= addMedia.getUnclippedBoundsInRoot().bottom)
+    }
+
+    @Test
     fun closingAnImageViewerRestoresTheGridScrollPosition() {
         val photos = List(24) { index ->
             MediaItem(index.toLong(), MediaMetadata("Photo $index"), "photo-$index.jpg", "image/jpeg")
@@ -114,6 +151,40 @@ class MediaGridUiTest {
             showFixture { listOf(video) }
             compose.onNodeWithText("Seed video").assertIsDisplayed()
             waitForPreview("Videos")
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun aVisibleImageRetriesItsThumbnailAfterATransientReadFailure() {
+        withImage { validImageUri ->
+            val activity = compose.activity
+            val directory = File(activity.cacheDir, "media-capture")
+            val preview = File.createTempFile("preview-", ".jpg", directory)
+            val read = CountDownLatch(1)
+            val observer = object : FileObserver(preview, CLOSE_NOWRITE) {
+                override fun onEvent(event: Int, path: String?) {
+                    read.countDown()
+                }
+            }
+            try {
+                observer.startWatching()
+                val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.media-capture", preview)
+                val photo = MediaItem(1, MediaMetadata("Gallery JPEG"), "gallery.jpg", "image/jpeg", thumbnail = uri.toString())
+                showFixture { listOf(photo) }
+                assertTrue("The initial thumbnail read did not complete", read.await(5, TimeUnit.SECONDS))
+                compose.onNodeWithText("Images").assertIsDisplayed()
+                capturePostRegressionScreenshot("round4-thumbnail-placeholder")
+                checkNotNull(activity.contentResolver.openInputStream(Uri.parse(validImageUri))).use { input ->
+                    preview.outputStream().use { input.copyTo(it) }
+                }
+                waitForPreview("Images")
+                compose.onNodeWithText("Gallery JPEG").assertIsDisplayed()
+                capturePostRegressionScreenshot("round4-thumbnail-recovered")
+            } finally {
+                observer.stopWatching()
+                preview.delete()
+            }
         }
     }
 

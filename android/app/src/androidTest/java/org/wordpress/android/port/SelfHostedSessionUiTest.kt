@@ -247,7 +247,17 @@ class SelfHostedSessionUiTest {
     @Test
     @SdkSuppress(minSdkVersion = 29)
     fun restoringWithoutAViewModelReopensMediaWithItsSearch() {
-        withRestoredSession(customPostTransport()) { scenario ->
+        val holdRestore = AtomicBoolean(false)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val transport = customPostTransport(postRequest = { _, _ ->
+            if (holdRestore.compareAndSet(true, false)) {
+                started.countDown()
+                check(release.await(15, TimeUnit.SECONDS))
+            }
+            "[]"
+        })
+        withRestoredSession(transport) { scenario ->
             waitFor("My Site")
             compose.onNodeWithText("Posts").performClick()
             waitFor("Media library")
@@ -256,11 +266,21 @@ class SelfHostedSessionUiTest {
             compose.onNode(hasText("Search media") and hasSetTextAction()).performTextReplacement("portrait")
             waitFor("No Results for “portrait”")
 
-            scenario.onActivity { it.viewModelStore.clear() }
-            scenario.recreate()
+            holdRestore.set(true)
+            try {
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                capturePostRegressionScreenshot("round4-restore")
+                compose.onNodeWithText("Connect your site").assertDoesNotExist()
+                compose.onNodeWithText("Restoring media library…").assertIsDisplayed()
+            } finally {
+                release.countDown()
+            }
 
             waitFor("No Results for “portrait”")
             compose.onNode(hasText("portrait") and hasSetTextAction()).assertExists()
+            capturePostRegressionScreenshot("round4-restored-search")
         }
     }
 

@@ -49,6 +49,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -313,7 +314,8 @@ internal fun WordPressApp(
     LaunchedEffect(savedReblogId) {
         if (savedReblogId != null && reblogDraft?.id == savedReblogId) reblogDraft = null
     }
-    SideEffect { onConnectVisibilityChanged(state.screen == Screen.Connect && !showReader) }
+    val restoringMediaSearch = posting.restoringMediaSearch
+    SideEffect { onConnectVisibilityChanged(state.screen == Screen.Connect && !showReader && !restoringMediaSearch) }
     val connectionForm = if (state.screen == Screen.Connect) {
         key(state.connectionId) { rememberSaveable(saver = connectionFormSaver) { ConnectionForm() } }
     } else null
@@ -384,6 +386,17 @@ internal fun WordPressApp(
                 modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
                 contentAlignment = Alignment.TopCenter,
             ) {
+                if (restoringMediaSearch) {
+                    Column(
+                        Modifier.align(Alignment.Center).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        CircularProgressIndicator()
+                        Text(stringResource(R.string.media_restore_search))
+                    }
+                    return@Box
+                }
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxSize()) {
                     if (showReader) {
                         val draft = reblogDraft?.takeUnless { it.id == savedReblogId }
