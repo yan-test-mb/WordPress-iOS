@@ -3,6 +3,7 @@ package org.wordpress.android.port
 import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -69,7 +71,7 @@ private fun ZoomableImage(item: MediaItem) {
     var pan by remember { mutableStateOf(Offset.Zero) }
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val transform = rememberTransformableState { zoomChange, panChange, _ ->
-            val nextZoom = (zoom * zoomChange).coerceIn(1f, 5f)
+            val nextZoom = (zoom * zoomChange).coerceIn(1f, 3f)
             val maxX = constraints.maxWidth * (nextZoom - 1) / 2
             val maxY = constraints.maxHeight * (nextZoom - 1) / 2
             pan = Offset((pan.x + panChange.x).coerceIn(-maxX, maxX), (pan.y + panChange.y).coerceIn(-maxY, maxY))
@@ -77,7 +79,17 @@ private fun ZoomableImage(item: MediaItem) {
         }
         MediaPreview(
             item,
-            Modifier.fillMaxSize().transformable(transform, canPan = { zoom > 1f }).graphicsLayer {
+            Modifier.fillMaxSize().pointerInput(item.id) {
+                detectTapGestures(onDoubleTap = { point ->
+                    if (zoom > 1f) {
+                        zoom = 1f
+                        pan = Offset.Zero
+                    } else {
+                        zoom = 3f
+                        pan = Offset(size.width / 2f - point.x, size.height / 2f - point.y) * 2f
+                    }
+                })
+            }.transformable(transform, canPan = { zoom > 1f }).graphicsLayer {
                 scaleX = zoom
                 scaleY = zoom
                 translationX = pan.x

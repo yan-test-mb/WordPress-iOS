@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import android.content.ClipData
 import android.content.ContentResolver
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -82,6 +83,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
     var description by rememberSaveable(selected?.id, saved?.description) { mutableStateOf(saved?.description.orEmpty()) }
     var confirmDiscard by rememberSaveable(selected?.id) { mutableStateOf(false) }
     var viewing by rememberSaveable(selected?.id) { mutableStateOf(false) }
+    var confirmDelete by rememberSaveable(selected?.id) { mutableStateOf(false) }
     val draft = MediaMetadata(title, caption, altText, description)
     val back = {
         if (!state.busy) {
@@ -134,6 +136,18 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                 ) {
                     Text(stringResource(R.string.media_add))
                 }
+            } else {
+                val context = LocalContext.current
+                TextButton(onClick = { confirmDelete = true }, enabled = !state.busy) {
+                    Text(stringResource(R.string.media_delete), color = MaterialTheme.colorScheme.error)
+                }
+                val url = selected.sourceUrl
+                TextButton(onClick = {
+                    val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url)
+                    context.startActivity(Intent.createChooser(intent, null))
+                }, enabled = !state.busy && !url.isNullOrBlank()) {
+                    Text(stringResource(R.string.media_detail_share))
+                }
             }
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -158,10 +172,25 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                     onDescriptionChange = { description = it },
                     onOpenViewer = { viewing = true },
                     onSave = library::save,
-                    onDelete = library::delete,
                 )
             }
         }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(stringResource(R.string.media_delete_title)) },
+            text = { Text(stringResource(R.string.media_delete_confirmation)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    library.delete()
+                }) { Text(stringResource(R.string.media_delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.media_cancel)) }
+            },
+        )
     }
     if (confirmDiscard) {
         AlertDialog(
@@ -279,9 +308,7 @@ private fun MediaDetails(
     onDescriptionChange: (String) -> Unit,
     onOpenViewer: () -> Unit,
     onSave: (MediaMetadata) -> Unit,
-    onDelete: () -> Unit,
 ) {
-    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var copied by rememberSaveable(item.sourceUrl) { mutableStateOf(false) }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -303,29 +330,6 @@ private fun MediaDetails(
         if (item.kind == MediaKind.Image || item.kind == MediaKind.Video) {
             TextButton(onClick = onOpenViewer, enabled = !busy) { Text(openViewer) }
         }
-        val metadata = listOfNotNull(
-            item.fileName.takeIf(String::isNotBlank),
-            item.mimeType.takeIf(String::isNotBlank),
-            if (item.width != null && item.height != null) {
-                stringResource(R.string.media_dimensions, item.width, item.height)
-            } else null,
-            item.uploadedAt?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)),
-        )
-        if (metadata.isNotEmpty()) {
-            Text(metadata.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        item.sizeBytes?.let {
-            Text(stringResource(R.string.media_file_size, Formatter.formatShortFileSize(context, it)))
-        }
-        item.sourceUrl?.let { url ->
-            Text(url)
-            TextButton(onClick = {
-                scope.launch {
-                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(item.fileName, url)))
-                    copied = true
-                }
-            }) { Text(stringResource(if (copied) R.string.media_url_copied else R.string.media_copy_url)) }
-        }
         OutlinedTextField(
             draft.title, onTitleChange, Modifier.fillMaxWidth(),
             enabled = !busy, singleLine = true, label = { Text(stringResource(R.string.media_title)) },
@@ -334,42 +338,43 @@ private fun MediaDetails(
             draft.caption, onCaptionChange, Modifier.fillMaxWidth(),
             enabled = !busy, label = { Text(stringResource(R.string.media_caption)) },
         )
+        OutlinedTextField(
+            draft.description, onDescriptionChange, Modifier.fillMaxWidth(),
+            enabled = !busy, label = { Text(stringResource(R.string.media_description)) },
+        )
         if (item.kind == MediaKind.Image) {
             OutlinedTextField(
                 draft.altText, onAltTextChange, Modifier.fillMaxWidth(),
                 enabled = !busy, label = { Text(stringResource(R.string.media_alt_text)) },
             )
         }
-        OutlinedTextField(
-            draft.description, onDescriptionChange, Modifier.fillMaxWidth(),
-            enabled = !busy, label = { Text(stringResource(R.string.media_description)) },
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = { confirmDelete = true }, enabled = !busy) {
-                Text(stringResource(R.string.media_delete), color = MaterialTheme.colorScheme.error)
-            }
-            Button(onClick = { onSave(draft) }, enabled = !busy && draft != item.metadata) {
-                Text(stringResource(R.string.media_save))
+        item.sourceUrl?.let { url ->
+            val copyLabel = stringResource(R.string.media_copy_url)
+            Column(Modifier.fillMaxWidth().clickable(onClickLabel = copyLabel) {
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(item.fileName, url)))
+                    copied = true
+                }
+            }) {
+                Text(stringResource(if (copied) R.string.media_url_copied else R.string.media_detail_url))
+                Text(url, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-    }
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(stringResource(R.string.media_delete_title)) },
-            text = { Text(stringResource(R.string.media_delete_confirmation)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    onDelete()
-                }) {
-                    Text(stringResource(R.string.media_delete), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.media_cancel)) }
-            },
-        )
+        Text(stringResource(R.string.media_detail_name, item.fileName))
+        val fileType = item.fileName.substringAfterLast('.', "").uppercase().ifBlank { item.mimeType }
+        Text(stringResource(R.string.media_detail_type, fileType))
+        item.sizeBytes?.let {
+            Text(stringResource(R.string.media_file_size, Formatter.formatShortFileSize(context, it)))
+        }
+        if (item.kind == MediaKind.Image || item.kind == MediaKind.Video) {
+            Text(stringResource(R.string.media_dimensions, item.width ?: 0, item.height ?: 0))
+        }
+        item.uploadedAt?.let {
+            Text(stringResource(R.string.media_detail_uploaded, it.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))))
+        }
+        Button(onClick = { onSave(draft) }, enabled = !busy && draft != item.metadata) {
+            Text(stringResource(R.string.media_save))
+        }
     }
 }
 
