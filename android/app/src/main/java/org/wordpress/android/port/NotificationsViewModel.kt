@@ -117,6 +117,10 @@ internal class NotificationsViewModel : ViewModel() {
         }
     }
 
+    fun clearReplyConfirmation() {
+        if (state.replySent) state = state.copy(replySent = false)
+    }
+
     private fun replace(note: InboxNotification) {
         state = state.copy(notes = state.notes.map { if (it.id == note.id) note else it })
     }

@@ -158,7 +158,12 @@ private fun NotificationDetail(note: InboxNotification, state: NotificationsStat
             }
             if (comment.canReply) {
                 OutlinedTextField(
-                    draft, { draft = it }, Modifier.fillMaxWidth(),
+                    draft,
+                    {
+                        if (it != draft) viewModel.clearReplyConfirmation()
+                        draft = it
+                    },
+                    Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.notifications_reply_label)) },
                     enabled = !state.busy, minLines = 2,
                 )
