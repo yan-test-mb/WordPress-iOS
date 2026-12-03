@@ -69,9 +69,7 @@ class PostPreviewUiTest {
         compose.onNodeWithText("New post").performClick()
         field("Title").performTextReplacement("Editor preview")
         field("Content").performTextReplacement(SAMPLE)
-        compose.onNodeWithText("More").performTouchInput { click() }
-        waitFor("Preview")
-        compose.onNodeWithText("Preview").performClick()
+        openPreview()
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Mobile preview").fetchSemanticsNodes().isNotEmpty() }
 
         val preview = hasTestTag("editorPreview")
@@ -98,10 +96,7 @@ class PostPreviewUiTest {
         waitFor("More")
         assertTrue(compose.onAllNodesWithContentDescription("Desktop preview").fetchSemanticsNodes().isEmpty())
 
-        hideKeyboard()
-        compose.onNodeWithText("More").performTouchInput { click() }
-        waitFor("Preview")
-        compose.onNodeWithText("Preview").performClick()
+        openPreview()
         waitForDescription("Mobile preview")
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
         compose.waitUntil(5_000) {
@@ -110,6 +105,13 @@ class PostPreviewUiTest {
         compose.waitForIdle()
         assertTrue(compose.onAllNodesWithText("Discard unsaved changes?").fetchSemanticsNodes().isEmpty())
         compose.onNode(hasSetTextAction() and hasText("Editor preview")).assertIsDisplayed()
+    }
+
+    private fun openPreview() {
+        hideKeyboard()
+        compose.onNodeWithText("More").performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        waitFor("Preview")
+        compose.onNodeWithText("Preview").performClick()
     }
 
     private fun waitForDescription(description: String) {
@@ -142,12 +144,10 @@ class PostPreviewUiTest {
         field("Content").performTextReplacement(
             """<!-- wp:quote --><blockquote class="wp-block-quote"><p>Look:</p><img src="https://s.w.org/style/images/about/WordPress-logotype-wmark.png" alt="Quoted image"/></blockquote><!-- /wp:quote -->""",
         )
-        compose.onNodeWithText("More").performTouchInput { click() }
-        waitFor("Preview")
-        compose.onNodeWithText("Preview").performClick()
+        openPreview()
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Mobile preview").fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasText("Look:") and hasAnyAncestor(hasTestTag("editorPreview"))).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Quoted image").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Quoted image").assertIsDisplayed()
     }
 
     private fun assertRichContent(scope: SemanticsMatcher? = null) {
