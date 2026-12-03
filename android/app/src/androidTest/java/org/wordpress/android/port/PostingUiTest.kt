@@ -28,10 +28,12 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -52,6 +54,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.swipeDown
 import org.json.JSONArray
@@ -624,6 +627,58 @@ class PostingUiTest {
         click("Draft · Public")
         field("Excerpt").performScrollTo()
         compose.onNode(hasSetTextAction() and hasText("Unapplied excerpt")).assertDoesNotExist()
+    }
+
+    @Test
+    fun scheduleTimeCanBeEditedInLandscapeOnANarrowScreenWithLargeText() {
+        val previousConfig = Configuration(compose.activity.resources.configuration)
+        val previousSize = device.executeShellCommand("wm size").lineSequence()
+            .firstOrNull { it.startsWith("Override size: ") }
+            ?.substringAfter(": ") ?: "reset"
+        val previousFontScale = device.executeShellCommand("settings get system font_scale").trim()
+        val previousOrientation = device.executeShellCommand("wm user-rotation").trim()
+        try {
+            openDemo()
+            click("New post")
+            click("Draft · Public")
+            node("Tomorrow 09:00").performScrollTo().performClick()
+            node("Choose date and time").performScrollTo().performClick()
+            click("Next")
+            waitFor("Select time")
+
+            device.executeShellCommand("wm user-rotation lock 1")
+            device.executeShellCommand("wm size 320dpx569dp")
+            device.executeShellCommand("settings put system font_scale 2.0")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                    config.screenHeightDp <= 320 && config.fontScale == 2f
+            }
+            val timeDialog = isDialog() and hasAnyDescendant(hasText("Select time"))
+            val scrollArea = compose.onNode(hasScrollAction() and hasAnyAncestor(timeDialog), useUnmergedTree = true)
+            val hour = compose.onNodeWithContentDescription("6 o'clock", useUnmergedTree = true)
+            repeat(3) {
+                scrollArea.performTouchInput {
+                    val x = right - 8f
+                    swipe(Offset(x, bottom - 5f), Offset(x, top + 5f))
+                }
+            }
+            hour.assertIsDisplayed().performTouchInput { click() }
+            node("Set date and time").assertIsDisplayed()
+        } finally {
+            device.executeShellCommand("wm size $previousSize")
+            device.executeShellCommand(
+                if (previousFontScale == "null") "settings delete system font_scale"
+                else "settings put system font_scale $previousFontScale",
+            )
+            device.executeShellCommand("wm user-rotation $previousOrientation")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp == previousConfig.screenWidthDp &&
+                    config.screenHeightDp == previousConfig.screenHeightDp &&
+                    config.fontScale == previousConfig.fontScale
+            }
+        }
     }
 
     @Test
