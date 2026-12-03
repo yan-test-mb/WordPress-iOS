@@ -153,6 +153,38 @@ class MediaPickerUiTest {
     }
 
     @Test
+    fun cancellingAnUploadDeletesAnAttachmentThatWasAlreadySaved() {
+        val demo = DemoMedia()
+        val saved = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val media = object : MediaRepository by demo {
+            override fun upload(file: MediaUpload): MediaItem {
+                val item = demo.upload(file)
+                saved.countDown()
+                check(finish.await(10, TimeUnit.SECONDS))
+                return item
+            }
+        }
+        val library = MediaLibraryViewModel(compose.activity.lifecycleScope)
+        compose.runOnUiThread { library.open(media) }
+        compose.setContent { MediaLibraryScreen(library) {} }
+        compose.waitUntil(5_000) { !library.state.busy }
+        try {
+            compose.runOnIdle {
+                library.upload { MediaUpload("late.jpg", "image/jpeg", { byteArrayOf(1).inputStream() }, size = 1) }
+            }
+            compose.waitUntil(5_000) { saved.count == 0L }
+            compose.onNodeWithText("Uploading 1 item").performClick()
+            compose.onNodeWithText("Cancel").performClick()
+            finish.countDown()
+            compose.waitUntil(5_000) { !library.state.busy }
+            assertEquals(false, demo.list(0, null).items.any { it.fileName == "late.jpg" })
+        } finally {
+            finish.countDown()
+        }
+    }
+
+    @Test
     fun failedUploadShowsProgressWhenRetriedAndCanBeRemoved() {
         val demo = DemoMedia()
         val offline = AtomicBoolean(true)

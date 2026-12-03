@@ -304,6 +304,7 @@ internal class MediaLibraryViewModel(
             onFailure = { error ->
                 updateUpload(row.id) { it.copy(status = MediaUploadStatus.Failed, error = error) }
             },
+            onCancelled = { item -> delete(item.id) },
         )
     }
 
@@ -314,6 +315,7 @@ internal class MediaLibraryViewModel(
         action: MediaRepository.() -> T,
         onSuccess: (T) -> Unit,
         onFailure: ((String) -> Unit)? = null,
+        onCancelled: (MediaRepository.(T) -> Unit)? = null,
     ) {
         val active = repository ?: return
         fun isCurrent() = repository === active && read === pendingRead && activeUpload === pendingUpload
@@ -323,7 +325,11 @@ internal class MediaLibraryViewModel(
         scope.launch {
             try {
                 val result = withContext(io) { active.action() }
-                if (isCurrent() && pendingUpload?.request?.cancelled != true) onSuccess(result)
+                if (pendingUpload?.request?.cancelled == true) {
+                    if (onCancelled != null) withContext(io) { active.onCancelled(result) }
+                } else if (isCurrent()) {
+                    onSuccess(result)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
