@@ -34,6 +34,7 @@ internal data class MediaMetadata(
     val title: String,
     val caption: String = "",
     val altText: String = "",
+    val description: String = "",
 )
 
 internal data class MediaItem(
@@ -46,6 +47,7 @@ internal data class MediaItem(
     val uploadedAt: LocalDateTime? = null,
     val width: Int? = null,
     val height: Int? = null,
+    val sizeBytes: Long? = null,
 ) {
     val kind: MediaKind get() = MediaKind.fromMimeType(mimeType)
     val label: String get() = metadata.title.ifBlank { fileName }
@@ -101,6 +103,7 @@ internal class WordPressMedia(
             if (metadata.title != item.metadata.title) put("title", metadata.title)
             if (metadata.caption != item.metadata.caption) put("caption", metadata.caption)
             if (metadata.altText != item.metadata.altText) put("alt_text", metadata.altText)
+            if (metadata.description != item.metadata.description) put("description", metadata.description)
         }
         val response = request(editRequest("media/${item.id}").post(params.toString().toRequestBody(JSON)))
         return parseItem(JSONObject(response.body))
@@ -158,6 +161,7 @@ internal class WordPressMedia(
                     title = data.optJSONObject("title")?.optString("raw").orEmpty(),
                     caption = data.optJSONObject("caption")?.optString("raw").orEmpty(),
                     altText = data.optString("alt_text"),
+                    description = data.optJSONObject("description")?.optString("raw").orEmpty(),
                 ),
                 fileName = fileName,
                 mimeType = data.optString("mime_type"),
@@ -170,6 +174,8 @@ internal class WordPressMedia(
                 },
                 width = details?.optInt("width")?.takeIf { it > 0 },
                 height = details?.optInt("height")?.takeIf { it > 0 },
+                sizeBytes = details?.optLong("filesize", -1)?.takeIf { it >= 0 }
+                    ?: data.optLong("filesize", -1).takeIf { it >= 0 },
             )
         }
 
@@ -213,6 +219,7 @@ internal class DemoMedia : MediaRepository {
             fileName = file.fileName,
             mimeType = file.mimeType,
             thumbnail = file.localPreview,
+            sizeBytes = file.size.takeIf { it >= 0 },
             uploadedAt = LocalDateTime.now(),
         ).also { items.add(0, it) }
     }
