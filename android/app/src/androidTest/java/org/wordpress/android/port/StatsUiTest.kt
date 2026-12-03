@@ -37,10 +37,10 @@ class StatsUiTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val locales = checkNotNull(context.getSystemService(LocaleManager::class.java))
         val previous = locales.applicationLocales
-        val previousDefault = LocaleList.getDefault()
         val arabic = LocaleList.forLanguageTags("ar")
         try {
             compose.onNodeWithText("Try demo").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("Posts") and isEnabled()).fetchSemanticsNodes().size == 1 }
             compose.onNodeWithText("Posts").performClick()
             locales.applicationLocales = arabic
             compose.waitUntil(10_000) {
@@ -50,7 +50,6 @@ class StatsUiTest {
                 }
                 isArabic && compose.onAllNodes(hasText("Stats") and isEnabled()).fetchSemanticsNodes().size == 1
             }
-            LocaleList.setDefault(arabic)
             compose.onNodeWithText("Stats").performClick()
             val range = SemanticsMatcher("date range") { node ->
                 node.config.contains(SemanticsProperties.Text) &&
@@ -64,11 +63,12 @@ class StatsUiTest {
             val to = layout.getBoundingBox(separator + 1)
             val firstDate = label.indices.filter { it < separator && label[it].isDigit() }
             val lastDate = label.indices.filter { it > separator && label[it].isDigit() }
+            assertTrue("Both dates should use Arabic-Indic digits: $label",
+                (firstDate + lastDate).size >= 12 && (firstDate + lastDate).all { label[it] in '٠'..'٩' })
             assertTrue("Start date should stay together before 'to'", firstDate.all { layout.getBoundingBox(it).right <= to.left })
             assertTrue("End date should stay together after 'to'", lastDate.all { layout.getBoundingBox(it).left >= to.right })
         } finally {
             locales.applicationLocales = previous
-            LocaleList.setDefault(previousDefault)
         }
     }
 

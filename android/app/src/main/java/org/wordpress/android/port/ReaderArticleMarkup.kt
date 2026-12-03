@@ -1,12 +1,18 @@
 package org.wordpress.android.port
 
+import java.text.NumberFormat
+import java.util.Locale
 import java.util.UUID
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 
-internal class ReaderArticleExtras(post: ReaderPost, related: List<ReaderRelatedPost>) {
+internal class ReaderArticleExtras(
+    post: ReaderPost,
+    related: List<ReaderRelatedPost>,
+    locale: Locale = Locale.getDefault(),
+) {
     private val linkRoot = "https://reader.invalid/${UUID.randomUUID()}/"
     val tags = post.tags.mapIndexed { index, tag -> "${linkRoot}tags/$index" to tag.slug }.toMap()
     val posts = related.mapIndexed { index, item -> "${linkRoot}posts/$index" to item.post }.toMap()
@@ -17,7 +23,8 @@ internal class ReaderArticleExtras(post: ReaderPost, related: List<ReaderRelated
             val overflow = if (post.tags.size > visibleCount) {
                 Element("details").addClass("reader-tag-overflow").also {
                     val summary = it.appendElement("summary").addClass("reader-tag")
-                    summary.appendElement("span").addClass("reader-tag-show").text("+${post.tags.size - visibleCount}")
+                    val hiddenCount = NumberFormat.getIntegerInstance(locale).format(post.tags.size - visibleCount)
+                    summary.appendElement("span").addClass("reader-tag-show").text("+$hiddenCount")
                     summary.appendElement("span").addClass("reader-tag-hide").text("Hide")
                 }
             } else null

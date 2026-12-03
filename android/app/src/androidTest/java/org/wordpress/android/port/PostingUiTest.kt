@@ -811,7 +811,7 @@ class PostingUiTest {
                 return layouts.single()
             }
             val featured = layoutFor("No featured image set.")
-            val shortcut = layoutFor("+1 hour")
+            val shortcut = layoutFor("+١ hour")
             assertEquals(TextDirection.Content, featured.layoutInput.style.textDirection)
             assertEquals(TextDirection.Content, shortcut.layoutInput.style.textDirection)
             assertEquals(ResolvedTextDirection.Ltr, featured.getParagraphDirection(0))

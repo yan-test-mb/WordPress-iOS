@@ -72,6 +72,7 @@ import org.wordpress.android.port.PostEditDraft
 import org.wordpress.android.port.PostOrganization
 import org.wordpress.android.port.PostSaveOptions
 import org.wordpress.android.port.R
+import org.wordpress.android.port.displayCount
 import org.wordpress.android.port.mediaUpload
 import org.wordpress.android.port.postEditDraftSaver
 import org.wordpress.android.port.supports
@@ -379,7 +380,8 @@ internal fun BlockEditorScreen(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    "Blocks: ${stats.blockCount}, Words: ${stats.wordCount}, Characters: ${stats.characterCount}",
+                                    "Blocks: ${displayCount(stats.blockCount)}, Words: ${displayCount(stats.wordCount)}, " +
+                                        "Characters: ${displayCount(stats.characterCount)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -608,7 +610,8 @@ internal fun BlockEditorScreen(
     if (showPreview) {
         EditorPreview(
             title = draft.title,
-            summary = "${PostStatusOption.fromApi(draft.settings.status).label} · ${stats.blockCount} blocks · ${stats.wordCount} words",
+            summary = "${PostStatusOption.fromApi(draft.settings.status).label} · " +
+                "${displayCount(stats.blockCount)} blocks · ${displayCount(stats.wordCount)} words",
             html = currentBody,
             onClose = { showPreview = false },
         )

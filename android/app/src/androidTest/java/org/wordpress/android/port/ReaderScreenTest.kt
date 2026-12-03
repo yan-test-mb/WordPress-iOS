@@ -85,9 +85,11 @@ class ReaderScreenTest {
     fun arabicDateKeepsItsOrderInAnEnglishByline() {
         launchReader(locale = Locale.forLanguageTag("ar")) {
             """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Dated article",
-                "author":{"name":"A writer"},"date":"2026-12-03T10:00:00Z"}}]}"""
+                "author":{"name":"A writer"},"date":"2026-12-03T10:00:00Z",
+                "discussion":{"comment_count":26}}}]}"""
         }
         waitFor("Dated article")
+        compose.onNodeWithText("Comments (٢٦)").assertIsDisplayed()
         val results = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText("By A writer", substring = true, useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
@@ -95,6 +97,7 @@ class ReaderScreenTest {
         val label = layout.layoutInput.text.text
         val fields = label.indices.filter { label[it].isDigit() && (it == 0 || !label[it - 1].isDigit()) }
         assertEquals(label, 3, fields.size)
+        assertTrue("The date should use Arabic-Indic digits: $label", label.filter(Char::isDigit).all { it in '٠'..'٩' })
         val (day, month, year) = fields.map { layout.getBoundingBox(it).left }
         assertTrue("The Arabic date should read day/month/year from right to left", day > month && month > year)
     }
