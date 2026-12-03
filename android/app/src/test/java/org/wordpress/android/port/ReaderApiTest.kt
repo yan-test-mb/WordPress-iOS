@@ -321,6 +321,63 @@ class ReaderApiTest {
     }
 
     @Test
+    fun nestedCommentsKeepTheirParentAndReplyToThatComment() {
+        val post = checkNotNull(ReaderPost.fromJson(JSONObject(article)
+            .put("discussion", JSONObject().put("comments_open", true))))
+        respond("""{"found":3,"comments":[{"ID":10,"content":"Root"},{"ID":11,"parent":{"ID":10},"content":"Reply"},
+            {"ID":12,"parent":{"ID":11},"content":"Nested reply"}]}""")
+        respond("{}")
+        val comments = api.comments(post, "test", 1).items
+        assertEquals(listOf(0, 1, 2), comments.threadDepths())
+        assertEquals("1", server.takeRequest().requestUrl!!.queryParameter("hierarchical"))
+        api.addComment(post, "test", "Thanks!", comments[1].id)
+        val write = server.takeRequest()
+        assertEquals("/rest/v1.1/sites/70135762/comments/11/replies/new", write.requestUrl!!.encodedPath)
+        assertEquals("Bearer test", write.getHeader("Authorization"))
+        assertEquals("content=Thanks%21&context=edit", write.body.readUtf8())
+    }
+
+    @Test
+    fun hierarchicalCommentPaginationCountsRootThreadsNotReplies() {
+        val post = checkNotNull(ReaderPost.fromJson(JSONObject(article)
+            .put("discussion", JSONObject().put("comments_open", true))))
+        val roots = (1..20).joinToString(",") { """{"ID":$it}""" }
+        val replies = (21..40).joinToString(",") { """{"ID":$it,"parent":{"ID":1}}""" }
+        respond("""{"found":41,"comments":[$roots,$replies]}""")
+        respond("""{"found":41,"comments":[{"ID":41},$replies]}""")
+
+        assertTrue(api.comments(post, null, 1).hasMore)
+        assertFalse(api.comments(post, null, 2).hasMore)
+    }
+
+    @Test
+    fun articleExtrasKeepTagsAndSeparateRelatedPostsBySource() {
+        val post = checkNotNull(ReaderPost.fromJson(JSONObject(article).put("tags", JSONObject()
+            .put("Food & drink", JSONObject().put("slug", "food-drink")))))
+        assertEquals(listOf(ReaderTag("food-drink", "Food & drink")), post.tags)
+        assertEquals(post.tags, ReaderPost.fromJson(post.toJson())?.tags)
+        respond("""{"posts":[
+            {"ID":13,"site_ID":3,"title":"A global story","excerpt":"<p>Global excerpt</p>","railcar":{"fetch_algo":"related-global"}},
+            {"ID":14,"site_ID":70135762,"title":"A local story","featured_media":{"type":"image","uri":"https://example.org/photo.jpg"},
+                "railcar":{"fetch_algo":"related-local"}},
+            {"ID":15,"site_ID":3,"title":"Video only","featured_media":{"type":"video","uri":"https://example.org/embed"}}
+        ]}""")
+        val related = api.relatedPosts(post, null)
+        val url = server.takeRequest().requestUrl!!
+        assertEquals("/rest/v1.2/read/site/70135762/post/125073/related", url.encodedPath)
+        assertEquals("2", url.queryParameter("size_local"))
+        assertEquals("2", url.queryParameter("size_global"))
+        assertEquals(listOf(ReaderRelatedPost.Kind.Local, ReaderRelatedPost.Kind.Global), related.map { it.kind })
+
+        val footer = ReaderArticleExtras(post, related)
+        assertEquals("food-drink", footer.tags.values.single())
+        assertEquals(listOf(14L, 13L), footer.posts.values.map { it.id })
+        assertTrue(footer.html.contains("Food &amp; drink"))
+        assertTrue(footer.html.indexOf("More from Longreads") in 0 until footer.html.indexOf("More on WordPress.com"))
+        assertFalse(footer.html.contains("Video only"))
+    }
+
+    @Test
     fun postsKeepReaderSiteAndAvatarsWhenSavedLocally() {
         val json = JSONObject(article)
             .put("author", JSONObject().put("avatar_URL", "https://example.org/author.png"))
@@ -330,6 +387,19 @@ class ReaderApiTest {
         assertEquals("https://example.org/site.png", post.siteIcon)
         assertEquals("rest/v1.2/read/sites/70135762/posts", post.readerSite?.path)
         assertEquals(post, ReaderPost.fromJson(post.toJson()))
+    }
+
+    @Test
+    fun articleTagsCollapseAfterThreeAndKeepLinksForHiddenTags() {
+        val tags = (1..5).map { ReaderTag("tag-$it", "Tag $it") }
+        val post = checkNotNull(ReaderPost.fromJson(JSONObject(article))).copy(tags = tags)
+        val extras = ReaderArticleExtras(post, emptyList())
+        val footer = org.jsoup.Jsoup.parseBodyFragment(extras.html)
+        assertEquals(listOf("Tag 1", "Tag 2", "Tag 3"), footer.select("section > a").eachText())
+        assertEquals(listOf("Tag 4", "Tag 5"), footer.select("details:not([open]) > a").eachText())
+        assertEquals("+2", footer.select("summary .reader-tag-show").text())
+        assertEquals("Hide", footer.select("summary .reader-tag-hide").text())
+        assertEquals(tags.map(ReaderTag::slug), footer.select("a").map { extras.tags[it.attr("href")] })
     }
 
     private fun respond(body: String) = server.enqueue(MockResponse().setBody(body))

@@ -50,6 +50,7 @@ class RevokedCredentialsUiTest {
                 """{"id":1,"username":"subscriber","name":"Subscriber","email":"subscriber@example.org","capabilities":{"read":true}}"""
             } else """{"id":1}"""
             "/wp-json/wp/v2/settings" -> if (subscriber) 403 to "{}" else 200 to """{"title":"Self-hosted site"}"""
+            "/wp-json/wp/v2/types" -> 200 to "{}"
             "/wp-json/" -> 200 to """{"name":"Self-hosted site"}"""
             "/wp-json/wp/v2/posts" -> if (subscriber) {
                 if (request.url.queryParameter("status") == "publish") {
@@ -291,6 +292,7 @@ class RevokedCredentialsUiTest {
                     else """{"access_token":"old-token"}"""
                 "/wp-json/wp/v2/users/me" -> 200 to """{"id":1}"""
                 "/wp-json/wp/v2/settings" -> 200 to """{"title":"Self-hosted site"}"""
+                "/wp-json/wp/v2/types", "/wp/v2/sites/7/types" -> 200 to "{}"
                 "/wp-json/wp/v2/posts" -> 200 to
                     """[{"id":1,"status":"publish","title":{"rendered":"Self-hosted post"},"content":{"rendered":"Hello"}}]"""
                 "/rest/v1.1/me/sites" -> if (revoked.get() && oldToken) 401 to """{"error":"invalid_token"}""" else 200 to
