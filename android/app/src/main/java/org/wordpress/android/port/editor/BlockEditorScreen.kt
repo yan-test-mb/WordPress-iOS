@@ -87,6 +87,8 @@ internal fun BlockEditorScreen(
     val syncBlocks = { nextBlocks: List<EditorBlock>, recordUndo: Boolean ->
         if (recordUndo) {
             history = history.record(blocks)
+        } else if (history.canRedo) {
+            history = history.clearRedo()
         }
         blocks = nextBlocks
         val serialized = serializeEditorBlocks(nextBlocks)

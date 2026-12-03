@@ -35,5 +35,7 @@ data class EditorHistory<T>(
         return target to nextHistory
     }
 
+    fun clearRedo(): EditorHistory<T> = if (redoStack.isEmpty()) this else copy(redoStack = emptyList())
+
     fun clear(): EditorHistory<T> = copy(undoStack = emptyList(), redoStack = emptyList())
 }

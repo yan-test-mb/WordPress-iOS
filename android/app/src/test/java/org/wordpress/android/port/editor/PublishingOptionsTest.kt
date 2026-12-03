@@ -99,6 +99,9 @@ class PublishingOptionsTest {
         assertFalse(h2.canRedo)
 
         val (_, h3) = checkNotNull(h2.undo("v4"))
+        assertTrue(h3.canRedo)
+        assertFalse(h3.clearRedo().canRedo)
+        assertEquals(h3.undoStack, h3.clearRedo().undoStack)
         val h4 = h3.record("v3")
         assertFalse(h4.canRedo)
     }
