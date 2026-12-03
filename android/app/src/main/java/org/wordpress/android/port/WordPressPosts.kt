@@ -34,7 +34,7 @@ class WordPressPosts private constructor(
     private val wordpressComId: Long? = null,
     private val listStatus: String = "any",
     internal val userId: Long? = null,
-    internal val selfHostedUsername: String? = null,
+    private val selfHostedUsername: String? = null,
     private val customType: CustomPostType? = null,
     private val customFilter: CustomPostFilter = CustomPostFilter.All,
 ) : Posts, SitePreferences {
@@ -50,6 +50,8 @@ class WordPressPosts private constructor(
 
     val siteLabel: String get() = site.host
     val siteAddress: String get() = site.toString()
+    internal val selfHostedRestRoot: String?
+        get() = canonicalDiscoveredRoot(root).takeIf { selfHostedUsername != null }
 
     internal fun credentials(password: String): SelfHostedCredentials =
         SelfHostedCredentials(root.toString(), checkNotNull(selfHostedUsername), password, userId)

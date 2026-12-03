@@ -79,19 +79,15 @@ data class PostingState(
 }
 
 internal data class CustomPostDraftLocation(
-    val siteId: String,
-    val username: String,
-    val userId: Long?,
+    val restRoot: String,
+    val userId: Long,
     val token: String,
     val typeSlug: String,
     val filter: CustomPostFilter,
 ) {
     fun belongsTo(session: SiteSession?): Boolean {
         val posts = session?.posts as? WordPressPosts ?: return false
-        val signedInUsername = posts.selfHostedUsername ?: return false
-        if (session.summary.id != siteId) return false
-        return if (userId != null && posts.userId != null) userId == posts.userId
-        else username.equals(signedInUsername, ignoreCase = true)
+        return posts.selfHostedRestRoot == restRoot && posts.userId == userId
     }
 }
 
@@ -236,11 +232,12 @@ class PostingViewModel internal constructor(
         val type = state.customPostType?.slug
         val token = state.customPostDraftToken
         val posts = activeSession?.posts as? WordPressPosts
-        val username = posts?.selfHostedUsername
+        val restRoot = posts?.selfHostedRestRoot
+        val userId = posts?.userId
         if (state.screen == Screen.Edit && state.current == null &&
-            siteId != null && username != null && type != null && token != null
+            restRoot != null && userId != null && type != null && token != null
         ) {
-            return CustomPostDraftLocation(siteId, username, posts.userId, token, type, state.customPostFilter)
+            return CustomPostDraftLocation(restRoot, userId, token, type, state.customPostFilter)
         }
         return pendingCustomPostDraft?.takeIf {
             siteId == null || canResumeCustomPostDraft(it)
@@ -588,7 +585,8 @@ class PostingViewModel internal constructor(
         if (state.busy) return
         if (state.site?.wordpressComId != null) return
         val id = state.site?.id ?: return
-        if (pendingCustomPostDraft?.siteId == id) pendingCustomPostDraft = null
+        val restRoot = (activeSession?.posts as? WordPressPosts)?.selfHostedRestRoot
+        if (pendingCustomPostDraft?.restRoot == restRoot) pendingCustomPostDraft = null
         if (id == savedSelfHostedId) {
             work(load = selfHostedSession::clear) {
                 savedSelfHostedId = null

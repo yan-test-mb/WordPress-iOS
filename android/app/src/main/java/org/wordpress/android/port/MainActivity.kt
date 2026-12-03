@@ -121,7 +121,7 @@ private const val DEMO_SEARCH_QUERY = "demoSearchQuery"
 private const val SITE_SETTINGS_ID = "siteSettingsId"
 private const val SITE_SETTINGS_TITLE = "siteSettingsTitle"
 private const val SITE_SETTINGS_TAGLINE = "siteSettingsTagline"
-private const val CUSTOM_POST_DRAFT = "customPostDraft"
+private const val CUSTOM_POST_DRAFT = "customPostDraftByRestRoot"
 
 class MainActivity : ComponentActivity() {
     private val posting by viewModels<PostingViewModel>()
@@ -149,12 +149,12 @@ class MainActivity : ComponentActivity() {
             tagline = savedInstanceState?.getString(SITE_SETTINGS_TAGLINE),
         )
         val customPostDraft = savedInstanceState?.getStringArrayList(CUSTOM_POST_DRAFT)
-            ?.takeIf { it.size in 5..6 }
+            ?.takeIf { it.size == 5 }
             ?.let { fields ->
-                val (site, username, token, type, filter) = fields
-                CustomPostDraftLocation(
-                    site, username, fields.getOrNull(5)?.toLongOrNull(), token, type, CustomPostFilter.valueOf(filter),
-                )
+                val (restRoot, account, token, type, filterName) = fields
+                val userId = account.toLongOrNull() ?: return@let null
+                val filter = CustomPostFilter.entries.firstOrNull { it.name == filterName } ?: return@let null
+                CustomPostDraftLocation(restRoot, userId, token, type, filter)
             }
         posting.restoreSavedConnections(settingsSite, settingsDraft, customPostDraft)
         setContent {
@@ -217,7 +217,7 @@ class MainActivity : ComponentActivity() {
         posting.customPostDraftLocation()?.let { draft ->
             outState.putStringArrayList(
                 CUSTOM_POST_DRAFT,
-                arrayListOf(draft.siteId, draft.username, draft.token, draft.typeSlug, draft.filter.name, draft.userId?.toString().orEmpty()),
+                arrayListOf(draft.restRoot, draft.userId.toString(), draft.token, draft.typeSlug, draft.filter.name),
             )
         }
     }
