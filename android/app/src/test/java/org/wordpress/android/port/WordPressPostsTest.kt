@@ -45,6 +45,47 @@ class WordPressPostsTest {
     }
 
     @Test
+    fun loadsSoonestScheduledPostsOnFirstPageWithoutLosingOtherPosts() {
+        fun rows(ids: IntProgression, status: String) = ids.joinToString(",") { id ->
+            JSONObject(draft).put("id", id).put("status", status)
+                .put("date_gmt", Instant.parse("2099-12-10T20:00:00Z").plusSeconds(id.toLong()).toString()).toString()
+        }
+        val requests = mutableListOf<String>()
+        val transport = transport { request ->
+            if (request.url.encodedPath.endsWith("/users/me")) {
+                reply(request, 200, """{"id":1}""")
+            } else {
+                val status = request.url.queryParameter("status")
+                val page = request.url.queryParameter("page")
+                val order = request.url.queryParameter("order")
+                requests += "$status:$order:$page"
+                assertEquals("date", request.url.queryParameter("orderby"))
+                assertEquals("20", request.url.queryParameter("per_page"))
+                when ("$status:$order:$page") {
+                    "any:desc:1" -> reply(request, 200, "[${rows(21 downTo 2, "future")}]", pages = "3")
+                    "future:asc:1" -> reply(request, 200, "[${rows(1..20, "future")}]", pages = "2")
+                    "any:desc:2" -> reply(request, 200, "[${rows(1..1, "future")},${rows(-1 downTo -19, "draft")}]", pages = "3")
+                    "future:asc:2" -> reply(request, 200, "[${rows(21..21, "future")}]", pages = "2")
+                    "any:desc:3" -> reply(request, 200, "[${rows(-20..-20, "publish")}]", pages = "3")
+                    else -> error("Unexpected request: ${request.url}")
+                }
+            }
+        }
+        val posts = WordPressPosts.connect("example.org", "writer", "token", transport)
+
+        val firstPage = posts.list(1)
+        val secondPage = posts.list(2)
+        val thirdPage = posts.list(3)
+        assertEquals((1L..20L).toList(), firstPage.posts.map(Post::id))
+        assertEquals(listOf(21L) + (-1L downTo -19L), secondPage.posts.map(Post::id))
+        assertEquals(listOf(-20L), thirdPage.posts.map(Post::id))
+        assertTrue(firstPage.hasMore)
+        assertTrue(secondPage.hasMore)
+        assertFalse(thirdPage.hasMore)
+        assertEquals(listOf("any:desc:1", "future:asc:1", "any:desc:2", "future:asc:2", "any:desc:3"), requests)
+    }
+
+    @Test
     fun verifiesSessionAndLoadsPageAndRawPost() {
         val requests = mutableListOf<Request>()
         val listedDraft = JSONObject(draft).apply {
@@ -55,7 +96,10 @@ class WordPressPostsTest {
             requests += request
             when (request.url.encodedPath) {
                 "/blog/wp-json/wp/v2/users/me" -> reply(request, 200, """{"id":1}""")
-                "/blog/wp-json/wp/v2/posts" -> reply(request, 200, "[$listedDraft]", pages = "3")
+                "/blog/wp-json/wp/v2/posts" -> {
+                    if (request.url.queryParameter("status") == "future") reply(request, 200, "[]", pages = "0")
+                    else reply(request, 200, "[$listedDraft]", pages = "3")
+                }
                 "/blog/wp-json/wp/v2/posts/7" -> reply(request, 200, draft)
                 else -> error("Unexpected route: ${request.url}")
             }
@@ -215,7 +259,7 @@ class WordPressPostsTest {
         val posts = WordPressPosts.connect("https://example.org/blog/", "writer", "token", transport)
 
         assertFalse(posts.list(1).hasMore)
-        assertEquals(listOf(null, "/wp/v2/users/me", "/wp/v2/posts"), routes)
+        assertEquals(listOf(null, "/wp/v2/users/me", "/wp/v2/posts", "/wp/v2/posts"), routes)
     }
 
     @Test

@@ -23,15 +23,38 @@ class WordPressPosts private constructor(
     private val listStatus: String = "any",
 ) : Posts {
     val siteLabel: String get() = root.host
+    private var scheduledPages: Int? = null
 
     override fun list(page: Int): PostPage {
-        val response = request("posts", "context" to "view", "status" to listStatus, "per_page" to "20", "page" to page.toString())
+        val mixed = listPosts(listStatus, page, "desc")
+        if (listStatus != "any") return PostPage(mixed.posts, page < mixed.totalPages)
+
+        val scheduled = if (page == 1 || page <= (scheduledPages ?: Int.MAX_VALUE)) {
+            listPosts("future", page, "asc").also { scheduledPages = it.totalPages }.posts.iterator()
+        } else {
+            emptyList<Post>().iterator()
+        }
+        val posts = buildList {
+            for (post in mixed.posts) {
+                if (!post.isScheduled) add(post)
+                else if (scheduled.hasNext()) add(scheduled.next())
+            }
+            addAll(scheduled.asSequence())
+        }
+        return PostPage(posts, page < mixed.totalPages)
+    }
+
+    private fun listPosts(status: String, page: Int, order: String): ListedPosts {
+        val response = request("posts", "context" to "view", "status" to status, "per_page" to "20",
+            "page" to page.toString(), "orderby" to "date", "order" to order)
         val data = JSONArray(response.body)
-        return PostPage(
+        return ListedPosts(
             List(data.length()) { index -> parsePost(data.getJSONObject(index), isEditable = false) },
-            page < response.totalPages,
+            response.totalPages,
         )
     }
+
+    private data class ListedPosts(val posts: List<Post>, val totalPages: Int)
 
     override fun open(id: Long): Post {
         val route = "posts/$id"
