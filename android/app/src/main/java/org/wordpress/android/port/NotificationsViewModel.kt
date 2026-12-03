@@ -151,20 +151,21 @@ internal class NotificationsViewModel(
 
     fun setApproval(approved: Boolean) {
         val comment = state.selected?.comment ?: return
-        setApproval(comment, approved)
+        setApproval(comment, approved, resyncInbox = true)
     }
 
     fun toggleApproval(id: String) {
         val note = state.notes.firstOrNull { it.id == id && it.type == "comment" } ?: return
         val comment = note.comment ?: return
         val approved = comment.approved ?: return
-        setApproval(comment, !approved)
+        setApproval(comment, !approved, resyncInbox = false)
     }
 
-    private fun setApproval(comment: NotificationComment, approved: Boolean) {
+    private fun setApproval(comment: NotificationComment, approved: Boolean, resyncInbox: Boolean) {
         if (comment.approved == null) return
         work(R.string.notifications_action_error, { setApproved(comment, approved) }) {
             updateModeratedComment(comment, approved, null)
+            if (resyncInbox) resyncAfterModeration = true
         }
     }
 
@@ -178,6 +179,7 @@ internal class NotificationsViewModel(
         }
         work(error, { moderate(comment, moderation) }) {
             updateModeratedComment(comment, false, moderation)
+            resyncAfterModeration = true
         }
     }
 
@@ -188,7 +190,6 @@ internal class NotificationsViewModel(
                 note.copy(comment = comment.copy(approved = comment.approved?.let { approved }, moderation = moderation))
             } else note
         })
-        resyncAfterModeration = true
     }
 
     private fun refreshModeratedInbox() {

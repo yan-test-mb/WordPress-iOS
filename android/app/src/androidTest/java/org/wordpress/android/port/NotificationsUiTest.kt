@@ -229,6 +229,37 @@ class NotificationsUiTest {
     }
 
     @Test
+    fun trailingApprovalKeepsRecentlyReadRowsInUnread() {
+        openDemoInbox()
+        val commentSubject = "Reyansh Pawar commented on My Top 10 Pastry Recipes"
+        val like = compose.onNodeWithText("Amechie Ajimobi and 5 others liked your post My Top 10 Pastry Recipes")
+        val comment = compose.onNodeWithText(commentSubject)
+        val unapprove = compose.onNodeWithText("Unapprove Comment")
+        val markRead = SemanticsMatcher("offers Mark Read") {
+            it.config.getOrElse(SemanticsActions.CustomActions) { emptyList() }.any { action ->
+                action.label == "Mark Read"
+            }
+        }
+        comment.performTouchInput { swipeRight() }
+        compose.waitUntil("comment is unread", 5_000) {
+            compose.onAllNodes(hasText(commentSubject) and markRead).fetchSemanticsNodes().size == 1
+        }
+        compose.onNode(hasText("Unread") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performClick()
+        like.performClick()
+        compose.onNodeWithText("Back to notifications").performClick()
+        like.assertIsDisplayed()
+        comment.performTouchInput { swipeLeft() }
+        unapprove.assertIsDisplayed()
+        unapprove.performTouchInput { click() }
+        compose.waitUntil("approval write completes", 5_000) {
+            compose.onAllNodes(hasText("Refresh") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        like.assertIsDisplayed()
+        comment.performTouchInput { swipeLeft() }
+        compose.onNodeWithText("Approve Comment").assertIsDisplayed()
+    }
+
+    @Test
     fun commentCanBeMovedToTrash() {
         moderateComment("Move to Trash") {
             compose.onNodeWithText("In Trash").performScrollTo().assertIsDisplayed()
