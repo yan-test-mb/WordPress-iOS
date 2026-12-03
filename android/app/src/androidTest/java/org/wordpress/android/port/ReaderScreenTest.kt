@@ -3,6 +3,7 @@ package org.wordpress.android.port
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Rect
+import android.os.Build
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -18,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -43,6 +45,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -466,6 +469,14 @@ class ReaderScreenTest {
             val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
             assertEquals(url, clipboard?.primaryClip?.getItemAt(0)?.text)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val clipboardPreview = By.res("com.android.systemui", "clipboard_preview")
+            device.wait(Until.findObject(clipboardPreview), 2_000)?.let {
+                device.findObject(By.text("Example article")).click()
+                check(device.wait(Until.gone(clipboardPreview), 2_000))
+            }
+        }
     }
 
     @Test
@@ -557,13 +568,16 @@ class ReaderScreenTest {
     fun commentReplyKeepsItsTargetAcrossRestorationAndPostsToTheThread() {
         val restoration = StateRestorationTester(compose)
         val postedToThread = AtomicBoolean(false)
+        val releaseComments = CountDownLatch(1)
         launchReader("test", restoration = restoration) { path ->
             when (path) {
                 "/wpcom/v2/read/streams/discover" ->
                     """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"An article","content":"Body",
                         "discussion":{"comments_open":true,"comment_count":1}}}]}"""
-                "/rest/v1.1/sites/2/posts/1/replies" ->
+                "/rest/v1.1/sites/2/posts/1/replies" -> {
+                    check(releaseComments.await(10, TimeUnit.SECONDS))
                     """{"found":1,"comments":[{"ID":9,"author":{"name":"Alice"},"content":"First comment"}]}"""
+                }
                 "/rest/v1.1/sites/2/comments/9/replies/new" -> {
                     postedToThread.set(true)
                     "{}"
@@ -574,17 +588,23 @@ class ReaderScreenTest {
             }
         }
         waitFor("Comments (1)")
-        compose.onNodeWithText("Comments (1)").performClick()
-        waitFor("Reply to Alice")
-        compose.onNodeWithText("Reply to Alice").performClick()
+        try {
+            compose.onNodeWithText("Comments (1)").performClick()
+            compose.onNodeWithText("Comments").assertIsDisplayed()
+        } finally {
+            releaseComments.countDown()
+        }
+        val replyToAlice = hasText("Reply to Alice") and hasClickAction()
+        compose.waitUntil(5_000) { compose.onAllNodes(replyToAlice).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(replyToAlice).performClick()
         compose.onNodeWithText("Cancel reply to Alice").assertIsDisplayed()
         restoration.emulateSavedInstanceStateRestore()
         waitFor("Cancel reply to Alice")
         waitFor("First comment")
         compose.onNode(hasSetTextAction()).performTextInput("Thread reply")
-        val submit = compose.onNode(hasText("Post reply") and isEnabled())
-        compose.waitUntil(5_000) { runCatching { submit.fetchSemanticsNode() }.isSuccess }
-        submit.performClick()
+        val postReply = hasText("Post reply") and isEnabled()
+        compose.waitUntil(5_000) { compose.onAllNodes(postReply).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(postReply).performClick()
         waitFor("Write a comment")
         assertTrue(postedToThread.get())
         compose.onNodeWithText("Cancel reply to Alice").assertDoesNotExist()

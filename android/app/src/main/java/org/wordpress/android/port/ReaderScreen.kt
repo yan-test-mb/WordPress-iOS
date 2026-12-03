@@ -358,11 +358,11 @@ private fun ReaderCommentsDialog(post: ReaderPost, reader: ReaderViewModel, dism
                     TextButton({ refresh++ }) { Text("Retry comments") }
                 }
                 if (!loading && error == null && comments.isEmpty()) Text("No comments yet.")
-                val displayedComments = comments
-                val depths = remember(displayedComments) { displayedComments.threadDepths() }
+                val loadedComments = comments
+                val depths = remember(loadedComments) { loadedComments.threadDepths() }
                 val canPost = post.commentsOpen && reader.state.signedIn
                 LazyColumn(Modifier.heightIn(max = 200.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(displayedComments) { index, comment ->
+                    itemsIndexed(loadedComments) { index, comment ->
                         val author = readerText(comment.author).ifBlank { "Anonymous" }
                         Column(Modifier.padding(start = (depths[index].coerceAtMost(4) * 12).dp)) {
                             Text(author, fontWeight = FontWeight.Bold)
