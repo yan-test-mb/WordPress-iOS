@@ -501,7 +501,7 @@ class WordPressRequestException(
     wordpressCom: Boolean = false,
     internal val postStatusForbidden: Boolean = false,
     internal val restCode: String = "",
-    validationMessage: String? = null,
+    internal val validationMessage: String? = null,
 ) : IOException(
     when {
         credentialsRejected -> if (wordpressCom) "WordPress.com rejected this session. Sign out and sign in again."

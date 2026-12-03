@@ -566,9 +566,10 @@ class PostingViewModel internal constructor(
         val posts = activeSession?.posts ?: return
         work(
             load = { offline.open(posts, id) },
-            update = { (post, conflict) ->
+            update = { (post, conflict, validationError) ->
                 showPost(post, id)
                 updateConflict(id, post, conflict)
+                if (validationError != null) state = state.copy(screen = Screen.Edit, error = validationError)
             },
         )
     }
@@ -614,7 +615,11 @@ class PostingViewModel internal constructor(
                     PostSyncResult(demo.create(creationToken, title, body, options))
                 }
             },
-            update = { (saved, conflict) ->
+            update = { (saved, conflict, validationError) ->
+                if (validationError != null) {
+                    state = state.copy(current = saved, posts = updatedPosts(saved, previous?.id ?: saved.id), error = validationError)
+                    return@work
+                }
                 showPost(saved, previous?.id ?: saved.id)
                 updateConflict(previous?.id ?: saved.id, saved, conflict)
             },
@@ -646,8 +651,8 @@ class PostingViewModel internal constructor(
         val posts = activeSession?.posts ?: return
         work(
             load = { offline.open(posts, id) },
-            update = { (post, conflict) ->
-                state = state.copy(posts = updatedPosts(post, id))
+            update = { (post, conflict, validationError) ->
+                state = state.copy(posts = updatedPosts(post, id), error = validationError)
                 updateConflict(id, post, conflict)
             },
         )
