@@ -37,6 +37,18 @@ class WordPressMediaTest {
     }
 
     @Test
+    fun videoFramesUsePlaybackAuthorizationWithoutForwardingItAcrossDomains() {
+        val site = SiteSummary("wordpress.com:123", "Example", "https://example.wordpress.com", wordpressComId = 123)
+        val media = WordPressPosts.forWordPressCom(site, "test-token", OkHttpClient(), userId = 1).mediaRepository()
+        val video = MediaItem(1, MediaMetadata("Video"), "video.mp4", "video/mp4", sourceUrl = "https://video.wp.com/file.mp4")
+
+        val noRedirect = mapOf("android-allow-cross-domain-redirect" to "0")
+        assertEquals(noRedirect + ("Authorization" to "Bearer test-token"), videoFrameHeaders(video, media::mediaAuthorization))
+        assertEquals(noRedirect, videoFrameHeaders(video.copy(sourceUrl = "https://example.org/file.mp4"), media::mediaAuthorization))
+        assertTrue(videoFrameHeaders(video.copy(sourceUrl = "http://video.wp.com/file.mp4"), media::mediaAuthorization).isEmpty())
+    }
+
+    @Test
     fun loadsFilteredMediaFromTheAuthenticatedSiteWithPagingAndRawMetadata() = withSite { site, media ->
         site.enqueue(ok("[$image]").addHeader("X-WP-Total", "70"))
 

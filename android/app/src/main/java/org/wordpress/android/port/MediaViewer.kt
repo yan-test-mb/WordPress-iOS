@@ -144,7 +144,7 @@ private fun VideoPage(item: MediaItem, active: Boolean, authorization: (HttpUrl)
                 onRelease = { it.stopPlayback() },
             )
         } else {
-            MediaPreview(item, Modifier.fillMaxSize())
+            MediaPreview(item, Modifier.fillMaxSize(), authorization = authorization)
             if (uri == null || error) {
                 Surface { Text(stringResource(R.string.media_playback_unavailable), Modifier.padding(12.dp)) }
             } else if (active) {

@@ -10,9 +10,22 @@ import android.os.Build
 import android.util.LruCache
 import android.util.Size
 import java.io.IOException
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+
+internal fun videoFrameHeaders(item: MediaItem, authorization: (HttpUrl) -> String?): Map<String, String> {
+    if (item.kind != MediaKind.Video) return emptyMap()
+    val url = (item.sourceUrl ?: item.thumbnail)?.previewUrl() ?: return emptyMap()
+    return buildMap {
+        put("android-allow-cross-domain-redirect", "0")
+        authorization(url)?.let { put("Authorization", it) }
+    }
+}
+
+private fun String.previewUrl() =
+    toHttpUrlOrNull()?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
 
 internal object MediaThumbnails {
     private const val MAX_DOWNLOAD = 12L * 1024 * 1024
@@ -22,17 +35,17 @@ internal object MediaThumbnails {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
 
-    fun cached(item: MediaItem, fullSize: Boolean): Bitmap? {
+    fun cached(item: MediaItem, fullSize: Boolean, videoHeaders: Map<String, String>): Bitmap? {
         val size = previewSize(fullSize)
         return when (item.kind) {
             MediaKind.Image -> imageSources(item, fullSize).firstNotNullOfOrNull { cache.get("image:$size:$it") }
             MediaKind.Video -> poster(item)?.let { cache.get("image:$size:$it") }
-                ?: videoSource(item)?.let { cache.get("video:$size:$it") }
+                ?: videoSource(item)?.takeUnless { "Authorization" in videoHeaders }?.let { cache.get("video:$size:$it") }
             else -> null
         }
     }
 
-    fun load(context: Context, item: MediaItem, fullSize: Boolean): Bitmap? {
+    fun load(context: Context, item: MediaItem, fullSize: Boolean, videoHeaders: Map<String, String>): Bitmap? {
         val resolver = context.contentResolver
         val size = previewSize(fullSize)
         return when (item.kind) {
@@ -40,7 +53,7 @@ internal object MediaThumbnails {
             MediaKind.Video -> poster(item)?.let { loadImage(resolver, it, size) }
                 ?: videoSource(item)?.let { source ->
                     try {
-                        loadVideoFrame(context, source, size)
+                        loadVideoFrame(context, source, size, videoHeaders)
                     } catch (_: RuntimeException) {
                         null
                     } catch (_: IOException) {
@@ -92,9 +105,9 @@ internal object MediaThumbnails {
         }
     }
 
-    private fun loadVideoFrame(context: Context, source: String, size: Int): Bitmap? {
-        val key = "video:$size:$source"
-        cache.get(key)?.let { return it }
+    private fun loadVideoFrame(context: Context, source: String, size: Int, headers: Map<String, String>): Bitmap? {
+        val key = "video:$size:$source".takeUnless { "Authorization" in headers }
+        key?.let { cache.get(it) }?.let { return it }
         val uri = Uri.parse(source)
         val local = uri.scheme == "content"
         val remote = source.previewUrl()
@@ -102,7 +115,7 @@ internal object MediaThumbnails {
         val retriever = MediaMetadataRetriever()
         val frame = try {
             if (local) retriever.setDataSource(context, uri)
-            else retriever.setDataSource(remote.toString(), mapOf("android-allow-cross-domain-redirect" to "0"))
+            else retriever.setDataSource(remote.toString(), headers)
             if (Build.VERSION.SDK_INT >= 27) {
                 retriever.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, size, size)
             } else {
@@ -111,11 +124,8 @@ internal object MediaThumbnails {
         } finally {
             retriever.release()
         }
-        return frame?.also { cache.put(key, it) }
+        return frame?.also { if (key != null) cache.put(key, it) }
     }
-
-    private fun String.previewUrl() =
-        toHttpUrlOrNull()?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }
 
     private fun loadRemote(source: String, size: Int): Bitmap? {
         val url = source.previewUrl() ?: return null

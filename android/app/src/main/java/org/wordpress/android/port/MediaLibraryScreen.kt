@@ -90,6 +90,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -369,6 +370,7 @@ internal fun MediaLibraryScreen(library: MediaLibraryViewModel, onBack: () -> Un
                     onDescriptionChange = { description = it },
                     onOpenViewer = { viewing = true },
                     onSave = library::save,
+                    authorization = library::mediaAuthorization,
                 )
             }
         }
@@ -606,6 +608,7 @@ private fun MediaGrid(
                                 Modifier.fillMaxWidth().then(if (originalAspect) Modifier else Modifier.aspectRatio(1f)),
                                 contentScale = if (originalAspect) ContentScale.Fit else ContentScale.Crop,
                                 originalAspect = originalAspect,
+                                authorization = library::mediaAuthorization,
                             )
                             if (item.kind == MediaKind.Video && item.durationSeconds != null) {
                                 Surface(
@@ -675,6 +678,7 @@ private fun MediaDetails(
     onDescriptionChange: (String) -> Unit,
     onOpenViewer: () -> Unit,
     onSave: (MediaMetadata) -> Unit,
+    authorization: (HttpUrl) -> String?,
 ) {
     var copied by rememberSaveable(item.sourceUrl) { mutableStateOf(false) }
     val clipboard = LocalClipboard.current
@@ -693,6 +697,7 @@ private fun MediaDetails(
             if (item.kind == MediaKind.Image || item.kind == MediaKind.Video) {
                 preview.clickable(enabled = !busy, onClickLabel = openViewer, onClick = onOpenViewer)
             } else preview,
+            authorization = authorization,
         )
         if (item.kind == MediaKind.Image || item.kind == MediaKind.Video) {
             TextButton(onClick = onOpenViewer, enabled = !busy) { Text(openViewer) }
@@ -752,13 +757,15 @@ internal fun MediaPreview(
     contentScale: ContentScale = ContentScale.Fit,
     fullSize: Boolean = false,
     originalAspect: Boolean = false,
+    authorization: (HttpUrl) -> String? = { null },
 ) {
     val context = LocalContext.current
-    var bitmap by remember(item.thumbnail, item.sourceUrl, item.kind, fullSize) {
-        mutableStateOf<Bitmap?>(MediaThumbnails.cached(item, fullSize))
+    val videoHeaders = videoFrameHeaders(item, authorization)
+    var bitmap by remember(item.thumbnail, item.sourceUrl, item.kind, fullSize, videoHeaders) {
+        mutableStateOf<Bitmap?>(MediaThumbnails.cached(item, fullSize, videoHeaders))
     }
-    LaunchedEffect(item.thumbnail, item.sourceUrl, item.kind, fullSize) {
-        if (bitmap == null) bitmap = withContext(Dispatchers.IO) { MediaThumbnails.load(context, item, fullSize) }
+    LaunchedEffect(item.thumbnail, item.sourceUrl, item.kind, fullSize, videoHeaders) {
+        if (bitmap == null) bitmap = withContext(Dispatchers.IO) { MediaThumbnails.load(context, item, fullSize, videoHeaders) }
     }
     val aspect = if (originalAspect) {
         val width = item.width ?: bitmap?.width
