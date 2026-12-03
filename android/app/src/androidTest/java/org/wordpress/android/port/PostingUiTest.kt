@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.SystemClock
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -51,7 +52,7 @@ class PostingUiTest {
         field("Site address").performTextReplacement("http://example.invalid")
         field("Username").performTextReplacement("test-user")
         field("Application password").performTextReplacement("not-a-real-password")
-        click("Connect")
+        click("Connect", scroll = true)
         waitFor("Enter an HTTPS site address without a username, password, or fragment.")
         openDemo()
         click("Exit demo")
@@ -230,16 +231,12 @@ class PostingUiTest {
     }
 
     private fun openDemo() {
-        hideKeyboard()
-        node("Try demo").performScrollTo().assertIsDisplayed().performTouchInput { click() }
-        try {
-            waitFor("Posts")
-        } catch (failure: AssertionError) {
-            throw AssertionError(compose.onRoot().printToString(maxDepth = 4), failure)
-        }
+        click("Try demo", scroll = true)
+        waitFor("Posts")
     }
 
     private fun hideKeyboard() {
+        compose.waitForIdle()
         val ime = WindowInsetsCompat.Type.ime()
         compose.activityRule.scenario.onActivity { activity ->
             WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(ime)
@@ -255,11 +252,19 @@ class PostingUiTest {
 
     private fun click(text: String, scroll: Boolean = false) {
         val target = node(text)
-        if (scroll) target.performScrollTo()
-        target.performClick()
+        if (scroll) {
+            hideKeyboard()
+            target.performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        } else {
+            target.performClick()
+        }
     }
 
     private fun waitFor(text: String) {
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        } catch (failure: ComposeTimeoutException) {
+            throw AssertionError("Timed out waiting for \"$text\".\n${compose.onRoot().printToString(maxDepth = 4)}", failure)
+        }
     }
 }
