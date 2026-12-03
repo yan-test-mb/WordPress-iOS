@@ -38,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -124,6 +125,10 @@ internal fun BlockEditorScreen(
     var showSettings by rememberSaveable(stateSaver = editorStateSaver(draft.visibilityResetOnRestore, false)) {
         mutableStateOf(false)
     }
+    val settingsGeneration = rememberSaveable(saver = Saver<Int, Int>(
+        save = { it },
+        restore = { if (draft.visibilityResetOnRestore) it + 1 else it },
+    )) { 0 }
     var showPreview by rememberSaveable { mutableStateOf(false) }
     var transformBlockId by remember { mutableStateOf<String?>(null) }
     var linkTargetBlockId by remember { mutableStateOf<String?>(null) }
@@ -594,25 +599,27 @@ internal fun BlockEditorScreen(
     }
 
     if (showSettings) {
-        PostSettingsDialog(
-            zone = scheduleZone,
-            initial = publishOverrideDate?.let {
-                draft.settings.copy(status = "future", scheduledDateGmt = it)
-            } ?: draft.settings,
-            choices = choices,
-            savedSettings = initialSettings,
-            customType = customType,
-            mediaRepository = mediaRepository,
-            onApply = { updated ->
-                draft = draft.copy(settings = updated)
-                publishOverrideDate = null
-                showSettings = false
-            },
-            onDismiss = {
-                publishOverrideDate = null
-                showSettings = false
-            },
-        )
+        key(settingsGeneration) {
+            PostSettingsDialog(
+                zone = scheduleZone,
+                initial = publishOverrideDate?.let {
+                    draft.settings.copy(status = "future", scheduledDateGmt = it)
+                } ?: draft.settings,
+                choices = choices,
+                savedSettings = initialSettings,
+                customType = customType,
+                mediaRepository = mediaRepository,
+                onApply = { updated ->
+                    draft = draft.copy(settings = updated)
+                    publishOverrideDate = null
+                    showSettings = false
+                },
+                onDismiss = {
+                    publishOverrideDate = null
+                    showSettings = false
+                },
+            )
+        }
     }
 
     if (showPreview) {
