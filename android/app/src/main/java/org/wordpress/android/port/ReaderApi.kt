@@ -93,6 +93,8 @@ internal data class ReaderPost(
     val siteIcon: String,
     val authorAvatar: String,
     val tags: List<ReaderTag> = emptyList(),
+    val authorId: Long = 0,
+    val isJetpack: Boolean = false,
 ) {
     val key: String get() = when (val save = saveKey) {
         is ReaderSaveKey.Site -> "site:${save.siteId}:${save.postId}"
@@ -108,6 +110,7 @@ internal data class ReaderPost(
     val canLike: Boolean get() = !isExternal && siteId > 0 && likesEnabled
     val canFollow: Boolean get() = if (isExternal) feedUrl.isNotBlank() else siteId > 0
     val canReadComments: Boolean get() = !isExternal && siteId > 0 && (commentsOpen || commentCount > 0)
+    val canBlockAuthor: Boolean get() = !isExternal && !isJetpack && authorId > 0
     val readerSite: ReaderSite? get() = when {
         isExternal && feedId > 0 -> ReaderSite(0, feedId, siteNameHtml)
         !isExternal && siteId > 0 -> ReaderSite(siteId, 0, siteNameHtml)
@@ -121,6 +124,8 @@ internal data class ReaderPost(
         publishedAt = detail.publishedAt ?: publishedAt,
         siteIcon = detail.siteIcon.ifBlank { siteIcon },
         authorAvatar = detail.authorAvatar.ifBlank { authorAvatar },
+        authorId = detail.authorId.takeIf { it > 0 } ?: authorId,
+        isJetpack = isJetpack || detail.isJetpack,
         tags = detail.tags.ifEmpty { tags },
         useExcerpt = useExcerpt || detail.useExcerpt,
     )
@@ -132,7 +137,7 @@ internal data class ReaderPost(
         .put("feed_item_ID", feedItemId)
         .put("title", titleHtml)
         .put("site_name", siteNameHtml)
-        .put("author", JSONObject().put("name", authorNameHtml).put("avatar_URL", authorAvatar))
+        .put("author", JSONObject().put("ID", authorId).put("name", authorNameHtml).put("avatar_URL", authorAvatar))
         .put("site_icon", JSONObject().put("img", siteIcon))
         .put("date", publishedAt?.toString())
         .put("excerpt", excerptHtml)
@@ -141,6 +146,7 @@ internal data class ReaderPost(
         .put("URL", url)
         .put("feed_URL", feedUrl)
         .put("is_external", isExternal)
+        .put("is_jetpack", isJetpack)
         .put("site_is_private", isPrivate)
         .put("use_excerpt", useExcerpt)
         .put("likes_enabled", likesEnabled)
@@ -192,6 +198,8 @@ internal data class ReaderPost(
                         ?.optJSONObject("icon")?.string("img").orEmpty()
                 },
                 authorAvatar = post.optJSONObject("author")?.string("avatar_URL").orEmpty(),
+                authorId = post.optJSONObject("author")?.optLong("ID") ?: 0,
+                isJetpack = post.flag("is_jetpack"),
                 tags = post.optJSONObject("tags")?.let { tags ->
                     tags.keys().asSequence().mapNotNull { name ->
                         tags.optJSONObject(name)?.string("slug")?.takeIf(String::isNotBlank)?.let { ReaderTag(it, name) }
@@ -440,6 +448,16 @@ internal class ReaderApi(
         }
     }
 
+    fun accountId(token: String): Long =
+        call(root.newBuilder().addPathSegments("rest/v1.1/me").addQueryParameter("fields", "ID").build(), token)
+            .getLong("ID").also { require(it > 0) }
+
+    fun blockSite(siteId: Long, token: String) {
+        require(siteId > 0)
+        val url = root.newBuilder().addPathSegments("rest/v1.1/me/block/sites/$siteId/new").build()
+        if (!call(url, token, "").flag("success")) throw IOException("Reader site block failed")
+    }
+
     fun savedKeys(token: String): Set<ReaderSaveKey> =
         call(root.newBuilder().addPathSegments("wpcom/v2/read/saved/keys").build(), token)
             .getJSONArray("keys").readerObjects().mapNotNull(ReaderSaveKey::fromJson).toSet()
@@ -489,7 +507,7 @@ internal class ReaderApi(
                     throw ReaderSignInRequired()
                 }
                 if (response.code == 404 && error == "invalid_tag") throw ReaderTagNotFound()
-                throw IOException("Reader request failed (${response.code})")
+                throw ReaderHttpFailure(response.code)
             }
             return JSONObject(response.body?.string().orEmpty())
         }
@@ -503,6 +521,7 @@ internal class ReaderApi(
 
 internal class ReaderSignInRequired : IOException("Sign in to WordPress.com to use this feature.")
 internal class ReaderTagNotFound : IOException("Tag not found. Try a different tag.")
+internal class ReaderHttpFailure(code: Int) : IOException("Reader request failed ($code)")
 
 private fun JSONObject.string(key: String): String = if (isNull(key)) "" else optString(key)
 
