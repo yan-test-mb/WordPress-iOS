@@ -402,6 +402,16 @@ class ReaderApiTest {
         assertEquals(tags.map(ReaderTag::slug), footer.select("a").map { extras.tags[it.attr("href")] })
     }
 
+    @Test
+    fun reblogWithoutAnExcerptStillCreditsTheSource() {
+        val post = checkNotNull(ReaderPost.fromJson(JSONObject(article))).copy(excerptHtml = "")
+        val draft = ReaderReblogDraft.from(post, "wordpress.com:7")
+        val link = org.jsoup.Jsoup.parseBodyFragment(draft.body).select("a").single()
+        assertEquals(post.url, link.attr("href"))
+        assertEquals("Optimizing Meat 2.0", link.text())
+        assertFalse(draft.body.contains("<blockquote"))
+    }
+
     private fun respond(body: String) = server.enqueue(MockResponse().setBody(body))
 
     private val article = """{"ID":125073,"site_ID":70135762,"site_name":"Longreads",
