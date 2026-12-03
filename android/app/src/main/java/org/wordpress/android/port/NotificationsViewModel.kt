@@ -67,6 +67,7 @@ internal class NotificationsViewModel(
     fun refresh() = work(
         if (state.refreshing) R.string.notifications_pull_error else R.string.notifications_load_error,
         { list() },
+        clearRecentlyRead = true,
     ) { notes ->
         state = state.copy(notes = notes)
     }
@@ -186,7 +187,12 @@ internal class NotificationsViewModel(
         state = state.copy(notes = state.notes.map { if (it.id == note.id) note else it })
     }
 
-    private fun <T> work(error: Int, load: Notifications.() -> T, update: (T) -> Unit) {
+    private fun <T> work(
+        error: Int,
+        load: Notifications.() -> T,
+        clearRecentlyRead: Boolean = false,
+        update: (T) -> Unit,
+    ) {
         val source = repository ?: return
         if (state.busy) return
         val generation = loadGeneration
@@ -208,7 +214,7 @@ internal class NotificationsViewModel(
                     state = state.copy(
                         busy = false,
                         refreshing = false,
-                        recentlyReadIds = if (refreshDeadline != null) emptySet() else state.recentlyReadIds,
+                        recentlyReadIds = if (clearRecentlyRead) emptySet() else state.recentlyReadIds,
                     )
                     refreshModeratedInbox()
                 }

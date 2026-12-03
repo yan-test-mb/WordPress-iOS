@@ -2,6 +2,7 @@ package org.wordpress.android.port
 
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -110,6 +111,28 @@ class NotificationsUiTest {
             compose.onAllNodes(refresh and isEnabled()).fetchSemanticsNodes().size == 1
         }
         compose.onNodeWithText("Today").assertIsDisplayed()
+    }
+
+    @Test
+    fun buttonAndPullRefreshClearRecentlyReadRowsFromUnread() {
+        openDemoInbox()
+        compose.onNode(hasText("Unread") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performClick()
+        val list = compose.onNode(hasScrollToNodeAction())
+        val refresh = compose.onNodeWithText("Refresh")
+        val first = "Amechie Ajimobi and 5 others liked your post My Top 10 Pastry Recipes"
+        val second = "Kate Williams posted on Kate's Kitchen: French Toast Four Different Ways"
+        for ((subject, pull) in listOf(first to false, second to true)) {
+            list.performScrollToNode(hasText(subject))
+            compose.onNodeWithText(subject).performClick()
+            compose.onNodeWithText("Back to notifications").performClick()
+            compose.onNodeWithText(subject).assertIsDisplayed()
+            list.performScrollToNode(hasText("Refresh"))
+            if (pull) list.performTouchInput { swipeDown() } else refresh.performClick()
+            compose.waitUntil("read row disappears after refresh", 5_000) {
+                compose.onAllNodes(hasText(subject)).fetchSemanticsNodes().isEmpty() &&
+                    compose.onAllNodes(hasText("Refresh") and isEnabled()).fetchSemanticsNodes().size == 1
+            }
+        }
     }
 
     @Test
