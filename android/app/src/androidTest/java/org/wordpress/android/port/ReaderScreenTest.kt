@@ -290,6 +290,36 @@ class ReaderScreenTest {
     }
 
     @Test
+    fun siteFeedReloadsWhenValidatedInternetReturnsAfterItsRetryFails() {
+        val validated = AtomicBoolean(true)
+        val connected = CompletableDeferred<Unit>()
+        val requests = AtomicInteger()
+        launchReader(networkAvailable = validated::get, awaitNetwork = { connected.await() }) { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" ->
+                    """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Discover article","site_name":"Example Site"}}]}"""
+                "/rest/v1.2/read/sites/2/posts" -> when (requests.incrementAndGet()) {
+                    1 -> throw IOException("Connection interrupted")
+                    2 -> {
+                        validated.set(false)
+                        throw IOException("Network lost internet access")
+                    }
+                    else -> """{"posts":[{"ID":2,"site_ID":2,"title":"Reconnected site article"}]}"""
+                }
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Example Site")
+        compose.onNodeWithText("Example Site").performClick()
+        waitFor("No internet connection. Some content may be unavailable while offline.")
+        assertEquals(2, requests.get())
+        validated.set(true)
+        connected.complete(Unit)
+        waitFor("Reconnected site article")
+        assertEquals(3, requests.get())
+    }
+
+    @Test
     fun searchSuggestsMatchingRecentTermsAndTappingOneSearchesAgain() {
         val preferences = compose.activity.getSharedPreferences("reader_search", Context.MODE_PRIVATE)
         preferences.edit().clear().commit()

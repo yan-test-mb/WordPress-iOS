@@ -63,7 +63,10 @@ internal class ReaderViewModel(
     application: Application,
     private val api: ReaderApi,
     private val networkAvailable: () -> Boolean = {
-        application.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
+        val connectivity = application.getSystemService(ConnectivityManager::class.java)
+        val network = connectivity?.activeNetwork
+        network != null && connectivity.getNetworkCapabilities(network)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
     },
     private val awaitNetwork: suspend () -> Unit = { awaitReaderNetwork(application) },
 ) : AndroidViewModel(application) {
@@ -265,20 +268,25 @@ internal class ReaderViewModel(
     }
 
     private suspend fun loadPage(feed: ReaderFeed, accessToken: String?, cursor: String?): ReaderPage {
-        suspend fun request() = withContext(Dispatchers.IO) { api.page(feed, accessToken, cursor) }
-        try {
-            return request()
-        } catch (error: IOException) {
-            val isSite = feed is ReaderFeed.Site
-            if ((!isSite && feed.tagSlug == null) || error is ReaderTagNotFound ||
-                error is ReaderSignInRequired || error is ReaderHttpFailure
-            ) throw error
-            if (!isSite || !networkAvailable()) {
-                state = state.copy(loading = false, offline = true, refreshing = false)
-                awaitNetwork()
-                state = state.copy(loading = true, offline = false)
+        val isSite = feed is ReaderFeed.Site
+        var firstAttempt = true
+        while (true) {
+            try {
+                return withContext(Dispatchers.IO) { api.page(feed, accessToken, cursor) }
+            } catch (error: IOException) {
+                if ((!isSite && feed.tagSlug == null) || error is ReaderTagNotFound ||
+                    error is ReaderSignInRequired || error is ReaderHttpFailure
+                ) throw error
+                val waitForNetwork = if (isSite) !networkAvailable() else firstAttempt
+                if (waitForNetwork) {
+                    state = state.copy(loading = false, offline = true, refreshing = false)
+                    awaitNetwork()
+                    state = state.copy(loading = true, offline = false)
+                } else if (!firstAttempt) {
+                    throw error
+                }
+                firstAttempt = false
             }
-            return request()
         }
     }
 
