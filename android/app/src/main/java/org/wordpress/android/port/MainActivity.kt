@@ -114,6 +114,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.core.text.HtmlCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Date
@@ -182,6 +184,12 @@ class MainActivity : ComponentActivity() {
             statsGate = savedInstanceState?.getBoolean(SELF_HOSTED_STATS_GATE) == true,
         )
         setContent {
+            val refreshSiteDetails = posting.hasStaleSiteDetails
+            LaunchedEffect(refreshSiteDetails) {
+                if (refreshSiteDetails) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { posting.retryStaleSiteDetails() }
+                }
+            }
             val dark = when (posting.appearance) {
                 AppAppearance.System -> isSystemInDarkTheme()
                 AppAppearance.Light -> false

@@ -624,14 +624,16 @@ class SelfHostedSessionUiTest {
     @SdkSuppress(minSdkVersion = 29)
     fun restoringAnUnsavedArticleWorksWithAnUnvalidatedDefaultNetwork() {
         val online = AtomicBoolean(true)
-        withRestoredSession(customPostTransport(online = online::get), networkValidated = { false }) { scenario ->
+        withRestoredSession(customPostTransport(online = online::get)) { scenario ->
             openNewArticle()
-            online.set(false)
-            scenario.onActivity { it.viewModelStore.clear() }
-            scenario.recreate()
+            compose.withNetworkDisabled {
+                online.set(false)
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
 
-            waitFor("Unsaved article")
-            compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+                waitFor("Unsaved article")
+                compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+            }
         }
     }
 
@@ -669,22 +671,37 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
-    fun refreshingPostsRecoversThePendingDraftAfterAnOfflineLaunch() {
+    fun restoringAnUnsavedArticleWorksWhenTheSiteIsUnreachableOnAValidatedNetwork() {
         val online = AtomicBoolean(true)
-        withRestoredSession(customPostTransport(postRequest = { _, _ ->
-            if (!online.get()) throw IOException("Offline")
-            "[]"
-        }), networkValidated = { true }) { scenario ->
+        withRestoredSession(customPostTransport(online = online::get)) { scenario ->
             openNewArticle()
             online.set(false)
             scenario.onActivity { it.viewModelStore.clear() }
             scenario.recreate()
-            waitFor("Couldn't connect to the site. Check the address and connection.")
-            online.set(true)
-            compose.onNodeWithText("Refresh").performClick()
 
             waitFor("Unsaved article")
             compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+            compose.onNodeWithText("Save draft").performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun mySiteRefreshesDetailsAfterTheSiteComesBackWithoutANetworkChange() {
+        val online = AtomicBoolean(true)
+        withRestoredSession(customPostTransport(online = online::get)) { scenario ->
+            waitFor("Books")
+            online.set(false)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("example.org")
+            compose.onNodeWithText("Books").assertDoesNotExist()
+
+            online.set(true)
+
+            waitFor("Books")
+            compose.onAllNodesWithText("Bookstore")[0].assertIsDisplayed()
+            compose.onNodeWithText("Books").assertIsDisplayed()
         }
     }
 
@@ -712,19 +729,21 @@ class SelfHostedSessionUiTest {
     fun anUnvalidatedNetworkDoesNotBypassPostingPermissionsWhenTheSiteResponds() {
         val restricted = AtomicBoolean(false)
         val transport = customPostTransport(restrictPosts = restricted::get)
-        withRestoredSession(transport, networkValidated = { false }) { scenario ->
+        withRestoredSession(transport) { scenario ->
             openNewArticle()
-            restricted.set(true)
-            scenario.onActivity { it.viewModelStore.clear() }
-            scenario.recreate()
-            waitFor("No published posts yet.")
-            compose.onNodeWithText("New post").assertDoesNotExist()
-            compose.onNodeWithText("Unsaved article").assertDoesNotExist()
+            compose.withNetworkDisabled {
+                restricted.set(true)
+                scenario.onActivity { it.viewModelStore.clear() }
+                scenario.recreate()
+                waitFor("No published posts yet.")
+                compose.onNodeWithText("New post").assertDoesNotExist()
+                compose.onNodeWithText("Unsaved article").assertDoesNotExist()
 
-            restricted.set(false)
-            compose.onNodeWithText("Refresh").performClick()
-            waitFor("Unsaved article")
-            compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+                restricted.set(false)
+                compose.onNodeWithText("Refresh").performClick()
+                waitFor("Unsaved article")
+                compose.onNodeWithText("Unsaved article").assertIsDisplayed()
+            }
         }
     }
 
@@ -1536,7 +1555,6 @@ class SelfHostedSessionUiTest {
     private fun withRestoredSession(
         transport: OkHttpClient,
         snapshot: AtomicReference<Bundle>? = null,
-        networkValidated: (ConnectivityManager) -> Boolean = ::defaultNetworkValidation,
         test: (ActivityScenario<MainActivity>) -> Unit,
     ) {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
@@ -1545,7 +1563,7 @@ class SelfHostedSessionUiTest {
             initializer {
                 PostingViewModel(application, WordPressComOAuth("", "", ""), restoreSite = {
                     WordPressPosts.restore(it, transport)
-                }, defaultNetworkValidated = networkValidated, connectToSite = { _, username, password ->
+                }, connectToSite = { _, username, password ->
                     val userId = if (username.equals("test-user", ignoreCase = true)) 1L else 2L
                     WordPressPosts.restore(SelfHostedCredentials("https://example.org/wp-json/", username, password, userId), transport)
                 })

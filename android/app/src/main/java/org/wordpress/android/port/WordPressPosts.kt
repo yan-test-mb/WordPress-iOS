@@ -81,7 +81,7 @@ class WordPressPosts private constructor(
         val title = settingsTitle.ifBlank { index?.optString("name").orEmpty().ifBlank { siteLabel } }
         val timeZone = settingsZone
             ?: index?.let { siteTimeZone(it.optString("timezone_string"), it.optDouble("gmt_offset")) }
-        return SiteMetadata(title, canManageSite, timeZone)
+        return SiteMetadata(title, canManageSite, timeZone, fromResponse = settings != null || index != null)
     }
 
     override fun settings(): SiteSettings = parseSettings(JSONObject(request("settings").body))
