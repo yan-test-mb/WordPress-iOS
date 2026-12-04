@@ -8,7 +8,12 @@ data class SiteSettings(val title: String, val tagline: String)
 
 data class SiteSettingsDraft(val title: String? = null, val tagline: String? = null)
 
-internal data class SiteMetadata(val title: String, val canManageSite: Boolean, val timeZone: ZoneId? = null)
+internal data class SiteMetadata(
+    val title: String,
+    val canManageSite: Boolean,
+    val timeZone: ZoneId? = null,
+    val fromResponse: Boolean = true,
+)
 
 data class SiteAccount(val username: String, val displayName: String, val email: String)
 

@@ -27,6 +27,7 @@ private val DemoSite = SiteSummary("demo", "Demo site")
 
 const val SEARCH_MIN_LENGTH = 2
 private const val SEARCH_DELAY_MS = 400L
+private const val SITE_DETAILS_RETRY_MS = 5_000L
 
 data class PostSearch(
     val query: String = "",
@@ -100,16 +101,11 @@ internal data class SelfHostedPostDraftLocation(
     }
 }
 
-internal fun defaultNetworkValidation(connectivity: ConnectivityManager): Boolean =
-    connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-
 class PostingViewModel internal constructor(
     application: Application,
     private val wordPressCom: WordPressComOAuth,
     private val discoverSelfHosted: (String) -> String = { WordPressPosts.discoverSite(it) },
     private val restoreSite: (SelfHostedCredentials) -> WordPressPosts = { WordPressPosts.restore(it) },
-    private val defaultNetworkValidated: (ConnectivityManager) -> Boolean = ::defaultNetworkValidation,
     private val connectToSite: (String, String, String) -> WordPressPosts = { site, username, password ->
         WordPressPosts.connect(site, username, password)
     },
@@ -167,7 +163,9 @@ class PostingViewModel internal constructor(
     }
     private var retryWhenIdle = false
     private var savedSelfHostedId: String? = null
-    private var selfHostedDetailsToRefresh: String? = null
+    private var selfHostedDetailsToRefresh: String? by mutableStateOf(null)
+    internal val hasStaleSiteDetails: Boolean
+        get() = state.connectionId?.let { it == selfHostedDetailsToRefresh } == true
     private var restoredConnections = false
     internal var restoringMediaSearch by mutableStateOf(false)
         private set
@@ -293,8 +291,7 @@ class PostingViewModel internal constructor(
         val draft = pendingSelfHostedPostDraft ?: return
         activeWork?.join()
         if (pendingSelfHostedPostDraft != draft || !canResumeSelfHostedPostDraft(draft) || state.busy) return
-        val allowOfflineDraftRecovery = draft.typeSlug == null && draft.queuedEditorId == null &&
-            !defaultNetworkValidated(connectivity)
+        val allowOfflineDraftRecovery = draft.typeSlug == null && draft.queuedEditorId == null
         if (state.screen == Screen.Posts || draft.typeSlug == null) {
             navigate(Screen.Posts)
             loadPosts(pulled = pulled, allowOfflineDraftRecovery = allowOfflineDraftRecovery)
@@ -360,7 +357,7 @@ class PostingViewModel internal constructor(
             return
         }
         if (state.conflict != null) return
-        if (selfHostedDetailsToRefresh?.let { it == state.connectionId } == true) {
+        if (hasStaleSiteDetails) {
             discoverCustomPostTypes(refreshSiteDetails = true)
         }
         if (pendingSelfHostedPostDraft?.let(::canResumeSelfHostedPostDraft) == true) {
@@ -661,27 +658,39 @@ class PostingViewModel internal constructor(
         val connectionId = state.connectionId ?: return
         val posts = activeSession?.posts as? WordPressPosts ?: return
         customTypeDiscovery = viewModelScope.launch {
-            val (types, metadata) = withContext(Dispatchers.IO) {
-                val types = try {
-                    posts.customPostTypes()
+            val (types, typesComplete, metadata) = withContext(Dispatchers.IO) {
+                val (types, typesComplete) = try {
+                    posts.customPostTypes() to true
+                } catch (error: WordPressRequestException) {
+                    null to (error.status == 401 || error.status == 403)
                 } catch (_: IOException) {
-                    null
+                    null to false
                 } catch (_: JSONException) {
-                    null
+                    null to false
                 }
-                types to if (refreshSiteDetails) posts.siteMetadata() else null
+                Triple(types, typesComplete, if (refreshSiteDetails) posts.siteMetadata() else null)
             }
             if (state.connectionId == connectionId) {
-                if (metadata != null) {
+                if (metadata?.fromResponse == true) {
                     activeSession?.let { session ->
                         val site = session.summary.copy(label = metadata.title, timeZone = metadata.timeZone)
                         sessions.put(session.copy(summary = site, canManageSite = metadata.canManageSite))
                         state = state.copy(site = site, sites = sessions.summaries, canManageSite = metadata.canManageSite)
                     }
-                    selfHostedDetailsToRefresh = null
+                    if (typesComplete) selfHostedDetailsToRefresh = null
                 }
                 if (types != null) state = state.copy(customPostTypes = types)
                 restoreSelfHostedPostDraft(types)
+            }
+        }
+    }
+
+    internal suspend fun retryStaleSiteDetails() {
+        while (hasStaleSiteDetails) {
+            delay(SITE_DETAILS_RETRY_MS)
+            if (hasStaleSiteDetails && !state.busy && state.conflict == null && customTypeDiscovery?.isActive != true) {
+                discoverCustomPostTypes(refreshSiteDetails = true)
+                customTypeDiscovery?.join()
             }
         }
     }
