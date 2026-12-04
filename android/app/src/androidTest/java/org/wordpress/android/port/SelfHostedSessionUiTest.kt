@@ -707,6 +707,36 @@ class SelfHostedSessionUiTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun mySiteRecoversCustomPostTypesThatReturnAfterTheSiteName() {
+        val online = AtomicBoolean(true)
+        val typesAvailable = AtomicBoolean(true)
+        val transport = customPostTransport(
+            online = online::get,
+            hasBooks = {
+                if (!typesAvailable.get()) throw IOException("Types unavailable")
+                true
+            },
+        )
+        withRestoredSession(transport) { scenario ->
+            waitFor("Books")
+            online.set(false)
+            typesAvailable.set(false)
+            scenario.onActivity { it.viewModelStore.clear() }
+            scenario.recreate()
+            waitFor("example.org")
+
+            online.set(true)
+            waitFor("Bookstore")
+            compose.onNodeWithText("Books").assertDoesNotExist()
+
+            typesAvailable.set(true)
+            waitFor("Books")
+            compose.onNodeWithText("Books").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun refreshingPostsRecoversThePendingDraftWhenCreationAccessReturns() {
         val restricted = AtomicBoolean(false)
         withRestoredSession(customPostTransport(restrictPosts = restricted::get)) { scenario ->

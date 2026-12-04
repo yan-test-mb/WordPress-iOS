@@ -658,15 +658,17 @@ class PostingViewModel internal constructor(
         val connectionId = state.connectionId ?: return
         val posts = activeSession?.posts as? WordPressPosts ?: return
         customTypeDiscovery = viewModelScope.launch {
-            val (types, metadata) = withContext(Dispatchers.IO) {
-                val types = try {
-                    posts.customPostTypes()
+            val (types, typesComplete, metadata) = withContext(Dispatchers.IO) {
+                val (types, typesComplete) = try {
+                    posts.customPostTypes() to true
+                } catch (error: WordPressRequestException) {
+                    null to (error.status == 401 || error.status == 403)
                 } catch (_: IOException) {
-                    null
+                    null to false
                 } catch (_: JSONException) {
-                    null
+                    null to false
                 }
-                types to if (refreshSiteDetails) posts.siteMetadata() else null
+                Triple(types, typesComplete, if (refreshSiteDetails) posts.siteMetadata() else null)
             }
             if (state.connectionId == connectionId) {
                 if (metadata?.fromResponse == true) {
@@ -675,7 +677,7 @@ class PostingViewModel internal constructor(
                         sessions.put(session.copy(summary = site, canManageSite = metadata.canManageSite))
                         state = state.copy(site = site, sites = sessions.summaries, canManageSite = metadata.canManageSite)
                     }
-                    selfHostedDetailsToRefresh = null
+                    if (typesComplete) selfHostedDetailsToRefresh = null
                 }
                 if (types != null) state = state.copy(customPostTypes = types)
                 restoreSelfHostedPostDraft(types)
