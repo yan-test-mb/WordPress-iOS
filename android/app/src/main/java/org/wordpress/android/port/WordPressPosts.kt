@@ -178,7 +178,7 @@ class WordPressPosts private constructor(
             val listed = listPosts(
                 filter.statuses, page, if (filter == CustomPostFilter.Scheduled) "asc" else "desc", term,
                 orderBy = if (filter == CustomPostFilter.Drafts) "modified" else "date",
-                authorId = customAuthorId.takeIf { term.isEmpty() },
+                authorId = customAuthorId,
             )
             return PostPage(listed.posts, page < listed.totalPages, canCreatePost = listed.allowsCreate)
         }

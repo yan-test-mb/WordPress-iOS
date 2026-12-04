@@ -287,7 +287,7 @@ class WordPressPostsTest {
     }
 
     @Test
-    fun customSearchUsesAllStatusesAndAuthorsWithoutChangingTheFilteredList() {
+    fun customSearchUsesAllStatusesAndTheSelectedAuthorWithoutChangingTheFilteredList() {
         val queries = mutableListOf<List<String?>>()
         val transport = transport { request ->
             val url = request.url
@@ -303,11 +303,14 @@ class WordPressPostsTest {
         val site = WordPressPosts.connect("example.org", "writer", "token", transport)
         val type = CustomPostType("book", "Books", "books", "library/v1", setOf("title", "editor", "author"))
         val mine = site.forType(type, CustomPostFilter.Drafts, authorId = site.userId)
+        val everyone = site.forType(type, CustomPostFilter.Drafts)
         assertTrue(mine.list(2, "  mystery & adventure ").hasMore)
+        assertTrue(everyone.list(2, "  mystery & adventure ").hasMore)
         mine.list(1)
-        site.forType(type, CustomPostFilter.Drafts).list(1)
+        everyone.list(1)
         assertEquals(
             listOf(
+                listOf("any", "date", "desc", "42", "mystery & adventure", "2"),
                 listOf("any", "date", "desc", null, "mystery & adventure", "2"),
                 listOf("draft,pending", "modified", "desc", "42", null, "1"),
                 listOf("draft,pending", "modified", "desc", null, null, "1"),
