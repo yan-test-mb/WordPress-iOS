@@ -1063,9 +1063,11 @@ class PostingViewModel internal constructor(
     ) {
         val session = activeSession ?: return
         val type = state.customPostType
-        val collection = session.posts.forCurrentType(type, CustomPostFilter.All)
+        val author = state.customAuthorId
+        val collection = session.posts.forCurrentType(type, CustomPostFilter.All, author)
         fun current() = state.search?.takeIf {
-            it.term == term && state.connectionId == session.connectionId && state.customPostType == type
+            it.term == term && state.connectionId == session.connectionId &&
+                state.customPostType == type && state.customAuthorId == author
         }
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
@@ -1083,10 +1085,11 @@ class PostingViewModel internal constructor(
                     currentPage to results
                 }
                 val search = current() ?: return@launch
+                val matches = result.posts.filter { it.matchesCustomAuthor(author) }
                 state = state.copy(search = search.copy(
                     results = if (page > 1 && !reloadLoadedPages) {
-                        (search.results + result.posts).distinctBy(Post::id)
-                    } else result.posts,
+                        (search.results + matches).distinctBy(Post::id)
+                    } else matches,
                     page = loadedPage,
                     hasMore = result.hasMore,
                     loading = false,
@@ -1296,7 +1299,7 @@ class PostingViewModel internal constructor(
                         posts = updatedPosts(result.post, conflict.local.id),
                         search = search?.copy(results = search.results.map { post ->
                             if (post.id == conflict.local.id) result.post else post
-                        }),
+                        }.filter { it.matchesCustomAuthor(state.customAuthorId) }),
                     )
                     search?.takeIf(PostSearch::active)?.let {
                         runSearch(it.term, page = it.page, delayMs = 0, reloadLoadedPages = true)
