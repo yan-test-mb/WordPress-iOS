@@ -62,8 +62,9 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -230,13 +231,12 @@ class ReaderScreenTest {
 
     @Test
     fun offlineTagFeedReloadsAfterConnectivityReturns() {
-        val online = AtomicBoolean(false)
-        val connected = CompletableDeferred<Unit>()
-        launchReader(networkAvailable = online::get, awaitNetwork = { connected.await() }) { path ->
+        val online = MutableStateFlow(false)
+        launchReader(networkChanges = online) { path ->
             when (path) {
                 "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
                 "/rest/v1.2/read/tags/photography/posts" -> {
-                    if (!online.get()) throw IOException("No network")
+                    if (!online.value) throw IOException("No network")
                     """{"posts":[{"ID":1,"site_ID":2,"title":"Recovered tag article"}]}"""
                 }
                 else -> error("Unexpected Reader request: $path")
@@ -246,21 +246,19 @@ class ReaderScreenTest {
         compose.onNode(hasSetTextAction()).performTextInput("photography")
         compose.onNodeWithText("Browse").performClick()
         waitFor("No internet connection. Some content may be unavailable while offline.")
-        online.set(true)
-        connected.complete(Unit)
+        online.value = true
         waitFor("Recovered tag article")
         compose.onNodeWithText("No internet connection. Some content may be unavailable while offline.").assertDoesNotExist()
     }
 
     @Test
     fun offlineDailyPromptsReloadsAfterConnectivityReturns() {
-        val online = AtomicBoolean(false)
-        val connected = CompletableDeferred<Unit>()
-        launchReader(networkAvailable = online::get, awaitNetwork = { connected.await() }) { path ->
+        val online = MutableStateFlow(false)
+        launchReader(networkChanges = online) { path ->
             when (path) {
                 "/wpcom/v2/read/streams/discover" -> """{"cards":[]}"""
                 "/rest/v1.2/read/tags/dailyprompt/posts" -> {
-                    if (!online.get()) throw IOException("No network")
+                    if (!online.value) throw IOException("No network")
                     """{"posts":[{"ID":1,"site_ID":2,"title":"Recovered daily prompt"}]}"""
                 }
                 else -> error("Unexpected Reader request: $path")
@@ -268,8 +266,7 @@ class ReaderScreenTest {
         }
         compose.onNodeWithText("Daily Prompts").performScrollTo().performClick()
         waitFor("No internet connection. Some content may be unavailable while offline.")
-        online.set(true)
-        connected.complete(Unit)
+        online.value = true
         waitFor("Recovered daily prompt")
         compose.onNodeWithText("No internet connection. Some content may be unavailable while offline.").assertDoesNotExist()
     }
@@ -296,17 +293,16 @@ class ReaderScreenTest {
 
     @Test
     fun siteFeedReloadsWhenValidatedInternetReturnsAfterItsRetryFails() {
-        val validated = AtomicBoolean(true)
-        val connected = CompletableDeferred<Unit>()
+        val validated = MutableStateFlow(true)
         val requests = AtomicInteger()
-        launchReader(networkAvailable = validated::get, awaitNetwork = { connected.await() }) { path ->
+        launchReader(networkChanges = validated) { path ->
             when (path) {
                 "/wpcom/v2/read/streams/discover" ->
                     """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Discover article","site_name":"Example Site"}}]}"""
                 "/rest/v1.2/read/sites/2/posts" -> when (requests.incrementAndGet()) {
                     1 -> throw IOException("Connection interrupted")
                     2 -> {
-                        validated.set(false)
+                        validated.value = false
                         throw IOException("Network lost internet access")
                     }
                     else -> """{"posts":[{"ID":2,"site_ID":2,"title":"Reconnected site article"}]}"""
@@ -318,9 +314,86 @@ class ReaderScreenTest {
         compose.onNodeWithText("Example Site").performClick()
         waitFor("No internet connection. Some content may be unavailable while offline.")
         assertEquals(2, requests.get())
-        validated.set(true)
-        connected.complete(Unit)
+        validated.value = true
         waitFor("Reconnected site article")
+        assertEquals(3, requests.get())
+    }
+
+    @Test
+    fun siteFeedRecoversWhenValidationReturnsBeforeTheInFlightFailure() {
+        verifyReconnectDuringFeedLoad(site = true, reconnectBeforeFailure = true)
+    }
+
+    @Test
+    fun tagFeedRecoversWhenTheFirstRequestAfterValidationAlsoFails() {
+        verifyReconnectDuringFeedLoad(site = false, reconnectBeforeFailure = false)
+    }
+
+    private fun verifyReconnectDuringFeedLoad(site: Boolean, reconnectBeforeFailure: Boolean) {
+        val firstRequest = CountDownLatch(1)
+        val failFirst = CountDownLatch(1)
+        val requests = AtomicInteger()
+        val endpoint = if (site) "/rest/v1.2/read/sites/2/posts" else "/rest/v1.2/read/tags/travel/posts"
+        val title = if (site) "Recovered site feed" else "Recovered travel tag"
+        launchReader(useDeviceNetwork = true) { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" ->
+                    """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Discover article","site_name":"Example Site"}}]}"""
+                endpoint -> when (requests.incrementAndGet()) {
+                    1 -> {
+                        firstRequest.countDown()
+                        check(failFirst.await(40, TimeUnit.SECONDS))
+                        throw IOException("In-flight request lost its connection")
+                    }
+                    2 -> throw IOException("First request after reconnect failed")
+                    else -> """{"posts":[{"ID":2,"site_ID":2,"title":"$title"}]}"""
+                }
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Example Site")
+        compose.withNetworkDisabled { reconnect ->
+            try {
+                if (site) {
+                    compose.onNodeWithText("Example Site").performClick()
+                } else {
+                    compose.onNodeWithText("Tags").performScrollTo().performClick()
+                    compose.onNode(hasSetTextAction()).performTextInput("travel")
+                    compose.onNodeWithText("Browse").performClick()
+                }
+                assertTrue(firstRequest.await(5, TimeUnit.SECONDS))
+                if (!reconnectBeforeFailure) {
+                    failFirst.countDown()
+                    waitFor("No internet connection. Some content may be unavailable while offline.")
+                }
+                reconnect()
+                failFirst.countDown()
+                waitFor(title)
+                assertEquals(3, requests.get())
+            } finally {
+                failFirst.countDown()
+            }
+        }
+    }
+
+    @Test
+    fun feedWithExhaustedRetryReloadsOnTheNextValidatedConnection() {
+        val online = MutableStateFlow(true)
+        val requests = AtomicInteger()
+        launchReader(networkChanges = online) { path ->
+            when (path) {
+                "/wpcom/v2/read/streams/discover" -> {
+                    if (requests.incrementAndGet() <= 2) throw IOException("Connection interrupted")
+                    """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Recovered Discover feed"}}]}"""
+                }
+                else -> error("Unexpected Reader request: $path")
+            }
+        }
+        waitFor("Couldn’t load this feed. Try again.")
+        assertEquals(2, requests.get())
+        compose.runOnIdle { online.value = false }
+        compose.runOnIdle { online.value = true }
+        waitFor("Recovered Discover feed")
         assertEquals(3, requests.get())
     }
 
@@ -634,12 +707,12 @@ class ReaderScreenTest {
     fun savedStateReopensArticleWithAFreshReaderAndBackReturnsToItsFeed() {
         val restoration = StateRestorationTester(compose)
         val article = """{"ID":1,"site_ID":2,"title":"Example article","content":"Article body"}"""
-        val online = AtomicBoolean(true)
+        val online = MutableStateFlow(true)
         val prefs = compose.activity.getSharedPreferences("reader_saved_posts", Context.MODE_PRIVATE)
         prefs.edit().remove("posts").commit()
         try {
-            launchReader(networkAvailable = online::get, restoration = restoration, recreateReader = true) { path ->
-                if (!online.get()) throw IOException("No network")
+            launchReader(networkChanges = online, restoration = restoration, recreateReader = true) { path ->
+                if (!online.value) throw IOException("No network")
                 when (path) {
                     "/wpcom/v2/read/streams/discover" -> """{"cards":[{"type":"post","data":$article}]}"""
                     "/rest/v1.2/read/sites/2/posts/1/" -> article.replace("Example article", "Updated article")
@@ -659,7 +732,7 @@ class ReaderScreenTest {
             waitFor("Updated article")
             compose.onNodeWithText("Discover").assertDoesNotExist()
 
-            online.set(false)
+            online.value = false
             restoration.emulateSavedInstanceStateRestore()
 
             waitFor("Example article")
@@ -940,7 +1013,7 @@ class ReaderScreenTest {
 
     @Test
     fun disconnectedFeedShowsOfflineStatus() {
-        launchReader(networkAvailable = { false }) { throw IOException("No network") }
+        launchReader(networkChanges = MutableStateFlow(false)) { throw IOException("No network") }
         waitFor("No internet connection. Some content may be unavailable while offline.")
         compose.onNodeWithText("Couldn’t load this feed. Try again.").assertDoesNotExist()
     }
@@ -1036,12 +1109,12 @@ class ReaderScreenTest {
 
     private fun launchReader(
         token: String? = null,
-        networkAvailable: () -> Boolean = { true },
-        awaitNetwork: suspend () -> Unit = {},
+        networkChanges: StateFlow<Boolean> = MutableStateFlow(true),
         restoration: StateRestorationTester? = null,
         narrow: Boolean = false,
         recreateReader: Boolean = false,
         locale: Locale? = null,
+        useDeviceNetwork: Boolean = false,
         response: (String) -> String,
     ) {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -1050,7 +1123,8 @@ class ReaderScreenTest {
                 .body(response(request.url.encodedPath).toResponseBody()).build()
         }.build()
         val application = compose.activity.application
-        fun newReader() = ReaderViewModel(application, ReaderApi(client), networkAvailable, awaitNetwork)
+        fun newReader() = if (useDeviceNetwork) ReaderViewModel(application, ReaderApi(client))
+            else ReaderViewModel(application, ReaderApi(client), { networkChanges.value }, networkChanges)
         if (recreateReader) {
             checkNotNull(restoration).setContent {
                 val current = remember { newReader().also { reader = it } }
