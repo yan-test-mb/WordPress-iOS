@@ -5,6 +5,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,9 +16,15 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.runningFold
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -41,6 +49,7 @@ internal data class ReaderState(
     val signedIn: Boolean = false,
     val error: String? = null,
     val offline: Boolean = false,
+    val waitingForFeedNetwork: Boolean = false,
     val articleError: String? = null,
     val feedActionError: String? = null,
     val savedKeys: Set<String> = emptySet(),
@@ -62,15 +71,15 @@ internal data class ReaderState(
 internal class ReaderViewModel(
     application: Application,
     private val api: ReaderApi,
-    private val networkAvailable: () -> Boolean = {
-        val connectivity = application.getSystemService(ConnectivityManager::class.java)
-        val network = connectivity?.activeNetwork
-        network != null && connectivity.getNetworkCapabilities(network)
-            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-    },
-    private val awaitNetwork: suspend () -> Unit = { awaitReaderNetwork(application) },
+    private val networkAvailable: () -> Boolean = { application.readerNetworkAvailable() },
+    networkChanges: Flow<Boolean> = readerNetworkChanges(application),
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, ReaderApi())
+
+    private val initialConnection = ReaderConnection(networkAvailable())
+    private val connection = networkChanges.runningFold(initialConnection) { current, validated ->
+        ReaderConnection(validated, current.generation + if (validated && !current.validated) 1 else 0)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, initialConnection)
 
     private val preferences = application.getSharedPreferences("reader_saved_posts", 0)
     private val searchHistoryStore = ReaderSearchHistory(application)
@@ -193,6 +202,7 @@ internal class ReaderViewModel(
             feed = feed, posts = emptyList(), sites = emptyList(), lists = emptyList(), interests = emptyList(),
             next = null, article = null, articleParents = emptyList(),
             error = null, offline = false, articleError = null, feedActionError = null, loadingArticle = false,
+            waitingForFeedNetwork = false,
         )
         load()
     }
@@ -227,6 +237,7 @@ internal class ReaderViewModel(
         val needsKeys = accessToken != null && (state.accountKeys == null || feed == ReaderFeed.Saved && !more)
         state = state.copy(
             loading = true, refreshing = refreshing, error = null, offline = false, feedActionError = null,
+            waitingForFeedNetwork = false,
             accountKeys = if (needsKeys) null else state.accountKeys,
         )
         feedJob = viewModelScope.launch {
@@ -256,7 +267,7 @@ internal class ReaderViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                val offline = error is IOException && !networkAvailable()
+                val offline = error.isFeedTransportFailure() && !networkAvailable()
                 state = state.copy(
                     loading = false,
                     refreshing = false,
@@ -268,24 +279,25 @@ internal class ReaderViewModel(
     }
 
     private suspend fun loadPage(feed: ReaderFeed, accessToken: String?, cursor: String?): ReaderPage {
-        val isSite = feed is ReaderFeed.Site
-        var firstAttempt = true
+        var retriedGeneration: Int? = null
         while (true) {
+            val attempt = connection.value
             try {
                 return withContext(Dispatchers.IO) { api.page(feed, accessToken, cursor) }
             } catch (error: IOException) {
-                if ((!isSite && feed.tagSlug == null) || error is ReaderTagNotFound ||
-                    error is ReaderSignInRequired || error is ReaderHttpFailure
-                ) throw error
-                val waitForNetwork = if (isSite) !networkAvailable() else firstAttempt
-                if (waitForNetwork) {
-                    state = state.copy(loading = false, offline = true, refreshing = false)
-                    awaitNetwork()
-                    state = state.copy(loading = true, offline = false)
-                } else if (!firstAttempt) {
-                    throw error
+                if (!error.isFeedTransportFailure()) throw error
+                val current = connection.value
+                if (current.validated && current.generation != attempt.generation) continue
+                if (current.validated && retriedGeneration != current.generation) {
+                    retriedGeneration = current.generation
+                    continue
                 }
-                firstAttempt = false
+                state = state.copy(
+                    loading = false, refreshing = false, waitingForFeedNetwork = true, offline = !current.validated,
+                    error = error.readerMessage("Couldn’t load this feed. Try again.").takeIf { current.validated },
+                )
+                connection.first { it.validated && it.generation != current.generation }
+                state = state.copy(loading = true, offline = false, error = null, waitingForFeedNetwork = false)
             }
         }
     }
@@ -394,9 +406,10 @@ internal class ReaderViewModel(
             feed = parent.feed, posts = parent.posts, sites = parent.sites, lists = parent.lists,
             interests = parent.interests, next = parent.next, loading = false, refreshing = false,
             error = parent.error, offline = parent.offline, feedActionError = parent.feedActionError,
+            waitingForFeedNetwork = parent.waitingForFeedNetwork,
         )
-        if (parent.loading && parent.posts.isEmpty() && parent.sites.isEmpty() &&
-            parent.lists.isEmpty() && parent.interests.isEmpty()
+        if (parent.waitingForFeedNetwork || (parent.loading && parent.posts.isEmpty() && parent.sites.isEmpty() &&
+            parent.lists.isEmpty() && parent.interests.isEmpty())
         ) load()
         parent.article?.let { showArticle(it, parent.articleParents) }
         return true
@@ -550,18 +563,43 @@ internal class ReaderViewModel(
     }
 }
 
-private suspend fun awaitReaderNetwork(application: Application) {
+private data class ReaderConnection(val validated: Boolean, val generation: Int = 0)
+
+private fun Application.readerNetworkAvailable(): Boolean {
+    val connectivity = getSystemService(ConnectivityManager::class.java) ?: return false
+    return connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+}
+
+private fun readerNetworkChanges(application: Application): Flow<Boolean> = callbackFlow {
     val connectivity = checkNotNull(application.getSystemService(ConnectivityManager::class.java))
-    callbackFlow {
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) trySend(Unit)
+    var currentNetwork = connectivity.activeNetwork
+    val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            if (currentNetwork != network) {
+                currentNetwork = network
+                trySend(false)
             }
         }
-        connectivity.registerDefaultNetworkCallback(callback)
-        awaitClose { connectivity.unregisterNetworkCallback(callback) }
-    }.first()
-}
+
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            if (currentNetwork == network) trySend(capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+        }
+
+        override fun onLost(network: Network) {
+            if (currentNetwork == network) {
+                currentNetwork = null
+                trySend(false)
+            }
+        }
+    }
+    connectivity.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
+    trySend(application.readerNetworkAvailable())
+    awaitClose { connectivity.unregisterNetworkCallback(callback) }
+}.buffer(Channel.UNLIMITED)
+
+private fun Exception.isFeedTransportFailure(): Boolean =
+    this is IOException && this !is ReaderTagNotFound && this !is ReaderSignInRequired && this !is ReaderHttpFailure
 
 private fun Exception.readerMessage(fallback: String): String = when (this) {
     is ReaderSignInRequired, is ReaderTagNotFound -> message ?: fallback
