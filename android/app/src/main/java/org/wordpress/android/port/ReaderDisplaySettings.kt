@@ -3,7 +3,6 @@ package org.wordpress.android.port
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -68,7 +67,7 @@ internal fun ReaderDisplaySettingsDialog(
                     }
                 }
                 Text("Text size", style = MaterialTheme.typography.titleSmall)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
                     TextButton({ smaller?.invoke() }, enabled = smaller != null) { Text("Smaller") }
                     Text(displayPercent(zoom / 100.0))
                     TextButton({ larger?.invoke() }, enabled = larger != null) { Text("Larger") }

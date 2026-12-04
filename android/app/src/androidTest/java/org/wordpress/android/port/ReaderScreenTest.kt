@@ -964,6 +964,58 @@ class ReaderScreenTest {
     }
 
     @Test
+    fun disabledLargerLabelFitsOnOneLineAtMaximumFontSize() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val previousSize = device.executeShellCommand("wm size").lineSequence()
+            .firstOrNull { it.startsWith("Override size: ") }
+            ?.substringAfter(": ") ?: "reset"
+        val previousFontScale = device.executeShellCommand("settings get system font_scale").trim()
+        val previousConfig = Configuration(compose.activity.resources.configuration)
+        val preferences = compose.activity.getSharedPreferences("reader_display", Context.MODE_PRIVATE)
+        val previousZoom = preferences.getInt("zoom", 100).takeIf { preferences.contains("zoom") }
+        try {
+            if (previousConfig.screenWidthDp > 320) device.executeShellCommand("wm size 320dpx640dp")
+            device.executeShellCommand("settings put system font_scale 2.0")
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp <= 320 && config.fontScale == 2f
+            }
+            check(preferences.edit().putInt("zoom", readerTextSizes.last()).commit())
+            launchReader {
+                """{"cards":[{"type":"post","data":{"ID":1,"site_ID":2,"title":"Display article","content":"Body"}}]}"""
+            }
+            waitFor("Display article")
+            compose.onNodeWithText("Display article").performClick()
+            compose.onNodeWithText("More").performScrollTo().performClick()
+            compose.onNodeWithText("Display settings").performClick()
+            compose.onNodeWithText("Larger").performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+            capturePostRegressionScreenshot("reader-larger-label")
+
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText("Larger", useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val label = layouts.single()
+            assertEquals("Larger should fit on one line", 1, label.lineCount)
+            assertTrue("Larger should not be ellipsized", !label.isLineEllipsized(0))
+            assertEquals("The whole label should be visible", "Larger".length, label.getLineEnd(0, visibleEnd = true))
+        } finally {
+            check(preferences.edit().apply {
+                if (previousZoom == null) remove("zoom") else putInt("zoom", previousZoom)
+            }.commit())
+            device.executeShellCommand("wm size $previousSize")
+            device.executeShellCommand(
+                if (previousFontScale == "null") "settings delete system font_scale"
+                else "settings put system font_scale $previousFontScale",
+            )
+            compose.waitUntil(10_000) {
+                val config = compose.activity.resources.configuration
+                config.screenWidthDp == previousConfig.screenWidthDp &&
+                    config.screenHeightDp == previousConfig.screenHeightDp && config.fontScale == previousConfig.fontScale
+            }
+        }
+    }
+
+    @Test
     fun articleDisplaySettingsSelectAndPersistMoreThemesAndFonts() {
         val preferences = compose.activity.getSharedPreferences("reader_display", Context.MODE_PRIVATE)
         preferences.edit().clear().commit()
